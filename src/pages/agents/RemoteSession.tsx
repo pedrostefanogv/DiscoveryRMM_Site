@@ -611,7 +611,7 @@ export default function RemoteSession() {
   // Só assume valor quando o usuário entra em MANUAL e escolhe uma opção.
   const [liveImageQuality, setLiveImageQuality] = useState<number | null>(null);
   const [liveMaxFps, setLiveMaxFps] = useState(0);
-  // Modo de qualidade (sempre visível na barra superior):
+  // Modo de qualidade (na barra superior só com a aba Tela CONECTADA):
   //  - auto   = adaptativo (o agent ajusta a compressão à máquina/rede)
   //  - hd     = prioriza fidelidade da imagem (WebP 90%, 30 FPS, sem adaptação)
   //  - manual = o operador escolhe codec / compressão / FPS
@@ -1983,32 +1983,10 @@ export default function RemoteSession() {
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {/* Abas como dropdown — mesmo padrão visual do seletor de monitor.
-              O ponto indica que a aba tem sessão ativa. */}
-          <div className="flex items-center gap-0.5">
-            <Icon name="dashboard" className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
-            <select
-              className="bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong"
-              value={activeTab}
-              onChange={(e) => setActiveTab(e.target.value as Tab)}
-              title="Seção do acesso remoto"
-              aria-label="Seção do acesso remoto"
-            >
-              {tabs.map((tab) => {
-                const connected = tab.key === 'processes' || tab.key === 'services'
-                  ? !!processSession
-                  : !!sessions[tab.key];
-                return (
-                  <option key={tab.key} value={tab.key}>
-                    {tab.label}{connected ? ' ●' : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-
-          {/* Modo de qualidade da tela: Auto (adaptativo) / HD / Manual. */}
-          {activeTab === 'screen' && (
+          {/* Modo de qualidade da tela: Auto (adaptativo) / HD / Manual.
+              Só aparece DEPOIS que a sessão de tela está conectada: antes disso
+              não há stream para ajustar (o start usa o padrão Auto). */}
+          {activeTab === 'screen' && screenSession && (
             <>
               <div className="flex items-center gap-0.5">
                 <Icon name="tune" className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
@@ -2030,7 +2008,7 @@ export default function RemoteSession() {
               {/* A banda NÃO tem seletor na barra: ela deriva do modo de tela
                   (Auto → automática · HD → sem teto · Manual → preset nos
                   Ajustes finos, padrão Sem limite). Ver bandwidthModeForQuality. */}
-              {qualityMode === 'manual' && screenSession && (
+              {qualityMode === 'manual' && (
                 <div ref={qualitySettingsRef} className="relative">
                   {/* Ajustes finos em popover: evita 3 selects extras na barra
                       (que estouravam a largura em janelas de 1024px). */}
@@ -2130,35 +2108,63 @@ export default function RemoteSession() {
                 </div>
               )}
 
-              {screenSession && (
-                <div className="flex items-center gap-0.5">
-                  <Icon name="desktop_windows" className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
-                  <select
-                    className="max-w-[11rem] bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
-                    value={monitorIndex}
-                    disabled={monitorChanging}
-                    onChange={(e) => handleMonitorChange(Number(e.target.value))}
-                    title="Monitor capturado (0 = primário). Trocar reinicia a sessão de tela."
-                  >
-                    {monitors.length > 0 ? (
-                      monitors.map((m) => (
-                        <option key={m.index} value={m.index}>
-                          {m.isPrimary ? 'Monitor 1 (primário)' : `Monitor ${m.index + 1}`} — {m.width}x{m.height}
-                        </option>
-                      ))
-                    ) : (
-                      <option value={0}>Monitor 1 (primário)</option>
-                    )}
-                  </select>
-                </div>
-              )}
+              <div className="flex items-center gap-0.5">
+                <Icon name="desktop_windows" className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
+                <select
+                  className="max-w-[11rem] bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
+                  value={monitorIndex}
+                  disabled={monitorChanging}
+                  onChange={(e) => handleMonitorChange(Number(e.target.value))}
+                  title="Monitor capturado (0 = primário). Trocar reinicia a sessão de tela."
+                >
+                  {monitors.length > 0 ? (
+                    monitors.map((m) => (
+                      <option key={m.index} value={m.index}>
+                        {m.isPrimary ? 'Monitor 1 (primário)' : `Monitor ${m.index + 1}`} — {m.width}x{m.height}
+                      </option>
+                    ))
+                  ) : (
+                    <option value={0}>Monitor 1 (primário)</option>
+                  )}
+                </select>
+              </div>
             </>
           )}
 
-          {/* Indicador do transporte: WebRTC (direto) vs NATS (relayado) vs
-              fallback. Fica no cabeçalho porque a pergunta "por onde esta sessão
-              está passando?" vale para TODAS as abas, não só a de tela. */}
-          <TransportBadge info={transportByTab[activeTab] ?? null} />
+          {/* Tipo de acesso remoto + indicador de transporte formam UM grupo:
+              respondem "o quê" (Tela/Terminal/...) e "por onde" (WebRTC/NATS) da
+              MESMA sessão. Ficam travados lado a lado — inclusive quando a barra
+              quebra em 2 linhas em janelas estreitas — e os controles só-da-tela
+              (qualidade/monitor) não se intrometem entre eles. O ponto no seletor
+              indica que a aba já tem sessão ativa. */}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-0.5">
+              <Icon name="dashboard" className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
+              <select
+                className="bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong"
+                value={activeTab}
+                onChange={(e) => setActiveTab(e.target.value as Tab)}
+                title="Seção do acesso remoto"
+                aria-label="Seção do acesso remoto"
+              >
+                {tabs.map((tab) => {
+                  const connected = tab.key === 'processes' || tab.key === 'services'
+                    ? !!processSession
+                    : !!sessions[tab.key];
+                  return (
+                    <option key={tab.key} value={tab.key}>
+                      {tab.label}{connected ? ' ●' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            {/* Indicador do transporte: WebRTC (direto) vs NATS (relayado) vs
+                fallback. Fica no cabeçalho porque a pergunta "por onde esta
+                sessão está passando?" vale para TODAS as abas, não só a de tela. */}
+            <TransportBadge info={transportByTab[activeTab] ?? null} />
+          </div>
 
           <span className="mx-0.5 h-4 w-px bg-border" />
           <Button variant="danger" size="sm" onClick={handleStop} title="Encerra todas as sessões ativas e fecha esta janela">Fechar</Button>
