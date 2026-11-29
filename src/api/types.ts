@@ -2017,10 +2017,10 @@ export interface ServerConfiguration {
   brandingSettingsJson: string;
   aiIntegrationSettingsJson: string;
   /**
-   * Teto GLOBAL herdável de chamadas de ferramentas MCP do chat IA por minuto
-   * (1..600; padrão 20 no servidor). null/vazio herda do nível acima.
-   * O limite por ferramenta em Ferramentas de IA (MCP) continua valendo e o
-   * efetivo é o MENOR dos dois.
+   * Teto GLOBAL herdável de chamadas de ferramentas MCP do chat IA por minuto.
+   * 0 (ou vazio) = SEM LIMITE, que é o padrão da instalação; 1..600 = limite
+   * explícito. null/vazio herda do nível acima. O limite por ferramenta em
+   * Ferramentas de IA (MCP) continua valendo e o efetivo é o MENOR dos dois.
    */
   mcpToolCallsPerMinute: number;
   /**
@@ -2111,10 +2111,10 @@ export interface ClientConfiguration {
   agentHeartbeatIntervalSeconds?: number | null;
   agentOnlineGraceSeconds?: number | null;
   /**
-   * Teto GLOBAL herdável de chamadas de ferramentas MCP do chat IA por minuto
-   * (1..600; padrão 20 no servidor). null/vazio herda do nível acima.
-   * O limite por ferramenta em Ferramentas de IA (MCP) continua valendo e o
-   * efetivo é o MENOR dos dois.
+   * Teto GLOBAL herdável de chamadas de ferramentas MCP do chat IA por minuto.
+   * 0 (ou vazio) = SEM LIMITE, que é o padrão da instalação; 1..600 = limite
+   * explícito. null/vazio herda do nível acima. O limite por ferramenta em
+   * Ferramentas de IA (MCP) continua valendo e o efetivo é o MENOR dos dois.
    */
   mcpToolCallsPerMinute?: number | null;
   /**
@@ -2161,10 +2161,10 @@ export interface SiteConfiguration {
   agentUpdatePolicyJson?: string | null;
   agentOnlineGraceSeconds?: number | null;
   /**
-   * Teto GLOBAL herdável de chamadas de ferramentas MCP do chat IA por minuto
-   * (1..600; padrão 20 no servidor). null/vazio herda do nível acima.
-   * O limite por ferramenta em Ferramentas de IA (MCP) continua valendo e o
-   * efetivo é o MENOR dos dois.
+   * Teto GLOBAL herdável de chamadas de ferramentas MCP do chat IA por minuto.
+   * 0 (ou vazio) = SEM LIMITE, que é o padrão da instalação; 1..600 = limite
+   * explícito. null/vazio herda do nível acima. O limite por ferramenta em
+   * Ferramentas de IA (MCP) continua valendo e o efetivo é o MENOR dos dois.
    */
   mcpToolCallsPerMinute?: number | null;
   /**

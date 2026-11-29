@@ -649,16 +649,18 @@ export const serverEditableFields: EditableField[] = [
   },
   {
     // Teto GLOBAL herdável de chamadas de ferramentas MCP por minuto do chat IA
-    // (McpToolCallsPerMinute no backend, ConfigurationService.CheckRange 1..600).
-    // defaultValue "20": o backend recusa 0 aqui (o default de kind number é "0").
+    // (McpToolCallsPerMinute no backend, ConfigurationService.CheckRange 0..600).
+    // 0 = SEM LIMITE: é o sentinela do backend
+    // (McpToolRateLimitCatalog.UnlimitedCallsPerMinute = 0) e o DefaultCallsPerMinute
+    // da INSTALAÇÃO PADRÃO, então este campo NÃO declara defaultValue: o fallback
+    // de kind number ("0", fieldDefault) já espelha o appsettings.
     key: "McpToolCallsPerMinute",
     label: "Máx. chamadas de tools de IA por minuto",
     kind: "number",
-    defaultValue: "20",
     group: "features",
     unit: "chamadas/min",
     description:
-      "Padrão: 20. Teto global de TODAS as chamadas de ferramentas MCP do chat IA por minuto neste servidor (1..600). O limite por ferramenta em Ferramentas de IA (MCP) continua valendo e o efetivo é o MENOR dos dois.",
+      "Padrão da instalação: 0 (sem limite). Teto global de TODAS as chamadas de ferramentas MCP do chat IA por minuto neste servidor: deixe 0 (ou vazio) para SEM LIMITE ou informe um limite explícito de 1..600. O limite por ferramenta em Ferramentas de IA (MCP) continua valendo e o efetivo é o MENOR dos dois.",
   },
   {
     key: "windowsUpdateScanIntervalMinutes",
@@ -993,14 +995,14 @@ export const clientEditableFields: EditableField[] = [
   },
   {
     // Teto GLOBAL herdável de chamadas de ferramentas MCP por minuto do chat IA.
-    // Vazio (null) = herda do servidor.
+    // 0 = SEM LIMITE (sentinela do backend); vazio (null) = herda do servidor.
     key: "McpToolCallsPerMinute",
     label: "Máx. chamadas de tools de IA por minuto",
     kind: "number",
     group: "features",
     unit: "chamadas/min",
     description:
-      "Padrão herdado: 20. Teto global de TODAS as chamadas de ferramentas MCP do chat IA por minuto para este cliente (1..600). O limite por ferramenta em Ferramentas de IA (MCP) continua valendo e o efetivo é o MENOR dos dois. Vazio herda do servidor.",
+      "Se o servidor não definir nada, o padrão é 0 (sem limite). Teto global de TODAS as chamadas de ferramentas MCP do chat IA por minuto para este cliente: deixe 0 para SEM LIMITE, informe 1..600 para um limite explícito ou deixe vazio: vazio herda do servidor. O limite por ferramenta em Ferramentas de IA (MCP) continua valendo e o efetivo é o MENOR dos dois.",
   },
   // ── Kill switches herdáveis (GRUPO A da auditoria appsettings × UI) ───────
   // Vazio (null) = herda do servidor. Os campos que NÃO herdam
@@ -1225,14 +1227,15 @@ export const siteEditableFields: EditableField[] = [
   },
   {
     // Teto GLOBAL herdável de chamadas de ferramentas MCP por minuto do chat IA.
-    // Vazio (null) = herda do cliente e, na ausência dele, do servidor.
+    // 0 = SEM LIMITE (sentinela do backend); vazio (null) = herda do cliente e,
+    // na ausência dele, do servidor.
     key: "McpToolCallsPerMinute",
     label: "Máx. chamadas de tools de IA por minuto",
     kind: "number",
     group: "features",
     unit: "chamadas/min",
     description:
-      "Padrão herdado: 20. Teto global de TODAS as chamadas de ferramentas MCP do chat IA por minuto para este site (1..600). O limite por ferramenta em Ferramentas de IA (MCP) continua valendo e o efetivo é o MENOR dos dois. Vazio herda do cliente e, na ausência dele, do servidor.",
+      "Se cliente e servidor não definirem nada, o padrão é 0 (sem limite). Teto global de TODAS as chamadas de ferramentas MCP do chat IA por minuto para este site: deixe 0 para SEM LIMITE, informe 1..600 para um limite explícito ou deixe vazio: vazio herda do cliente e, na ausência dele, do servidor. O limite por ferramenta em Ferramentas de IA (MCP) continua valendo e o efetivo é o MENOR dos dois.",
   },
   // ── Kill switches herdáveis (GRUPO A da auditoria appsettings × UI) ───────
   // Vazio (null) = herda do cliente e, na ausência dele, do servidor. Os campos
@@ -1474,9 +1477,12 @@ export function validateFieldValue(
 
     const numeric = Number(trimmed);
     const ranges: Record<string, [number, number]> = {
-      // Teto global herdável de tools MCP: o backend valida 1..600 em
-      // ConfigurationService.CheckRange (o valor 0 não é "desligado" aqui).
-      McpToolCallsPerMinute: [1, 600],
+      // Teto global herdável de tools MCP: o backend valida 0..600 em
+      // ConfigurationService.CheckRange. Aqui 0 NÃO é "desligado" nem valor
+      // ausente: é o sentinela LEGÍTIMO de "SEM LIMITE"
+      // (McpToolRateLimitCatalog.UnlimitedCallsPerMinute = 0), que também é o
+      // default da instalação. Negativos e >600 continuam recusados.
+      McpToolCallsPerMinute: [0, 600],
       inventoryIntervalHours: [1, 168],
       // Limite validado no backend (ConfigurationService.CheckRange) para o
       // prompt de consentimento de acesso remoto.

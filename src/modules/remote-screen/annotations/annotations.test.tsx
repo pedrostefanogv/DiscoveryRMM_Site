@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { useRef } from 'react';
 import AnnotationCanvas from './AnnotationCanvas';
 import AnnotationToolbar from './AnnotationToolbar';
 import {
@@ -484,5 +485,224 @@ describe('AnnotationCanvas', () => {
       />,
     );
     expect(onCommit).toHaveBeenLastCalledWith({ op: 'laser', active: false });
+  });
+});
+
+/**
+ * Helper de rect: o jsdom não faz layout, então todo teste de arraste mocka
+ * getBoundingClientRect à mão.
+ */
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+describe('AnnotationToolbar arraste', () => {
+  // O arraste agenda a atualização em requestAnimationFrame (um por frame, para
+  // não forçar layout a cada pointermove): os testes avançam os timers falsos em
+  // 20ms para o frame rodar — mesma técnica de useSensorsRealtime.test.tsx.
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /**
+   * Container 1000x600 e barra 300x48 (os rects são a fonte de verdade do
+   * clamp, já que o jsdom devolve tudo zero):
+   *   limite x = 1000 - 300 - 12 = 688
+   *   limite y = 600 - 48 - 12 = 540
+   *   margem   = 12
+   */
+  function renderComPosicao(overrides?: { position?: { x: number; y: number } | null }) {
+    const onPositionChange = vi.fn();
+
+    // O container ref é criado por um componente real (e não por createRef
+    // solto) para o boundsRef chegar preenchido no momento do arraste.
+    const Wrapper = () => {
+      const containerRef = useRef<HTMLDivElement | null>(null);
+      return (
+        <div data-testid="viewer-container" ref={containerRef}>
+          <AnnotationToolbar
+            settings={DEFAULT_ANNOTATION_SETTINGS}
+            onChange={vi.fn()}
+            onUndo={vi.fn()}
+            onClear={vi.fn()}
+            onExit={vi.fn()}
+            position={overrides?.position ?? { x: 40, y: 30 }}
+            onPositionChange={onPositionChange}
+            boundsRef={containerRef}
+          />
+        </div>
+      );
+    };
+
+    render(<Wrapper />);
+
+    const container = screen.getByTestId('viewer-container');
+    const toolbar = screen.getByRole('toolbar');
+    const handle = screen.getByTestId('annotation-toolbar-drag-handle');
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 1000, 600));
+    vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 300, 48));
+    vi.spyOn(handle, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 24, 32));
+
+    return { onPositionChange, container, toolbar, handle };
+  }
+
+  it('mantém o layout padrão (bottom-center) quando não há position', () => {
+    render(
+      <AnnotationToolbar
+        settings={DEFAULT_ANNOTATION_SETTINGS}
+        onChange={vi.fn()}
+        onUndo={vi.fn()}
+        onClear={vi.fn()}
+        onExit={vi.fn()}
+      />,
+    );
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(toolbar.className).toContain('bottom-3');
+    expect(toolbar.className).toContain('left-1/2');
+    expect(toolbar.className).toContain('-translate-x-1/2');
+    // Sem posição não existe transform inline: o visual atual fica intacto.
+    expect(toolbar.style.transform).toBe('');
+  });
+
+  it('aplica translate3d e as classes de canto quando há position', () => {
+    renderComPosicao();
+    const toolbar = screen.getByRole('toolbar');
+    expect(toolbar.style.transform).toBe('translate3d(40px, 30px, 0)');
+    expect(toolbar.className).toContain('left-0');
+    expect(toolbar.className).toContain('top-0');
+    expect(toolbar.className).not.toContain('bottom-3');
+    expect(toolbar.className).not.toContain('-translate-x-1/2');
+  });
+
+  it('arrasta a alça em tempo real e limita a posição ao container do viewer', () => {
+    const { onPositionChange, handle } = renderComPosicao();
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+    // Movimento pequeno: 40+10 = 50 e 30+20 = 50 (dentro dos limites).
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 110, clientY: 120 });
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).toHaveBeenLastCalledWith({ x: 50, y: 50 });
+
+    // Movimento absurdo: precisa ser limitado a 688/540.
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 5000, clientY: 5000 });
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).toHaveBeenLastCalledWith({ x: 688, y: 540 });
+
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 5000, clientY: 5000 });
+
+    const chamadas = onPositionChange.mock.calls.map(([p]) => p as { x: number; y: number });
+    expect(chamadas.length).toBeGreaterThan(0);
+    expect(chamadas).toContainEqual({ x: 50, y: 50 });
+    // A última chamada (fim do gesto) é sempre o valor clampado.
+    expect(chamadas[chamadas.length - 1]).toEqual({ x: 688, y: 540 });
+    for (const p of chamadas) {
+      expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+    }
+  });
+
+  it('não propaga o pointerdown/move da alça para o canvas de anotação', () => {
+    const onPositionChange = vi.fn();
+    const onCanvasPointerDown = vi.fn();
+    const onCanvasPointerMove = vi.fn();
+
+    render(
+      <div onPointerDown={onCanvasPointerDown} onPointerMove={onCanvasPointerMove}>
+        <AnnotationToolbar
+          settings={DEFAULT_ANNOTATION_SETTINGS}
+          onChange={vi.fn()}
+          onUndo={vi.fn()}
+          onClear={vi.fn()}
+          onExit={vi.fn()}
+          position={{ x: 40, y: 30 }}
+          onPositionChange={onPositionChange}
+        />
+      </div>,
+    );
+
+    const handle = screen.getByTestId('annotation-toolbar-drag-handle');
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 2, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(handle, { pointerId: 2, clientX: 60, clientY: 60 });
+
+    expect(onCanvasPointerDown).not.toHaveBeenCalled();
+    expect(onCanvasPointerMove).not.toHaveBeenCalled();
+  });
+
+  it('duplo clique na alça restaura o layout padrão', () => {
+    const { onPositionChange, handle } = renderComPosicao();
+    fireEvent.doubleClick(handle);
+    expect(onPositionChange).toHaveBeenCalledWith(null);
+  });
+
+  it('setas movem 8px, Shift move 32px e Home restaura o padrão', () => {
+    const { onPositionChange, handle, toolbar } = renderComPosicao();
+
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    // Um único frame aplica os dois passos (8px + 8px somados ao querido).
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).toHaveBeenCalledWith({ x: 48, y: 38 });
+
+    // O componente é controlado: reaplicamos o resultado do passo anterior
+    // (medida do rect muda junto com a posição) antes do próximo teste.
+    vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(rect(48, 38, 300, 48));
+
+    onPositionChange.mockClear();
+    fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true });
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).toHaveBeenCalledWith({ x: 80, y: 38 });
+
+    onPositionChange.mockClear();
+    fireEvent.keyDown(handle, { key: 'Home' });
+    expect(onPositionChange).toHaveBeenCalledWith(null);
+  });
+
+  it('aplica o clamp também no movimento por teclado', () => {
+    // Já no limite direito/inferior: mais um passo não pode sair do container.
+    const { onPositionChange, handle } = renderComPosicao({ position: { x: 688, y: 540 } });
+
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).toHaveBeenCalledWith({ x: 688, y: 540 });
+  });
+
+  it('degrada com segurança quando não há container/rect válido', () => {
+    const onPositionChange = vi.fn();
+    render(
+      <AnnotationToolbar
+        settings={DEFAULT_ANNOTATION_SETTINGS}
+        onChange={vi.fn()}
+        onUndo={vi.fn()}
+        onClear={vi.fn()}
+        onExit={vi.fn()}
+        position={{ x: 40, y: 30 }}
+        onPositionChange={onPositionChange}
+      />,
+    );
+
+    const handle = screen.getByTestId('annotation-toolbar-drag-handle');
+    expect(() => {
+      fireEvent.pointerDown(handle, { button: 0, pointerId: 3, clientX: 10, clientY: 10 });
+      fireEvent.pointerMove(handle, { pointerId: 3, clientX: 400, clientY: 400 });
+      fireEvent.pointerUp(handle, { pointerId: 3, clientX: 400, clientY: 400 });
+      fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    }).not.toThrow();
+    // Sem medida confiável não há movimento: a barra fica onde está.
+    expect(onPositionChange).not.toHaveBeenCalled();
   });
 });

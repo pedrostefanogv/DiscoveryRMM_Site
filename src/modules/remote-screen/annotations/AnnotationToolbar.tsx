@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Icon } from '@/components/ui';
 import {
   ANNOTATION_COLORS,
@@ -9,6 +9,7 @@ import {
   type AnnotationSettings,
   type AnnotationTool,
 } from './types';
+import { clampToolbarPosition, type ToolbarPosition } from './toolbarPosition';
 
 interface AnnotationToolbarProps {
   settings: AnnotationSettings;
@@ -18,6 +19,23 @@ interface AnnotationToolbarProps {
   onExit: () => void;
   canUndo?: boolean;
   activeCount?: number;
+  /**
+   * Posição do canto superior esquerdo da barra, em px, relativa ao container
+   * do viewer. null/undefined = layout padrão (fixo em bottom-center): é o que
+   * torna o recurso opt-in e preserva o visual de quem nunca arrastou.
+   */
+  position?: ToolbarPosition | null;
+  /**
+   * Notifica o pai a cada movimento. Recebe null quando a barra volta ao padrão
+   * (duplo clique na alça ou tecla Home) — por isso a assinatura aceita null.
+   */
+  onPositionChange?: (pos: ToolbarPosition | null) => void;
+  /**
+   * Container que limita o arraste (o div do viewer). Sem ele caímos no
+   * offsetParent da própria barra; se nenhum dos dois existir/estiver medido
+   * (jsdom, layout zerado) nenhum movimento é aplicado — degradação segura.
+   */
+  boundsRef?: RefObject<HTMLElement | null>;
 }
 
 const TOOLS: { id: AnnotationTool; label: string; shortcut: string; icon: ReactNode }[] = [
@@ -83,6 +101,52 @@ const WIDTH_DOT_PX: Record<number, number> = {
   8: 10,
 };
 
+/** Passo do movimento por teclado; com Shift multiplica por 4 (8px -> 32px). */
+const KEYBOARD_STEP_PX = 8;
+const KEYBOARD_STEP_FAST_PX = 32;
+
+/**
+ * Tolerância de sub-pixel: evita aplicar/gravar um movimento imperceptível
+ * (o clique de 1px na alça não deve virar mudança de preferência).
+ */
+const MOVE_EPSILON_PX = 0.5;
+
+/** Classes do layout padrão (bottom-center) — inalteradas de propósito. */
+const DEFAULT_CLASSES =
+  'absolute bottom-3 left-1/2 z-20 -translate-x-1/2 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-center gap-1.5 rounded-xl border border-border/80 bg-surface/95 px-2 py-1.5 text-xs shadow-2xl backdrop-blur-md';
+
+/**
+ * Quando há posição salva, a barra fica ancorada em left-0/top-0 e é deslocada
+ * por transform (translate3d). Usar transform em vez de left/top mantém o
+ * arraste na camada de composição — sem layout/repaint a cada pointermove.
+ */
+const POSITIONED_CLASSES =
+  'absolute left-0 top-0 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-center gap-1.5 rounded-xl border border-border/80 bg-surface/95 px-2 py-1.5 text-xs shadow-2xl backdrop-blur-md';
+
+/**
+ * Pointer capture defensivo: jsdom não implementa setPointerCapture/
+ * releasePointerCapture, e um TypeError aqui quebraria os testes (e, num
+ * navegador antigo, o arraste inteiro).
+ */
+function capturePointer(el: HTMLButtonElement, pointerId: number): void {
+  if (typeof el.setPointerCapture !== 'function') return;
+  try {
+    el.setPointerCapture(pointerId);
+  } catch {
+    /* ponteiro já liberado pelo navegador — o arraste segue sem captura */
+  }
+}
+
+function releasePointer(el: HTMLButtonElement, pointerId: number): void {
+  if (typeof el.releasePointerCapture !== 'function') return;
+  try {
+    if (typeof el.hasPointerCapture === 'function' && !el.hasPointerCapture(pointerId)) return;
+    el.releasePointerCapture(pointerId);
+  } catch {
+    /* idem: liberar um ponteiro que já foi liberado não é erro de app */
+  }
+}
+
 export default function AnnotationToolbar({
   settings,
   onChange,
@@ -91,6 +155,9 @@ export default function AnnotationToolbar({
   onExit,
   canUndo = true,
   activeCount,
+  position,
+  onPositionChange,
+  boundsRef,
 }: AnnotationToolbarProps) {
   const isLaser = settings.tool === 'laser';
   const isMagnifier = settings.tool === 'magnifier';
@@ -98,15 +165,282 @@ export default function AnnotationToolbar({
     settings.magnifierZoom,
   );
 
+  // Ref da div raiz: o clamp precisa do tamanho REAL da barra, que varia com a
+  // ferramenta selecionada (no modo lupa ela ganha controles e fica maior).
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  // Estado do arraste em refs (e não em state) porque o pointermove precisa do
+  // valor imediatamente, sem esperar o próximo render.
+  const dragBaseRef = useRef<ToolbarPosition | null>(null);
+  const startPointerRef = useRef<ToolbarPosition | null>(null);
+  const pendingPosRef = useRef<ToolbarPosition | null>(null);
+  // Soma os passos de teclado que chegam ANTES do próximo frame: o componente é
+  // controlado, então sem esse acumulador duas setas seguidas em menos de um
+  // frame partiriam as duas da mesma posição e só uma seria aplicada.
+  const keyStepRef = useRef<ToolbarPosition>({ x: 0, y: 0 });
+  const frameRef = useRef<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  /**
+   * Limita uma posição candidata usando o container do viewer como bounds e o
+   * tamanho real da barra. Devolve null quando não dá para medir com segurança
+   * (jsdom, container desmontado, rect zerado) — quem chama simplesmente ignora.
+   */
+  const computeClamped = useCallback(
+    (candidate: ToolbarPosition): ToolbarPosition | null => {
+      const bar = rootRef.current;
+      const boundsEl = boundsRef?.current ?? bar?.offsetParent ?? null;
+      if (!bar || !boundsEl) return null;
+
+      const barRect = bar.getBoundingClientRect();
+      const boundsRect = boundsEl.getBoundingClientRect();
+      if (!Number.isFinite(boundsRect.width) || !Number.isFinite(boundsRect.height)) return null;
+      if (boundsRect.width <= 0 || boundsRect.height <= 0) return null;
+      if (!Number.isFinite(barRect.width) || !Number.isFinite(barRect.height)) return null;
+
+      return clampToolbarPosition(candidate, {
+        width: boundsRect.width,
+        height: boundsRect.height,
+        toolbarWidth: barRect.width,
+        toolbarHeight: barRect.height,
+      });
+    },
+    [boundsRef],
+  );
+
+  /**
+   * Base do gesto: a posição atual ou, no layout padrão, o canto real da barra
+   * medido no DOM. Assim pegar a alça em qualquer layout continua o arraste a
+   * partir de onde a barra está (sem "salto" na primeira pegada).
+   */
+  const resolveBasePosition = useCallback((): ToolbarPosition | null => {
+    if (position) return { x: position.x, y: position.y };
+
+    const bar = rootRef.current;
+    if (!bar) return null;
+
+    // A base do gesto TEM de ser medida contra o MESMO elemento usado como
+    // bounds no clamp (boundsRef/container do viewer). Usar offsetParent aqui
+    // era um bug: ele é o ancestral POSICIONADO mais próximo, que não é
+    // necessariamente o container do viewer — no layout padrão o arraste
+    // simplesmente não acontecia (base null -> gesto ignorado). O offsetParent
+    // fica só como último recurso, para quem renderizar a barra sem boundsRef.
+    const boundsEl = boundsRef?.current ?? bar.offsetParent ?? null;
+    if (!boundsEl) return null;
+
+    const barRect = bar.getBoundingClientRect();
+    const boundsRect = boundsEl.getBoundingClientRect();
+    if (boundsRect.width <= 0 || boundsRect.height <= 0) return null;
+    if (!Number.isFinite(barRect.left) || !Number.isFinite(barRect.top)) return null;
+
+    // Converte a posição RENDERIZADA (já com translate/centralização) para
+    // coordenadas relativas ao container, descontando o scroll do pai.
+    return {
+      x: barRect.left - boundsRect.left + boundsEl.scrollLeft,
+      y: barRect.top - boundsRect.top + boundsEl.scrollTop,
+    };
+  }, [boundsRef, position]);
+
+  const cancelPendingFrame = useCallback(() => {
+    if (frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    }
+  }, []);
+
+  const flushPending = useCallback(() => {
+    frameRef.current = null;
+    const next = pendingPosRef.current;
+    pendingPosRef.current = null;
+    if (next) onPositionChange?.(next);
+  }, [onPositionChange]);
+
+  /**
+   * Agenda a atualização com UM requestAnimationFrame por frame: o pointermove
+   * chega dezenas de vezes por segundo e o clamp lê o DOM
+   * (getBoundingClientRect) — sem isso, cada evento força layout síncrono e o
+   * arraste engasga.
+   */
+  const schedulePosition = useCallback(
+    (next: ToolbarPosition) => {
+      pendingPosRef.current = next;
+      if (typeof requestAnimationFrame !== 'function') {
+        // Ambiente sem rAF: aplica imediatamente para não perder o movimento.
+        flushPending();
+        return;
+      }
+      if (frameRef.current !== null) return;
+      frameRef.current = requestAnimationFrame(flushPending);
+    },
+    [flushPending],
+  );
+
+  // rAF agendado não pode sobreviver ao desmonte (a barra sai de cena quando o
+  // operador sai do modo anotação).
+  useEffect(() => cancelPendingFrame, [cancelPendingFrame]);
+
+  /** Fim do gesto (pointerup/cancel): aplica o pendente e para de arrastar. */
+  const stopDragging = useCallback(() => {
+    dragBaseRef.current = null;
+    startPointerRef.current = null;
+    keyStepRef.current = { x: 0, y: 0 };
+    setDragging(false);
+    cancelPendingFrame();
+    const pending = pendingPosRef.current;
+    pendingPosRef.current = null;
+    // O pai só persiste a posição aqui, no fim do gesto: gravar no meio do
+    // arraste encheria o localStorage dezenas de vezes por segundo.
+    if (pending) onPositionChange?.(pending);
+  }, [cancelPendingFrame, onPositionChange]);
+
+  const handleDragPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!onPositionChange || e.button !== 0) return;
+    // preventDefault: a alça é um <button>; sem isso o foco/estado de clique do
+    // navegador interfere no gesto. stopPropagation: o canvas de anotação é um
+    // irmão sobreposto e NÃO pode começar um traço a partir da alça.
+    e.preventDefault();
+    e.stopPropagation();
+    const base = resolveBasePosition();
+    if (!base) return;
+    dragBaseRef.current = base;
+    startPointerRef.current = { x: e.clientX, y: e.clientY };
+    setDragging(true);
+    // Captura o ponteiro: os moves continuam chegando mesmo se o cursor sair da
+    // alça (essencial para o arraste não "soltar" no meio do caminho).
+    capturePointer(e.currentTarget, e.pointerId);
+  };
+
+  const handleDragPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    // stopPropagation também no move: se o pointerdown escapasse (ou o pai
+    // tivesse listener no canvas), o arraste não pode virar traço.
+    e.stopPropagation();
+    const base = dragBaseRef.current;
+    const start = startPointerRef.current;
+    if (!base || !start) return;
+    e.preventDefault();
+
+    // Delta SOMADO à base fixa do gesto (e não acumulado a cada evento): como o
+    // state do React só atualiza no próximo frame, acumular deltas perderia
+    // movimento quando dois pointermove chegassem antes do re-render.
+    const candidate = {
+      x: base.x + (e.clientX - start.x),
+      y: base.y + (e.clientY - start.y),
+    };
+    const clamped = computeClamped(candidate);
+    if (!clamped) return;
+    // Clamp em tempo real: a barra nunca sai do container do viewer.
+    schedulePosition(clamped);
+  };
+
+  const handleDragPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    releasePointer(e.currentTarget, e.pointerId);
+    stopDragging();
+  };
+
+  const resetToDefaultLayout = useCallback(() => {
+    pendingPosRef.current = null;
+    keyStepRef.current = { x: 0, y: 0 };
+    cancelPendingFrame();
+    // onPositionChange(null) devolve a barra ao layout padrão (bottom-center).
+    onPositionChange?.(null);
+  }, [cancelPendingFrame, onPositionChange]);
+
+  /** Duplo clique na alça = restaurar o padrão, como na barra de captura. */
+  const handleHandleDoubleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    resetToDefaultLayout();
+  };
+
+  /** Acessibilidade: setas movem 8px (Shift 32px), Home restaura o padrão. */
+  const handleHandleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (!onPositionChange) return;
+    if (e.key === 'Home') {
+      e.preventDefault();
+      e.stopPropagation();
+      resetToDefaultLayout();
+      return;
+    }
+
+    const step = e.shiftKey ? KEYBOARD_STEP_FAST_PX : KEYBOARD_STEP_PX;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === 'ArrowLeft') dx = -step;
+    else if (e.key === 'ArrowRight') dx = step;
+    else if (e.key === 'ArrowUp') dy = -step;
+    else if (e.key === 'ArrowDown') dy = step;
+    else return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    // Mover por teclado a partir do layout padrão exige medir o canto real da
+    // barra; se não houver como medir, não movemos (em vez de "teleportar").
+    const base = resolveBasePosition();
+    if (!base) return;
+    keyStepRef.current = { x: keyStepRef.current.x + dx, y: keyStepRef.current.y + dy };
+    const clamped = computeClamped({
+      x: base.x + keyStepRef.current.x,
+      y: base.y + keyStepRef.current.y,
+    });
+    if (!clamped) return;
+    schedulePosition(clamped);
+    // schedulePosition já cuida do caso sem requestAnimationFrame (aplica na
+    // hora); chamar rAF direto aqui quebrava em ambiente sem rAF.
+    // Diferença imperceptível (1px de teclado repetido) não vira preferência:
+    // evita gravar no storage a cada keydown de uma barra travada no limite.
+    if (Math.hypot(clamped.x - base.x, clamped.y - base.y) < MOVE_EPSILON_PX) return;
+  };
+
   return (
     <div
+      ref={rootRef}
       role="toolbar"
       aria-label="Ferramentas de anotação na tela"
-      className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-center gap-1.5 rounded-xl border border-border/80 bg-surface/95 px-2 py-1.5 text-xs shadow-2xl backdrop-blur-md"
+      className={position ? POSITIONED_CLASSES : DEFAULT_CLASSES}
+      style={position ? { transform: `translate3d(${position.x}px, ${position.y}px, 0)` } : undefined}
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
+      onPointerMove={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
+      {/* Alça de arraste: existe porque a barra fixa em bottom-center cobria
+          justamente a região que o operador precisa anotar (menu Iniciar/barra
+          de tarefas do Windows remoto, que ficam embaixo e no centro). */}
+      <button
+        type="button"
+        data-testid="annotation-toolbar-drag-handle"
+        aria-label="Arrastar barra de anotações (setas movem, Home restaura)"
+        title="Arrastar barra (setas movem, Shift acelera, Home restaura o padrão)"
+        className={`inline-flex h-8 w-6 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:cursor-grabbing ${
+          dragging ? 'cursor-grabbing text-foreground' : ''
+        }`}
+        onPointerDown={handleDragPointerDown}
+        onPointerMove={handleDragPointerMove}
+        onPointerUp={handleDragPointerUp}
+        onPointerCancel={handleDragPointerUp}
+        onKeyDown={handleHandleKeyDown}
+        onDoubleClick={handleHandleDoubleClick}
+      >
+        {/* Ícone da alça: 2 COLUNAS x 3 LINHAS de pontinhos, o mesmo desenho
+            da barra de captura de print do produto (o "drag_indicator" do
+            Material Symbols é 3x2 — deitado —, por isso o SVG inline). A
+            orientação vertical é a convenção de "agarre" do produto.
+            aria-hidden: a alça já tem aria-label/title; sem isso o leitor de
+            tela anunciaria um gráfico vazio dentro de um botão rotulado. */}
+        <svg viewBox="0 0 16 16" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+          <circle cx="6" cy="3.5" r="1.35" />
+          <circle cx="10" cy="3.5" r="1.35" />
+          <circle cx="6" cy="8" r="1.35" />
+          <circle cx="10" cy="8" r="1.35" />
+          <circle cx="6" cy="12.5" r="1.35" />
+          <circle cx="10" cy="12.5" r="1.35" />
+        </svg>
+      </button>
+
+      <span className="h-5 w-px bg-border/80" />
+
       {/* Ferramentas */}
       <div className="flex items-center gap-0.5" role="group" aria-label="Ferramentas">
         {TOOLS.map((t) => {

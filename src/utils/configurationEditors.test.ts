@@ -906,8 +906,15 @@ describe("teto global de chamadas de tools MCP (McpToolCallsPerMinute)", () => {
     expect(field!.kind).not.toBe("json");
   });
 
-  it("valida a faixa 1..600 e recusa 0 (o backend valida o mesmo range)", () => {
-    expect(validateFieldValue("number", "0", "McpToolCallsPerMinute")).not.toBe(true);
+  it("aceita 0 = SEM LIMITE (sentinela legítimo, 0..600 no backend)", () => {
+    // Contrato NOVO (2026-11-28): McpToolRateLimitCatalog.UnlimitedCallsPerMinute = 0
+    // é sentinela LEGÍTIMO de "sem limite", não mais um valor recusado. A UI que
+    // travava o 0 impedia o operador de salvar o default da instalação.
+    expect(validateFieldValue("number", "0", "McpToolCallsPerMinute")).toBe(true);
+    expect(validateFieldValue("number", "0", "McpToolCallsPerMinute")).toBe(true);
+  });
+
+  it("valida a faixa 0..600 e recusa negativos e >600", () => {
     expect(validateFieldValue("number", "1", "McpToolCallsPerMinute")).toBe(true);
     expect(validateFieldValue("number", "20", "McpToolCallsPerMinute")).toBe(true);
     expect(validateFieldValue("number", "600", "McpToolCallsPerMinute")).toBe(true);
@@ -916,19 +923,37 @@ describe("teto global de chamadas de tools MCP (McpToolCallsPerMinute)", () => {
     expect(validateFieldValue("number", "abc", "McpToolCallsPerMinute")).not.toBe(true);
   });
 
+  it("a mensagem de faixa inválida passa a citar 0..600", () => {
+    const message = validateFieldValue("number", "-1", "McpToolCallsPerMinute");
+    expect(typeof message).toBe("string");
+    expect(message as string).toContain("0..600");
+  });
+
   it("converte para número no payload (int no backend)", () => {
     expect(parseFieldValue("number", "45", "McpToolCallsPerMinute")).toBe(45);
   });
 
-  it("no servidor nasce com 20 (o backend recusa 0 neste campo)", () => {
+  it("no servidor nasce com 0 = SEM LIMITE (DefaultCallsPerMinute da instalação)", () => {
+    // O backend mudou o DefaultCallsPerMinute para 0 (sem limite) em 2026-11-28.
+    // O campo não declara defaultValue: o fallback de kind number ("0") já é o
+    // valor certo, e declarar "20" reintroduziria o teto antigo na tela.
     const field = serverEditableFields.find(
       (item) => item.key === "McpToolCallsPerMinute",
     );
-    expect(field?.defaultValue).toBe("20");
-    expect(fieldDefault("number", field)).toBe("20");
+    expect(field?.defaultValue).toBeUndefined();
+    expect(fieldDefault("number", field)).toBe("0");
 
     const draft = buildServerDraft(undefined, serverEditableFields);
-    expect(draft.McpToolCallsPerMinute).toBe("20");
+    expect(draft.McpToolCallsPerMinute).toBe("0");
+  });
+
+  it("0 digitado no servidor é ACEITO e vai como número (sem limite)", () => {
+    const field = serverEditableFields.find(
+      (item) => item.key === "McpToolCallsPerMinute",
+    );
+    expect(field).toBeDefined();
+    expect(validateFieldValue(field!.kind, "0", field!.key)).toBe(true);
+    expect(parseFieldValue(field!.kind, "0", field!.key)).toBe(0);
   });
 
   it("NÃO muda o default dos outros campos number (continua 0)", () => {
@@ -953,13 +978,57 @@ describe("teto global de chamadas de tools MCP (McpToolCallsPerMinute)", () => {
     for (const [scope, fields] of scopes) {
       const description =
         fields.find((item) => item.key === "McpToolCallsPerMinute")?.description ?? "";
-      expect(description, `${scope} não cita o padrão 20`).toContain("20");
+      // "0" continua aparecendo na descrição, agora como SEM LIMITE (padrão da
+      // instalação) e não mais como "Padrão: 20".
+      expect(description, `${scope} não cita o 0`).toContain("0");
       expect(description, `${scope} não cita a faixa 1..600`).toContain("1..600");
-      expect(description.toLowerCase(), `${scope} não cita o limite por ferramenta`).toContain(
-        "ferramenta",
-      );
+      expect(description, `${scope} não cita SEM LIMITE`).toContain("SEM LIMITE");
+      expect(
+        description.toLowerCase(),
+        `${scope} não cita o limite por ferramenta`,
+      ).toContain("ferramenta");
       expect(description, `${scope} não cita o MENOR`).toContain("MENOR");
+      expect(description, `${scope} ainda anuncia o padrão antigo 20`).not.toContain(
+        "Padrão: 20",
+      );
+      expect(
+        description,
+        `${scope} ainda anuncia o padrão herdado antigo 20`,
+      ).not.toContain("Padrão herdado: 20");
     }
+  });
+
+  it("explica 0/vazio = sem limite, 1..600 = limite explícito e o que é herdado", () => {
+    for (const [scope, fields] of scopes) {
+      const description =
+        fields.find((item) => item.key === "McpToolCallsPerMinute")?.description ?? "";
+      expect(description.toLowerCase(), `${scope} não explica o 0/sem limite`).toContain(
+        "sem limite",
+      );
+      expect(description, `${scope} não cita a faixa explícita`).toContain("1..600");
+      expect(
+        description.toLowerCase(),
+        `${scope} não explica o que o vazio faz`,
+      ).toContain("vazio");
+      // Vazio só é o default herdável se a descrição disser de QUEM ele herda.
+      expect(
+        description.toLowerCase(),
+        `${scope} não diz de quem o vazio herda`,
+      ).toContain(scope === "server" ? "0 (ou vazio)" : "herda");
+    }
+
+    // O 0 só é "sem limite" porque as descrições também dizem o que acontece
+    // quando o escopo está vazio: cliente/site herdam o escopo superior.
+    expect(
+      clientEditableFields
+        .find((item) => item.key === "McpToolCallsPerMinute")
+        ?.description?.toLowerCase(),
+    ).toContain("vazio herda do servidor");
+    expect(
+      siteEditableFields
+        .find((item) => item.key === "McpToolCallsPerMinute")
+        ?.description?.toLowerCase(),
+    ).toContain("vazio herda do cliente");
   });
 
   it("herdáveis de cliente/site avisam de quem herdam", () => {

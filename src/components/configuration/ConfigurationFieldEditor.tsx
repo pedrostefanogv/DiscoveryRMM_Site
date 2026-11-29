@@ -94,8 +94,11 @@ export function ConfigurationFieldEditor({
   const innerLabel = isPlain ? undefined : "Valor local";
 
   const numberRanges: Record<string, { min: number; max: number }> = {
-    // Mesma faixa de ConfigurationService.CheckRange no backend (1..600).
-    McpToolCallsPerMinute: { min: 1, max: 600 },
+    // Mesma faixa de ConfigurationService.CheckRange no backend (0..600).
+    // 0 é o sentinela LEGÍTIMO de "SEM LIMITE" (McpToolRateLimitCatalog.
+    // UnlimitedCallsPerMinute = 0) — por isso o input não pode ter min={1},
+    // que travaria o valor no cliente. Negativos e >600 seguem recusados.
+    McpToolCallsPerMinute: { min: 0, max: 600 },
     inventoryIntervalHours: { min: 1, max: 168 },
     remoteConsentTimeoutSeconds: { min: 10, max: 600 },
     agentHeartbeatIntervalSeconds: { min: 10, max: 3600 },

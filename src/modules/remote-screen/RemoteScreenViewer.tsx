@@ -25,6 +25,13 @@ import {
   type AnnotationCommand,
   type AnnotationSettings,
 } from './annotations/types';
+import {
+  clampToolbarPosition,
+  clearStoredToolbarPosition,
+  readStoredToolbarPosition,
+  storeToolbarPosition,
+  type ToolbarPosition,
+} from './annotations/toolbarPosition';
 
 interface FrameHeader {
   seq: number;
@@ -218,6 +225,14 @@ export default function RemoteScreenViewer({
   const [annotationResetToken, setAnnotationResetToken] = useState(0);
   const [annotationClearToken, setAnnotationClearToken] = useState(0);
   const resetAnnotationHistoryRef = useRef<() => void>(() => {});
+  // Posição da barra de anotações (null = layout padrão, fixo em bottom-center).
+  // O operador reclamou que a barra fixa cobria exatamente a região que ele
+  // precisa desenhar (o menu Iniciar / a barra de tarefas do Windows remoto
+  // ficam embaixo, no centro). A posição é lembrada entre sessões para ele não
+  // ter que arrastar a barra toda vez que entrar no modo anotação.
+  // Leitura no inicializador do useState: acontece uma única vez, na montagem.
+  const [annotationToolbarPosition, setAnnotationToolbarPosition] =
+    useState<ToolbarPosition | null>(() => readStoredToolbarPosition());
   // Combinação aguardando confirmação do agent (evento special_key em .event).
   const specialKeyPendingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frameCountRef = useRef(0);
@@ -1526,6 +1541,89 @@ export default function RemoteScreenViewer({
     sendAnnotationRef.current(buildClearAnnotationsCommand());
   }, [syncAnnotationHistory]);
 
+  /**
+   * Reaplica o clamp com o tamanho ATUAL da barra e o container de agora.
+   * Devolve a posição recebida sem alteração quando não dá para medir com
+   * segurança (jsdom, container desmontado/oculto, barra ainda não renderizada):
+   * sem medição não há como saber onde é "dentro", e NÃO se pode assumir
+   * toolbarWidth/Height = 0 — com zeros o limite vira a borda do container e a
+   * barra "pularia" para o canto.
+   */
+  const clampToolbarPositionToCurrentView = useCallback(
+    (pos: ToolbarPosition): ToolbarPosition => {
+      const container = containerRef.current;
+      const containerRect = container?.getBoundingClientRect() ?? null;
+      if (!container || !containerRect || containerRect.width <= 0 || containerRect.height <= 0) {
+        return pos;
+      }
+
+      // A barra é o único [role="toolbar"] do viewer (alça, ferramentas, ações).
+      const toolbar = container.querySelector<HTMLElement>('[role="toolbar"]');
+      const toolbarRect = toolbar?.getBoundingClientRect() ?? null;
+      if (!toolbarRect || !Number.isFinite(toolbarRect.width) || !Number.isFinite(toolbarRect.height)) {
+        return pos;
+      }
+
+      return clampToolbarPosition(pos, {
+        width: containerRect.width,
+        height: containerRect.height,
+        toolbarWidth: toolbarRect.width,
+        toolbarHeight: toolbarRect.height,
+      });
+    },
+    [],
+  );
+
+  /**
+   * Reposicionamento da barra de anotação (alça de arraste): reclampa com o
+   * tamanho atual da barra + o container de agora e grava a preferência.
+   * null = voltar ao layout padrão (duplo clique na alça / tecla Home), que
+   * também limpa a preferência salva.
+   */
+  const handleAnnotationToolbarPositionChange = useCallback(
+    (pos: ToolbarPosition | null) => {
+      setAnnotationToolbarPosition(() => {
+        if (!pos) {
+          // Preferência é opcional: se o storage falhar, o reset continua valendo
+          // apenas na sessão atual.
+          clearStoredToolbarPosition();
+          return null;
+        }
+        const clamped = clampToolbarPositionToCurrentView(pos);
+        storeToolbarPosition(clamped);
+        return clamped;
+      });
+    },
+    [clampToolbarPositionToCurrentView],
+  );
+
+  /**
+   * Reclampa a posição restaurada do storage sempre que o container muda de
+   * tamanho (montagem, resize da janela, fullscreen, troca de escala).
+   *
+   * PORQUÊ: a posição salva vale para o container em que foi escolhida. Numa
+   * janela/resolução menor o canto salvo pode cair FORA da área visível — a
+   * barra ficaria inacessível e o operador não conseguiria nem pegar a alça
+   * para trazê-la de volta. O clamp na leitura devolve a barra para dentro.
+   */
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+
+    const reclamp = () => {
+      setAnnotationToolbarPosition((current) =>
+        current ? clampToolbarPositionToCurrentView(current) : current,
+      );
+    };
+
+    // A barra só é medida depois de renderizada (modo anotação): o observer
+    // cobre justamente a entrada no modo, quando o container ganha o toolbar.
+    const observer = new ResizeObserver(reclamp);
+    observer.observe(container);
+    reclamp();
+    return () => observer.disconnect();
+  }, [annotating, clampToolbarPositionToCurrentView]);
+
   const handleExitAnnotating = useCallback(() => {
     onAnnotatingChange?.(false);
     canvasRef.current?.focus();
@@ -1581,6 +1679,9 @@ export default function RemoteScreenViewer({
           onExit={handleExitAnnotating}
           canUndo={activeAnnotationCount > 0}
           activeCount={activeAnnotationCount}
+          position={annotationToolbarPosition}
+          onPositionChange={handleAnnotationToolbarPositionChange}
+          boundsRef={containerRef}
         />
       )}
 
