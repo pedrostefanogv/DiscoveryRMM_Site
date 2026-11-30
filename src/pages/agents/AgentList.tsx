@@ -24,8 +24,9 @@ import UpdatePowerActionModal from '@/components/agents/UpdatePowerActionModal';
 import AgentNotificationModal, { type AgentNotificationPayload } from '@/components/agents/AgentNotificationModal';
 import WakeOnLanModal from '@/components/agents/WakeOnLanModal';
 import { PowerActionVerbDialog } from '@/components/agents/PowerActionVerbDialog';
-import { POWER_ACTION_VERBS, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
-import type { Agent } from '@/api';
+import { POWER_ACTION_VERBS, getPowerActionVerb, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
+import { ADVANCED_ACTIONS, ADVANCED_MENU_ICON } from '@/components/agents/advancedActions';
+import type { Agent, PowerActionKind } from '@/api';
 import { getAgentLastSeen, isAgentOnlineNow, isAgentPossiblyOnline } from '@/utils/agentStatus';
 import { hasPendingWindowsUpdatePowerOption } from '@/utils/agentReboot';
 import { requestFullInventory } from '@/utils/agentInventoryRefresh';
@@ -259,6 +260,14 @@ export default function AgentList() {
     ? isAgentPossiblyOnline(contextMenu.agent, now)
     : false;
   const contextAgentOffline = contextMenu !== null && !contextAgentOnline;
+  // Sinal ESTRITO (frescor/servidor), separado de `contextAgentOnline`: os
+  // reinícios em BIOS/UEFI e nas Opções Avançadas são comandos DIRETOS e sempre
+  // usaram `isAgentOnlineNow`. Trocar pelo sinal conservador (mais permissivo)
+  // habilitaria o reinício numa janela de ~90s a 3min em que a UI já considera a
+  // máquina offline — exatamente o caso em que o comando falha no dispatch.
+  const contextAgentOnlineNow = contextMenu
+    ? isAgentOnlineNow(contextMenu.agent, now)
+    : false;
   const offlineHint = 'Máquina offline — sessão ao vivo indisponível';
   const offlineQueueHint = 'Máquina offline — o comando entra na fila e é entregue quando o agente reconectar';
   // Hard delete (exclusão definitiva) — exige digitar o nome do agente.
@@ -289,6 +298,12 @@ export default function AgentList() {
   const patchesSubmenuRef = useRef<HTMLDivElement | null>(null);
   const [patchesSubmenuOpen, setPatchesSubmenuOpen] = useState(false);
   const [patchesSubmenuAnchor, setPatchesSubmenuAnchor] = useState<{ top: number; left: number; right: number } | null>(null);
+  // Submenu "Avançado" (inventário, debug, reinícios especiais, recovery):
+  // terceiro par de estado âncora/aberto, pelo mesmo motivo do Patches — os
+  // submenus são independentes e compartilhar estado faria um fechar o outro.
+  const advancedSubmenuRef = useRef<HTMLDivElement | null>(null);
+  const [advancedSubmenuOpen, setAdvancedSubmenuOpen] = useState(false);
+  const [advancedSubmenuAnchor, setAdvancedSubmenuAnchor] = useState<{ top: number; left: number; right: number } | null>(null);
   const lastKnownIpByAgentRef = useRef<Map<string, string>>(new Map());
 
   // Lixeira: busca somente quando a visão de excluídos está aberta.
@@ -340,6 +355,8 @@ export default function AgentList() {
     // apontando para a posição do agente anterior.
     setPatchesSubmenuOpen(false);
     setPatchesSubmenuAnchor(null);
+    setAdvancedSubmenuOpen(false);
+    setAdvancedSubmenuAnchor(null);
   }, [contextMenu]);
 
   // Mantém o menu de contexto inteiro dentro da viewport (bordas direita/inferior).
@@ -383,6 +400,42 @@ export default function AgentList() {
     const rect = anchor.getBoundingClientRect();
     setPowerSubmenuAnchor({ top: rect.top, left: rect.left, right: rect.right });
     setPowerSubmenuOpen(true);
+  };
+
+  // Mesma regra de posicionamento dos demais submenus: vira para a esquerda
+  // quando não há espaço à direita e sobe quando passaria da base da tela.
+  useLayoutEffect(() => {
+    const el = advancedSubmenuRef.current;
+    if (!advancedSubmenuOpen || !advancedSubmenuAnchor || !el) return;
+
+    const margin = 8;
+    const rect = el.getBoundingClientRect();
+    let left = advancedSubmenuAnchor.right;
+    if (left + rect.width > window.innerWidth - margin) {
+      left = advancedSubmenuAnchor.left - rect.width;
+    }
+    left = Math.max(margin, Math.min(left, window.innerWidth - rect.width - margin));
+    const top = Math.max(margin, Math.min(advancedSubmenuAnchor.top, window.innerHeight - rect.height - margin));
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+  }, [advancedSubmenuOpen, advancedSubmenuAnchor]);
+
+  const openAdvancedSubmenu = (anchor: HTMLElement) => {
+    const rect = anchor.getBoundingClientRect();
+    setAdvancedSubmenuAnchor({ top: rect.top, left: rect.left, right: rect.right });
+    setAdvancedSubmenuOpen(true);
+  };
+
+  // Despacha o item do submenu "Avançado" pelo `kind` do catálogo
+  // (advancedActions.tsx). Os reinícios especiais reutilizam o fluxo dos verbos
+  // de energia (`handlePowerVerb`), que é quem abre o diálogo de confirmação.
+  const handleAdvancedAction = (agent: AgentWithClient, kind: string) => {
+    setContextMenu(null);
+    if (kind === 'inventory') return handleRefreshInventory(agent);
+    if (kind === 'debug') return void openRemoteDebug(agent);
+    // Recovery confirma por diálogo próprio (requireText quando online).
+    if (kind === 'recovery') return setRecoveryConfirmAgent(agent);
+    return handlePowerVerb(agent, getPowerActionVerb(kind as PowerActionKind));
   };
 
   // Mesma regra de posicionamento do submenu de energia: vira para a esquerda
@@ -1829,18 +1882,6 @@ export default function AgentList() {
             <button
               className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
               onClick={() => {
-                void openRemoteDebug(contextMenu.agent);
-              }}
-              disabled={!contextAgentOnline || remoteDebugAgentId === contextMenu.agent.id}
-              title={contextAgentOnline ? undefined : offlineHint}
-            >
-              <Icon name="bug_report" className="h-4 w-4" />
-              {remoteDebugAgentId === contextMenu.agent.id ? 'Abrindo debug...' : 'Ver debug'}
-              {!contextAgentOnline && <MenuTag label="offline" />}
-            </button>
-            <button
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-              onClick={() => {
                 void handleTriggerAgentUpdate(contextMenu.agent);
               }}
               disabled={updatingAgentId === contextMenu.agent.id}
@@ -1850,28 +1891,9 @@ export default function AgentList() {
               {updatingAgentId === contextMenu.agent.id ? 'Disparando update...' : 'Atualizar agente'}
               {!contextAgentOnline && <MenuTag label="na fila" />}
             </button>
-            {/* Recoleta COMPLETA do inventário — hardware, software, impressoras,
-                portas, conexões, inicialização, tarefas agendadas e Windows Update.
-                Mesma semântica de "Atualizar agente": o dispatcher persiste o
-                comando, então offline NÃO desabilita (só entra na fila).
-                Ícone "history" e não "inventory_2": este último já é o glifo do
-                gatilho do submenu Patches logo abaixo, e repetir deixaria as duas
-                ações visualmente ambíguas no mesmo menu. */}
-            <button
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-              onClick={() => {
-                void handleRefreshInventory(contextMenu.agent);
-              }}
-              disabled={!canExecuteAgent || refreshingInventoryAgentId === contextMenu.agent.id}
-              title={!canExecuteAgent
-                ? 'Sem permissão para executar ações no agente'
-                : contextAgentOnline ? undefined : offlineQueueHint}
-            >
-              <Icon name="history" className="h-4 w-4" />
-              {refreshingInventoryAgentId === contextMenu.agent.id ? 'Solicitando...' : 'Recoletar inventário'}
-              {!canExecuteAgent && <Badge>sem permissão</Badge>}
-              {canExecuteAgent && !contextAgentOnline && <MenuTag label="na fila" />}
-            </button>
+            {/* "Recoletar inventário", "Ver debug" e "Recovery" saíram do topo:
+                agora vivem no submenu "Avançado" logo abaixo, junto dos dois
+                reinícios especiais. */}
             <button
               className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
               onClick={() => openNotificationModal(contextMenu.agent)}
@@ -2015,8 +2037,10 @@ export default function AgentList() {
                       <Icon name="power_settings_new" className="h-4 w-4" />
                       Desligar
                     </button>
-                    {/* Verbos do comando genérico "poweraction" — declarados
-                        em powerActionVerbs.tsx (fonte única dos três menus). */}
+                    {/* Os reinícios em BIOS/UEFI e nas Opções Avançadas saíram
+                        do submenu de energia: agora vivem no submenu "Avançado"
+                        (advancedActions.tsx). "Bloquear sessão" — o único verbo
+                        restante — continua aqui. */}
                     {POWER_ACTION_VERBS.map(verb => (
                       <Fragment key={verb.kind}>
                         {verb.separatorBefore && <div className="my-1 border-t border-border" />}
@@ -2069,6 +2093,87 @@ export default function AgentList() {
                 {wakeOnLan.isPending ? 'Enviando...' : 'Wake-on-LAN'}
               </button>
             )}
+            {/* Submenu "Avançado": inventário, debug, reinícios especiais e
+                Recovery — ações de diagnóstico/reparo que antes ocupavam o topo
+                do menu (ou o submenu de energia). Catálogo/ordem vêm de
+                advancedActions.tsx (fonte única dos três menus); aqui só se
+                resolve o handler de cada kind em handleAdvancedAction. */}
+            <div
+              className="relative flex w-full"
+              onMouseEnter={event => openAdvancedSubmenu(event.currentTarget)}
+              onMouseLeave={() => setAdvancedSubmenuOpen(false)}
+            >
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={advancedSubmenuOpen}
+                onClick={event => openAdvancedSubmenu(event.currentTarget)}
+                onFocus={event => openAdvancedSubmenu(event.currentTarget)}
+                className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
+              >
+                <Icon name={ADVANCED_MENU_ICON} className="h-4 w-4" />
+                Avançado
+                <Icon name="chevron_right" className="ml-auto h-4 w-4" />
+              </button>
+              {advancedSubmenuOpen && advancedSubmenuAnchor && (
+                <div
+                  ref={advancedSubmenuRef}
+                  role="menu"
+                  aria-label="Opções avançadas"
+                  className="fixed z-[60] max-h-[calc(100vh-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
+                  style={{ left: advancedSubmenuAnchor.right, top: advancedSubmenuAnchor.top }}
+                >
+                  {ADVANCED_ACTIONS.map(action => {
+                    const isInventory = action.kind === 'inventory';
+                    const isDebug = action.kind === 'debug';
+                    const isRecovery = action.kind === 'recovery';
+                    // Disponibilidade por item, preservando a semântica anterior:
+                    // inventário/recovery são persistidos (só a permissão bloqueia);
+                    // debug e os reinícios especiais exigem a máquina alcançável.
+                    const disabled = isInventory
+                      ? !canExecuteAgent || refreshingInventoryAgentId === contextMenu.agent.id
+                      : isDebug
+                        ? !contextAgentOnline || remoteDebugAgentId === contextMenu.agent.id
+                        : isRecovery
+                          ? !canExecuteAgent || recoveringAgentId === contextMenu.agent.id
+                          : !contextAgentOnlineNow;
+                    const label = isInventory
+                      ? (refreshingInventoryAgentId === contextMenu.agent.id ? 'Solicitando...' : action.label)
+                      : isDebug
+                        ? (remoteDebugAgentId === contextMenu.agent.id ? 'Abrindo debug...' : action.label)
+                        : isRecovery
+                          ? (recoveringAgentId === contextMenu.agent.id ? 'Solicitando...' : action.label)
+                          : action.label;
+                    const title = isDebug
+                      ? (contextAgentOnline ? action.hint : offlineHint)
+                      : !canExecuteAgent && (isInventory || isRecovery)
+                        ? 'Sem permissão para executar ações no agente'
+                        : isInventory || isRecovery
+                          ? (contextAgentOnline ? action.hint : offlineQueueHint)
+                          : (contextAgentOnlineNow ? action.hint : offlineHint);
+                    return (
+                      <Fragment key={action.kind}>
+                        {action.separatorBefore && <div className="my-1 border-t border-border" />}
+                        <button
+                          className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 ${action.danger ? 'text-red-600 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/10' : 'text-foreground'}`}
+                          onClick={() => handleAdvancedAction(contextMenu.agent, action.kind)}
+                          disabled={disabled}
+                          title={title}
+                        >
+                          <Icon name={action.icon} className="h-4 w-4" />
+                          {label}
+                          {isInventory && !canExecuteAgent && <Badge>sem permissão</Badge>}
+                          {isRecovery && !canExecuteAgent && <Badge>sem permissão</Badge>}
+                          {isInventory && canExecuteAgent && !contextAgentOnline && <MenuTag label="na fila" />}
+                          {isRecovery && canExecuteAgent && !contextAgentOnline && <MenuTag label="na fila" />}
+                          {isDebug && !contextAgentOnline && <MenuTag label="offline" />}
+                        </button>
+                      </Fragment>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
             {canManageAgent && contextMenu.agent.zeroTouchPending && (
               <button
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-warning transition-colors hover:bg-warning/10 disabled:cursor-not-allowed disabled:opacity-60"
@@ -2090,25 +2195,6 @@ export default function AgentList() {
               >
                 <Icon name="open_with" className="h-4 w-4" />
                 Transferir agente
-              </button>
-            )}
-            {/* Recuperação de fábrica: destrutiva no cliente (perde logs,
-                histórico local e caches). Comando persistido pelo dispatcher:
-                offline NÃO desabilita, só entra na fila. Fica imediatamente antes
-                de "Mover para a lixeira" — são as duas ações destrutivas do menu
-                e usam o mesmo tratamento visual de perigo. */}
-            {canExecuteAgent && (
-              <button
-                className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 dark:text-red-300 dark:hover:bg-red-500/10"
-                onClick={() => {
-                  setRecoveryConfirmAgent(contextMenu.agent);
-                }}
-                disabled={recoveringAgentId === contextMenu.agent.id}
-                title={contextAgentOnline ? undefined : offlineQueueHint}
-              >
-                <Icon name="restore" className="h-4 w-4" />
-                {recoveringAgentId === contextMenu.agent.id ? "Solicitando..." : "Recovery"}
-                {!contextAgentOnline && <MenuTag label="na fila" />}
               </button>
             )}
             {canManageAgent && (

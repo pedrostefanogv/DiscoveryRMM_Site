@@ -43,8 +43,43 @@ export interface PowerActionVerb {
  * `delaySeconds: 0` em todos: são comandos diretos do operador e o fluxo de
  * cada verbo é decidido pelo agent (sem o contador/adiamento do PSADT dos
  * restart/shutdown legados). `notifyUser: false` pelo mesmo motivo.
+ *
+ * Os reinícios em BIOS/UEFI e nas Opções Avançadas (`restart-firmware` e
+ * `restart-advanced`) NÃO aparecem neste submenu: viraram itens do submenu
+ * "Avançado" (ver `advancedActions.tsx`). Eles continuam declarados em
+ * `ADVANCED_POWER_VERBS` logo abaixo, porque `getPowerActionVerb` — usado pelo
+ * diálogo de confirmação — precisa encontrar os três verbos pelo `kind`.
  */
 export const POWER_ACTION_VERBS: PowerActionVerb[] = [
+  {
+    kind: 'lock',
+    label: 'Bloquear sessão',
+    icon: 'lock',
+    separatorBefore: true,
+    hint: 'bloqueia a sessão do usuário — reversível e sem perda de trabalho',
+    confirmTitle: 'Bloquear sessão',
+    confirmLabel: 'Bloquear agora',
+    confirmMessage: (agentName) => (
+      <>
+        A sessão do usuário em <span className="font-semibold">{agentName}</span> será{' '}
+        <span className="font-semibold">bloqueada imediatamente</span>. O bloqueio é reversível — o
+        usuário volta digitando a senha — e <span className="font-semibold">nada é perdido</span>.
+        Se não houver sessão interativa ativa, o agente devolve uma falha informativa no histórico.
+      </>
+    ),
+    request: { action: 'lock', delaySeconds: 0, force: false, notifyUser: false, message: '' },
+    errorMessage: 'Falha ao enviar o comando de bloqueio de sessão.',
+  },
+];
+
+/**
+ * Verbos que vivem no submenu "Avançado" (não no "Energia").
+ *
+ * Declarados à parte só para manter o diálogo de confirmação funcionando: o
+ * menu Avançado itera `ADVANCED_ACTIONS` (que traz rótulo/ícone/danger) e
+ * resolve o payload por `getPowerActionVerb(kind)`.
+ */
+export const ADVANCED_POWER_VERBS: PowerActionVerb[] = [
   {
     kind: 'restart-firmware',
     label: 'Reiniciar na BIOS/UEFI',
@@ -85,26 +120,10 @@ export const POWER_ACTION_VERBS: PowerActionVerb[] = [
     request: { action: 'restart-advanced', delaySeconds: 0, force: true, notifyUser: false, message: '' },
     errorMessage: 'Falha ao enviar o comando de reinício nas Opções Avançadas.',
   },
-  {
-    kind: 'lock',
-    label: 'Bloquear sessão',
-    icon: 'lock',
-    separatorBefore: true,
-    hint: 'bloqueia a sessão do usuário — reversível e sem perda de trabalho',
-    confirmTitle: 'Bloquear sessão',
-    confirmLabel: 'Bloquear agora',
-    confirmMessage: (agentName) => (
-      <>
-        A sessão do usuário em <span className="font-semibold">{agentName}</span> será{' '}
-        <span className="font-semibold">bloqueada imediatamente</span>. O bloqueio é reversível — o
-        usuário volta digitando a senha — e <span className="font-semibold">nada é perdido</span>.
-        Se não houver sessão interativa ativa, o agente devolve uma falha informativa no histórico.
-      </>
-    ),
-    request: { action: 'lock', delaySeconds: 0, force: false, notifyUser: false, message: '' },
-    errorMessage: 'Falha ao enviar o comando de bloqueio de sessão.',
-  },
 ];
+
+/** Todos os verbos conhecidos (Energia + Avançado). Fonte de `getPowerActionVerb`. */
+const ALL_POWER_VERBS: PowerActionVerb[] = [...POWER_ACTION_VERBS, ...ADVANCED_POWER_VERBS];
 
 /** Ícone de um verbo com o tamanho padrão dos itens de menu. */
 export function powerVerbIcon(verb: PowerActionVerb, className = 'h-4 w-4'): ReactNode {
@@ -113,7 +132,7 @@ export function powerVerbIcon(verb: PowerActionVerb, className = 'h-4 w-4'): Rea
 
 /** Busca um verbo pelo `kind`. Lança se o verbo não existir (erro de programação). */
 export function getPowerActionVerb(kind: PowerActionKind): PowerActionVerb {
-  const verb = POWER_ACTION_VERBS.find((candidate) => candidate.kind === kind);
+  const verb = ALL_POWER_VERBS.find((candidate) => candidate.kind === kind);
   if (!verb) throw new Error(`verbo de energia desconhecido: ${kind}`);
   return verb;
 }

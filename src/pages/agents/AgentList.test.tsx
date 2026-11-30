@@ -20,7 +20,10 @@ const { restoreMock, purgeMock, deleteMock, deletedParamsMock, heartbeatsMock, s
   deletedParamsMock: vi.fn(),
   heartbeatsMock: new Map<string, unknown>(),
   // Controla o status online dos cards/menu em cada teste.
-  statusFlag: { online: true },
+  // `online` mantém os dois predicados juntos (comportamento padrão dos testes).
+  // `onlineNow`/`possiblyOnline` permitem DIVERGI-los para cobrir a janela em que
+  // a UI já considera a máquina offline mas o status do servidor ainda diz Online.
+  statusFlag: { online: true, onlineNow: null as boolean | null, possiblyOnline: null as boolean | null },
   // Controla a permissão devolvida por useAuthorization em cada teste.
   permissionFlag: { allowed: true },
   // Mapa de campos customizados real: permite exercitar o filtro avançado.
@@ -157,8 +160,8 @@ vi.mock('@/utils/agentStatus', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/utils/agentStatus')>();
   return {
     ...actual,
-    isAgentOnlineNow: () => statusFlag.online,
-    isAgentPossiblyOnline: () => statusFlag.online,
+    isAgentOnlineNow: () => statusFlag.onlineNow ?? statusFlag.online,
+    isAgentPossiblyOnline: () => statusFlag.possiblyOnline ?? statusFlag.online,
   };
 });
 vi.mock('@/auth/authorization', () => ({
@@ -451,6 +454,9 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
 
   afterEach(() => {
     statusFlag.online = true;
+    // Testes que divergem os dois sinais precisam devolver o estado neutro.
+    statusFlag.onlineNow = null;
+    statusFlag.possiblyOnline = null;
     permissionFlag.allowed = true;
     refreshDataMock.mockReset();
     recoverMock.mockReset();
@@ -473,6 +479,19 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     const wrapper = label.closest('div.relative.flex');
     expect(wrapper).not.toBeNull();
     return wrapper as HTMLElement;
+  }
+
+  /**
+   * Abre o submenu "Avançado" (inventário, debug, reinícios especiais e
+   * Recovery). Mesmo mecanismo do `energyTrigger`: o hover no wrapper é quem
+   * revela os itens.
+   */
+  function openAdvancedSubmenu() {
+    const label = screen.getByText('Avançado');
+    const wrapper = label.closest('div.relative.flex');
+    expect(wrapper).not.toBeNull();
+    fireEvent.mouseOver(wrapper as HTMLElement);
+    return screen.getByRole('menu', { name: 'Opções avançadas' });
   }
 
   it('fecha o submenu de energia ao abrir o menu de contexto de outro agente', () => {
@@ -500,13 +519,13 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     expect(screen.queryByText('Ligar')).toBeNull();
   });
 
-  it('oferece "Reiniciar na BIOS/UEFI" no submenu de energia e pede confirmação', () => {
+  it('oferece "Reiniciar na BIOS/UEFI" no submenu Avançado e pede confirmação', () => {
     renderPage();
 
     openContextMenuFor('ATIVO-01', 40, 40);
-    fireEvent.mouseOver(energyTrigger());
+    openAdvancedSubmenu();
 
-    // O verbo de firmware aparece junto de Reiniciar/Desligar.
+    // O verbo de firmware fica no Avançado (saiu do submenu de energia).
     const item = screen.getByText('Reiniciar na BIOS/UEFI');
     fireEvent.click(item);
 
@@ -520,7 +539,7 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     renderPage();
 
     openContextMenuFor('ATIVO-01', 40, 40);
-    fireEvent.mouseOver(energyTrigger());
+    openAdvancedSubmenu();
 
     // Opções Avançadas de inicialização (menu do WinRE, com modo de segurança e
     // reparo). Diferente do /fw, funciona também em BIOS legado — por isso a UI
@@ -529,6 +548,43 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
 
     const confirm = screen.getByRole('button', { name: 'Entrar nas Opções Avançadas' });
     expect(confirm).toBeTruthy();
+  });
+
+
+  it('mantém o gate ESTRITO dos reinícios quando os dois sinais divergem', () => {
+    // Janela crítica (~90s a ~3min): a UI já considera a máquina offline pelo
+    // frescor, mas o servidor ainda a trata como Online. Nessa faixa o submenu de
+    // energia NÃO aparece e o reinício precisa continuar desabilitado — ele é
+    // comando DIRETO e falharia no dispatch.
+    statusFlag.onlineNow = false;
+    statusFlag.possiblyOnline = true;
+    renderPage();
+
+    openContextMenuFor('ATIVO-01', 40, 40);
+
+    // Sem energia (gate estrito)...
+    expect(screen.queryByText('Energia')).toBeNull();
+
+    // ...e o Avançado, que aparece sempre, mantém o reinício bloqueado. Se o
+    // call site tivesse trocado para o sinal conservador, viria habilitado.
+    openAdvancedSubmenu();
+    const bios = screen.getByRole('button', { name: /Reiniciar na BIOS\/UEFI/ }) as HTMLButtonElement;
+    expect(bios.disabled).toBe(true);
+    expect(bios.getAttribute('title')).toMatch(/offline/i);
+  });
+
+  it('não oferece mais os reinícios especiais dentro do submenu de energia', () => {
+    renderPage();
+
+    openContextMenuFor('ATIVO-01', 40, 40);
+    fireEvent.mouseOver(energyTrigger());
+
+    // Eles migraram para o submenu "Avançado": ficar nos dois lugares deixaria a
+    // mesma ação duplicada em menus diferentes.
+    expect(screen.queryByText('Reiniciar na BIOS/UEFI')).toBeNull();
+    expect(screen.queryByText('Reiniciar nas Opções Avançadas')).toBeNull();
+    // Bloquear sessão permanece no Energia (é operação de sessão, não de reparo).
+    expect(screen.getByText('Bloquear sessão')).toBeTruthy();
   });
 
   it('não exibe "Cancelar energia pendente" e oferece "Bloquear sessão" no submenu', () => {
@@ -600,25 +656,31 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     // Sessões ao vivo não conectam sem o agent: ficam desabilitadas.
     const remote = screen.getByRole('button', { name: 'Acesso remoto' }) as HTMLButtonElement;
     const chat = screen.getByRole('button', { name: 'Abrir chat' }) as HTMLButtonElement;
-    const debug = screen.getByRole('button', { name: 'Ver debug' }) as HTMLButtonElement;
     expect(remote.disabled).toBe(true);
     expect(chat.disabled).toBe(true);
-    expect(debug.disabled).toBe(true);
     expect(remote.getAttribute('title')).toMatch(/sessão ao vivo indisponível/i);
 
     // Comandos persistidos pelo dispatcher continuam disponíveis, com aviso de fila.
     const update = screen.getByRole('button', { name: 'Atualizar agente' }) as HTMLButtonElement;
-    const inventory = screen.getByRole('button', { name: 'Recoletar inventário' }) as HTMLButtonElement;
     const notify = screen.getByRole('button', { name: 'Enviar notificação' }) as HTMLButtonElement;
     expect(update.disabled).toBe(false);
-    expect(inventory.disabled).toBe(false);
     expect(notify.disabled).toBe(false);
     expect(update.getAttribute('title')).toMatch(/entra na fila/i);
-    expect(inventory.getAttribute('title')).toMatch(/entra na fila/i);
     expect(notify.getAttribute('title')).toMatch(/entra na fila/i);
-    // Os itens habilitados mostram o selo "na fila" (não dependem de tooltip).
-    // Quatro hoje: Atualizar agente, Recoletar inventário, Enviar notificação e
-    // Recovery (comando persistido; o dispatcher entrega ao reconectar).
+
+    // Debug (sessão ao vivo) fica desabilitado; inventário e Recovery (comandos
+    // persistidos) seguem disponíveis — tudo dentro do submenu "Avançado".
+    openAdvancedSubmenu();
+    const debug = screen.getByRole('button', { name: 'Ver debug' }) as HTMLButtonElement;
+    const inventory = screen.getByRole('button', { name: 'Recoletar inventário' }) as HTMLButtonElement;
+    const recovery = screen.getByRole('button', { name: /^Recovery$/ }) as HTMLButtonElement;
+    expect(debug.disabled).toBe(true);
+    expect(inventory.disabled).toBe(false);
+    expect(recovery.disabled).toBe(false);
+    expect(inventory.getAttribute('title')).toMatch(/entra na fila/i);
+    expect(recovery.getAttribute('title')).toMatch(/entra na fila/i);
+    // Os itens habilitados mostram o selo "na fila" (não dependem de tooltip):
+    // Atualizar agente, Enviar notificação, Recoletar inventário e Recovery.
     expect(screen.getAllByText('na fila')).toHaveLength(4);
 
     // Cabeçalho explica o estado ao usuário.
@@ -788,13 +850,15 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
 
   function openInventoryModal() {
     openContextMenuFor('ATIVO-01', 40, 40);
+    openAdvancedSubmenu();
     fireEvent.click(screen.getByText('Recoletar inventário'));
   }
 
-  it('oferece "Recoletar inventário" no menu de contexto', () => {
+  it('oferece "Recoletar inventário" no submenu Avançado', () => {
     renderPage();
 
-    const menu = openContextMenuFor('ATIVO-01', 40, 40);
+    openContextMenuFor('ATIVO-01', 40, 40);
+    const menu = openAdvancedSubmenu();
 
     const item = within(menu).getByRole('button', { name: /Recoletar inventário/ }) as HTMLButtonElement;
     expect(item.disabled).toBe(false);
@@ -895,6 +959,7 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     renderPage();
 
     openContextMenuFor('ATIVO-01', 40, 40);
+    openAdvancedSubmenu();
 
     const item = screen.getByRole('button', { name: /Recoletar inventário/ }) as HTMLButtonElement;
     expect(item.disabled).toBe(true);
@@ -908,6 +973,7 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
 
   function openRecoveryModal() {
     openContextMenuFor('ATIVO-01', 40, 40);
+    openAdvancedSubmenu();
     fireEvent.click(screen.getByRole('button', { name: /^Recovery$/ }));
   }
 
@@ -920,10 +986,11 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     return within(dialog).getByRole('textbox') as HTMLInputElement;
   }
 
-  it('oferece "Recovery" no menu de contexto', () => {
+  it('oferece "Recovery" no submenu Avançado', () => {
     renderPage();
 
-    const menu = openContextMenuFor('ATIVO-01', 40, 40);
+    openContextMenuFor('ATIVO-01', 40, 40);
+    const menu = openAdvancedSubmenu();
 
     const item = within(menu).getByRole('button', { name: /Recovery/ }) as HTMLButtonElement;
     expect(item.disabled).toBe(false);
@@ -991,20 +1058,25 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     expect(screen.getByText(/Recovery: limpar configuração local do agente/i)).toBeTruthy();
   });
 
-  it('sem permissão de execução a ação não é oferecida', () => {
+  it('sem permissão de execução a ação fica desabilitada (não some do submenu)', () => {
     permissionFlag.allowed = false;
     renderPage();
 
     openContextMenuFor('ATIVO-01', 40, 40);
+    const menu = openAdvancedSubmenu();
 
-    expect(screen.queryByRole('button', { name: /^Recovery$/ })).toBeNull();
+    // O nome acessível inclui o Badge "sem permissão" renderizado no item.
+    const item = within(menu).getByRole('button', { name: /^Recovery/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(true);
+    expect(item.getAttribute('title')).toMatch(/sem permissão/i);
   });
 
   it('agente offline continua oferecendo a ação (o comando entra na fila)', () => {
     statusFlag.online = false;
     renderPage();
 
-    const menu = openContextMenuFor('ATIVO-01', 40, 40);
+    openContextMenuFor('ATIVO-01', 40, 40);
+    const menu = openAdvancedSubmenu();
 
     const item = within(menu).getByRole('button', { name: /Recovery/ }) as HTMLButtonElement;
     expect(item.disabled).toBe(false);

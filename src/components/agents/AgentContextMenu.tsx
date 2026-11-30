@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { ApiError, agentUpdatesApi } from '@/api';
+import { ApiError, agentUpdatesApi, type PowerActionKind } from '@/api';
 import { Icon, ConfirmDialog, ContextMenu, type ContextMenuItem } from '@/components/ui';
 import { TransferAgentModal } from '@/components/agents/TransferAgentModal';
 import PowerActionModal from '@/components/agents/PowerActionModal';
@@ -9,7 +9,9 @@ import UpdatePowerActionModal from '@/components/agents/UpdatePowerActionModal';
 import AgentNotificationModal, { type AgentNotificationPayload } from '@/components/agents/AgentNotificationModal';
 import WakeOnLanModal from '@/components/agents/WakeOnLanModal';
 import { PowerActionVerbDialog } from '@/components/agents/PowerActionVerbDialog';
-import { POWER_ACTION_VERBS, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
+import { POWER_ACTION_VERBS, getPowerActionVerb, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
+import { ADVANCED_ACTIONS, ADVANCED_MENU_ICON, advancedActionIcon } from '@/components/agents/advancedActions';
+import { requestFullInventory } from '@/utils/agentInventoryRefresh';
 import { useApproveZeroTouch, useDeleteAgent, usePowerAction, useRecoverAgent, useRestartAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import { useSendAgentNotification } from '@/hooks/useAgentAlerts';
 import {
@@ -76,6 +78,7 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const deleteConfirmOnline = isAgentPossiblyOnline(agent, now);
 
   const [remoteDebugAgentId, setRemoteDebugAgentId] = useState<string | null>(null);
+  const [refreshingInventoryAgentId, setRefreshingInventoryAgentId] = useState<string | null>(null);
   const [updatingAgentId, setUpdatingAgentId] = useState<string | null>(null);
   const [scanningPatchesAgentId, setScanningPatchesAgentId] = useState<string | null>(null);
   const [approvingPatchesAgentId, setApprovingPatchesAgentId] = useState<string | null>(null);
@@ -119,6 +122,26 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
       toast.error(error instanceof Error ? error.message : 'Falha ao abrir o console de remote debug.');
     } finally {
       setRemoteDebugAgentId(null);
+    }
+  };
+
+  // Recoleta COMPLETA de inventário (recoleta de todas as fatias de uma vez).
+  // Assíncrona: o comando é persistido pelo dispatcher e o resultado chega no
+  // upload do próprio agente. Offline NÃO bloqueia — só entra na fila.
+  const handleRefreshInventory = async () => {
+    if (refreshingInventoryAgentId) return;
+    setRefreshingInventoryAgentId(agent.id);
+    try {
+      const response = await requestFullInventory(agent.id);
+      toast.success(
+        response.queued
+          ? `Recoleta de inventário na fila para ${agent.displayName ?? agent.hostname}. Será executada quando o agente reconectar.`
+          : `Recoleta de inventário solicitada para ${agent.displayName ?? agent.hostname}.`,
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Falha ao solicitar a recoleta de inventário.');
+    } finally {
+      setRefreshingInventoryAgentId(null);
     }
   };
 
@@ -297,15 +320,6 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
       onClick: openSupportChat,
     },
     {
-      key: 'debug',
-      label: remoteDebugAgentId === agent.id ? 'Abrindo debug...' : 'Ver debug',
-      icon: <Icon name="bug_report" className="h-4 w-4" />,
-      // Console de debug é uma sessão ao vivo (stream NATS + liveness).
-      disabled: remoteDebugAgentId === agent.id || !canReachAgent,
-      hint: canReachAgent ? undefined : offlineLiveHint,
-      onClick: () => { void openRemoteDebug(); },
-    },
-    {
       key: 'update',
       label: updatingAgentId === agent.id ? 'Disparando update...' : 'Atualizar agente',
       icon: <Icon name="refresh" className="h-4 w-4" />,
@@ -393,8 +407,10 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
           danger: true,
           onClick: () => setPowerActionAgent({ agent, action: 'shutdown' }),
         },
-        // Verbos do comando genérico "poweraction" — declarados em
-        // powerActionVerbs.tsx (fonte única dos três menus).
+        // Os reinícios em BIOS/UEFI e nas Opções Avançadas saíram daqui: agora
+        // vivem no submenu "Avançado" (advancedActions.tsx). "Bloquear sessão",
+        // que era um verbo do mesmo comando genérico, continua no submenu de
+        // energia por ser uma operação de energia/ sessão.
         ...POWER_ACTION_VERBS.map((verb) => ({
           key: verb.kind,
           label: verb.label,
@@ -446,19 +462,68 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
     });
   }
 
-  // Recuperação de fábrica: o agente apaga a configuração local (C:\ProgramData\Discovery),
-  // o cache de artefatos P2P (%WINDIR%\Temp\Discovery) e reinicia o serviço,
-  // preservando o token da API e o endereço do servidor. Passa pelo dispatcher
-  // persistente — offline NÃO bloqueia, só entra na fila (daí o hint).
+  // Submenu "Avançado": operações de diagnóstico e reparo que antes ficavam no
+  // nível de topo (Ver debug, Recovery) ou dentro de "Energia" (os dois
+  // reinícios especiais). Agrupá-las encurta o menu principal sem tirar nenhuma
+  // capacidade. A ordem/catálogo vêm de advancedActions.tsx (fonte única dos
+  // três menus); aqui só se resolve o handler de cada kind.
+  //
+  // Disponibilidade por item (mesma semântica de antes):
+  //  - inventário e recovery: comando persistido pelo dispatcher — offline NÃO
+  //    bloqueia, só entra na fila;
+  //  - debug: sessão ao vivo NATS — exige o agente alcançável;
+  //  - reinícios BIOS/UEFI e Opções Avançadas: comando direto — exigem online.
   items.push({
-    key: 'recovery',
-    label: recoverAgent.isPending ? 'Recuperando...' : 'Recovery',
-    icon: <Icon name="restore" className="h-4 w-4" />,
-    danger: true,
+    key: 'advanced',
+    label: 'Avançado',
+    icon: <Icon name={ADVANCED_MENU_ICON} className="h-4 w-4" />,
     separatorBefore: true,
-    disabled: !canExecuteAgent || recoverAgent.isPending,
-    hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
-    onClick: () => setRecoveryConfirmOpen(true),
+    children: ADVANCED_ACTIONS.map((action) => {
+      if (action.kind === 'inventory') {
+        return {
+          key: action.kind,
+          label: refreshingInventoryAgentId === agent.id ? 'Solicitando...' : action.label,
+          icon: advancedActionIcon(action),
+          hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
+          disabled: !canExecuteAgent || refreshingInventoryAgentId === agent.id,
+          onClick: () => { void handleRefreshInventory(); },
+        };
+      }
+      if (action.kind === 'debug') {
+        return {
+          key: action.kind,
+          label: remoteDebugAgentId === agent.id ? 'Abrindo debug...' : action.label,
+          icon: advancedActionIcon(action),
+          hint: canReachAgent ? action.hint : offlineLiveHint,
+          disabled: remoteDebugAgentId === agent.id || !canReachAgent,
+          onClick: () => { void openRemoteDebug(); },
+        };
+      }
+      if (action.kind === 'recovery') {
+        return {
+          key: action.kind,
+          label: recoverAgent.isPending ? 'Recuperando...' : action.label,
+          icon: advancedActionIcon(action),
+          danger: true,
+          separatorBefore: action.separatorBefore,
+          hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
+          disabled: !canExecuteAgent || recoverAgent.isPending,
+          onClick: () => setRecoveryConfirmOpen(true),
+        };
+      }
+      // Reinícios especiais: verbos do comando genérico "poweraction".
+      const verb = getPowerActionVerb(action.kind as PowerActionKind);
+      return {
+        key: action.kind,
+        label: verb.label,
+        icon: powerVerbIcon(verb),
+        danger: verb.danger,
+        separatorBefore: action.separatorBefore,
+        hint: canReachAgent ? verb.hint : offlineLiveHint,
+        disabled: !online,
+        onClick: () => setPowerVerbAgent({ agent, verb }),
+      };
+    }),
   });
 
   if (canManageAgent) {

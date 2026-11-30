@@ -508,10 +508,23 @@ describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
     fireEvent.click(screen.getByRole('button', { name: /Ações/ }));
   }
 
+  /**
+   * Abre o submenu "Avançado" do menu de ações (inventário, debug, reinícios
+   * especiais e Recovery). O gatilho revela os itens no hover.
+   */
+  function openAdvancedSubmenu() {
+    const label = screen.getByText('Avançado');
+    const wrapper = label.closest('div.relative.flex');
+    expect(wrapper).not.toBeNull();
+    fireEvent.mouseOver(wrapper as HTMLElement);
+    return screen.getByRole('menu', { name: 'Opções avançadas' });
+  }
+
   it('oferece "Recoletar inventário" no menu de ações', async () => {
     await renderPage();
 
     openActionsMenu();
+    openAdvancedSubmenu();
 
     const item = screen.getByRole('button', { name: /Recoletar inventário/ }) as HTMLButtonElement;
     expect(item.disabled).toBe(false);
@@ -521,6 +534,7 @@ describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
     await renderPage();
 
     openActionsMenu();
+    openAdvancedSubmenu();
     fireEvent.click(screen.getByRole('button', { name: /Recoletar inventário/ }));
 
     // O diálogo existe sobretudo para permitir desmarcar o Windows Update.
@@ -533,6 +547,7 @@ describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
     await renderPage();
 
     openActionsMenu();
+    openAdvancedSubmenu();
     fireEvent.click(screen.getByRole('button', { name: /Recoletar inventário/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Recoletar' }));
 
@@ -557,6 +572,7 @@ describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
     await renderPage();
 
     openActionsMenu();
+    openAdvancedSubmenu();
     fireEvent.click(screen.getByRole('button', { name: /Recoletar inventário/ }));
     fireEvent.click(screen.getByLabelText(/Incluir varredura de Windows Update/i));
     fireEvent.click(screen.getByRole('button', { name: 'Recoletar' }));
@@ -574,6 +590,7 @@ describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
     await renderPage();
 
     openActionsMenu();
+    openAdvancedSubmenu();
 
     const item = screen.getByRole('button', { name: /Recovery/ }) as HTMLButtonElement;
     expect(item.disabled).toBe(false);
@@ -583,6 +600,7 @@ describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
     await renderPage();
 
     openActionsMenu();
+    openAdvancedSubmenu();
     fireEvent.click(screen.getByRole('button', { name: /Recovery/ }));
 
     // Ação irreversível no cliente: exige confirmação com o nome do agente.
@@ -590,10 +608,40 @@ describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
     expect(screen.getByText(/Recovery: limpar configuração local do agente/i)).toBeTruthy();
   });
 
+  it('fecha o menu de ações ao escolher uma ação do Avançado', async () => {
+    await renderPage();
+
+    openActionsMenu();
+    openAdvancedSubmenu();
+    fireEvent.click(screen.getByRole('button', { name: /Ver debug/ }));
+
+    // Sem isto o menu ficaria aberto por cima da janela que a ação abre —
+    // comportamento diferente de todos os outros itens deste menu.
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+
+  it('não reabre o submenu Avançado já expandido depois de fechar o menu', async () => {
+    await renderPage();
+
+    openActionsMenu();
+    openAdvancedSubmenu();
+    expect(screen.getByRole('menu', { name: 'Opções avançadas' })).toBeTruthy();
+
+    // Fecha clicando fora do wrapper do menu.
+    fireEvent.mouseDown(document.body);
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    // O estado do submenu é do componente PAI: sem reset ele voltaria aberto.
+    openActionsMenu();
+    expect(screen.queryByRole('menu', { name: 'Opções avançadas' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: /Avançado/ }).getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('exige digitar o nome do agente para confirmar', async () => {
     await renderPage();
 
     openActionsMenu();
+    openAdvancedSubmenu();
     fireEvent.click(screen.getByRole('button', { name: /Recovery/ }));
 
     const confirmar = screen.getByRole('button', { name: /Executar Recovery/ }) as HTMLButtonElement;
@@ -610,6 +658,7 @@ describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
     await renderPage();
 
     openActionsMenu();
+    openAdvancedSubmenu();
     fireEvent.click(screen.getByRole('button', { name: /Recovery/ }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'AORUSAXV2' } });

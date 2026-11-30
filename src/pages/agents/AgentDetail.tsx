@@ -41,14 +41,15 @@ import { AgentPinnedSensorsCard } from '@/components/agents/AgentPinnedSensorsCa
 import { AgentWindowsUpdatesPanel } from '@/components/agents/AgentWindowsUpdatesPanel';
 import WakeOnLanModal from '@/components/agents/WakeOnLanModal';
 import { PowerActionVerbDialog } from '@/components/agents/PowerActionVerbDialog';
-import { POWER_ACTION_VERBS, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
+import { POWER_ACTION_VERBS, getPowerActionVerb, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
+import { ADVANCED_ACTIONS, ADVANCED_MENU_ICON, advancedActionIcon, getAdvancedAction } from '@/components/agents/advancedActions';
 import { NotesPanel } from '@/components/notes/NotesPanel';
 import { PinnedNotesCard } from '@/components/notes/PinnedNotesCard';
 import { AgentCustomFieldsCard } from '@/components/custom-fields/AgentCustomFieldsCard';
 import { AgentPinnedCustomFields } from '@/components/custom-fields/AgentPinnedCustomFields';
 import { useAgentCustomFieldSchema } from '@/hooks/useCustomFields';
 import { DetailTabs, type DetailTab } from '@/components/entity/DetailTabs';
-import type { LogEntry, ScheduledTaskInfo, SensorUpsertRequest, StartupItemInfo } from '@/api';
+import type { LogEntry, PowerActionKind, ScheduledTaskInfo, SensorUpsertRequest, StartupItemInfo } from '@/api';
 import { ApiError, agentUpdatesApi, agentsApi, describeSensorsError } from '@/api';
 import { requestFullInventory } from '@/utils/agentInventoryRefresh';
 import InventoryRefreshModal from '@/components/agents/InventoryRefreshModal';
@@ -243,6 +244,7 @@ export default function AgentDetail() {
   const [isPowerMenuOpen, setIsPowerMenuOpen] = useState(false);
   // Submenu de energia ("Reiniciar / Desligar") aberto ao lado via hover.
   const [powerSubmenuOpen, setPowerSubmenuOpen] = useState(false);
+  const [advancedSubmenuOpen, setAdvancedSubmenuOpen] = useState(false);
   const [powerAction, setPowerAction] = useState<'restart' | 'shutdown' | null>(null);
   const [updatePowerAction, setUpdatePowerAction] = useState<'restart' | 'shutdown' | null>(null);
   // Verbo de energia genérico pendente de confirmação num diálogo dedicado
@@ -608,6 +610,10 @@ export default function AgentDetail() {
 
       if (powerMenuRef.current && !powerMenuRef.current.contains(event.target as Node)) {
         setIsPowerMenuOpen(false);
+        // Submenus são estado do PAI: como só o painel é desmontado ao fechar, o
+        // submenu ficaria "já aberto" na próxima abertura do menu.
+        setPowerSubmenuOpen(false);
+        setAdvancedSubmenuOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -977,6 +983,56 @@ export default function AgentDetail() {
     }
   };
 
+  // -- Submenu "Avançado" --------------------------------------------------
+  // Catálogo/ordem em advancedActions.tsx (fonte única dos três menus). Cada
+  // kind é resolvido aqui; os rótulos dinâmicos (ações em andamento) seguem os
+  // mesmos textos que os itens de topo usavam antes da reorganização.
+
+  /**
+   * Rótulo de uma ação, com o texto de progresso quando ela está em andamento.
+   *
+   * O rótulo em repouso vem do CATÁLOGO (advancedActions.tsx) — nunca de um
+   * literal local: era assim que o detalhe mostrava "Ver Debug" enquanto os
+   * outros dois menus mostravam "Ver debug".
+   */
+  const advancedActionLabel = (kind: string): string => {
+    const label = getAdvancedAction(kind).label;
+    if (kind === 'inventory') return isRefreshingInventory ? 'Solicitando...' : label;
+    if (kind === 'debug') return isOpeningRemoteDebug ? 'Abrindo debug...' : label;
+    if (kind === 'recovery') return isRecoveringAgent ? 'Recuperando...' : label;
+    return getPowerActionVerb(kind as PowerActionKind).label;
+  };
+
+  /** Motivo de indisponibilidade (ou undefined quando a ação está disponível). */
+  const advancedActionTitle = (kind: string): string | undefined => {
+    if (kind === 'debug') return canReachAgent ? undefined : offlineLiveHint;
+    if (!canExecuteAgent) return 'Sem permissão para executar ações no agente';
+    if (kind === 'inventory' || kind === 'recovery') {
+      return canReachAgent ? undefined : offlineQueueHint;
+    }
+    // Reinícios especiais: comando direto, exigem a máquina online.
+    return isOnlineNow ? undefined : offlineLiveHint;
+  };
+
+  const isAdvancedActionDisabled = (kind: string): boolean => {
+    if (kind === 'inventory') return isRefreshingInventory || !canExecuteAgent;
+    if (kind === 'debug') return isOpeningRemoteDebug || !canReachAgent;
+    if (kind === 'recovery') return isRecoveringAgent || !canExecuteAgent;
+    return !isOnlineNow || restartAgent.isPending || shutdownAgent.isPending || powerActionMutation.isPending;
+  };
+
+  const handleAdvancedAction = (kind: string) => {
+    // Fecha o menu de ações inteiro (não só o submenu): todos os demais itens
+    // deste menu fazem o mesmo, e sem isto o menu ficaria aberto por cima do
+    // diálogo/janela que a ação abre.
+    setIsPowerMenuOpen(false);
+    setAdvancedSubmenuOpen(false);
+    if (kind === 'inventory') return handleRefreshInventory();
+    if (kind === 'debug') return void handleOpenRemoteDebug();
+    if (kind === 'recovery') return setRecoveryConfirmOpen(true);
+    return handleOpenPowerVerb(getPowerActionVerb(kind as PowerActionKind));
+  };
+
   const handleOpenWakeOnLan = () => {
     setIsPowerMenuOpen(false);
     setWakeOnLanModalOpen(true);
@@ -1176,20 +1232,6 @@ export default function AgentDetail() {
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
                 onClick={() => {
                   setIsPowerMenuOpen(false);
-                  void handleOpenRemoteDebug();
-                }}
-                disabled={isOpeningRemoteDebug || !canReachAgent}
-                title={canReachAgent ? undefined : offlineLiveHint}
-              >
-                <Icon name="bug_report" className="h-4 w-4" />
-                {isOpeningRemoteDebug ? 'Abrindo debug...' : 'Ver Debug'}
-                {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">offline</span>}
-              </button>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={() => {
-                  setIsPowerMenuOpen(false);
                   void handleTriggerAgentUpdate();
                 }}
                 disabled={isTriggeringAgentUpdate || !canExecuteAgent}
@@ -1205,54 +1247,9 @@ export default function AgentDetail() {
                 {isTriggeringAgentUpdate ? 'Atualizando...' : 'Atualizar agente'}
                 {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
               </button>
-              {/* Recoleta COMPLETA do inventário (todas as fatias de uma vez).
-                  Comando persistido pelo dispatcher: offline NÃO desabilita, só
-                  entra na fila. Ícone "history" evita colidir com o "refresh" de
-                  "Atualizar agente" logo acima (que é auto-update do BINÁRIO). */}
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={() => {
-                  setIsPowerMenuOpen(false);
-                  void handleRefreshInventory();
-                }}
-                disabled={isRefreshingInventory || !canExecuteAgent}
-                title={
-                  !canExecuteAgent
-                    ? 'Sem permissão para executar ações no agente'
-                    : canReachAgent
-                      ? undefined
-                      : offlineQueueHint
-                }
-              >
-                <Icon name="history" className="h-4 w-4" />
-                {isRefreshingInventory ? 'Solicitando...' : 'Recoletar inventário'}
-                {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
-              </button>
-              {/* Recuperação de fábrica: apaga a config local do agente
-                  (C:\ProgramData\Discovery), o cache P2P em %WINDIR%\Temp\Discovery e
-                  reinicia o serviço. Comando persistido pelo dispatcher — offline
-                  NÃO desabilita, só entra na fila. */}
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={() => {
-                  setIsPowerMenuOpen(false);
-                  setRecoveryConfirmOpen(true);
-                }}
-                disabled={isRecoveringAgent || !canExecuteAgent}
-                title={
-                  !canExecuteAgent
-                    ? 'Sem permissão para executar ações no agente'
-                    : canReachAgent
-                      ? undefined
-                      : offlineQueueHint
-                }
-              >
-                <Icon name="restore" className="h-4 w-4" />
-                {isRecoveringAgent ? 'Recuperando...' : 'Recovery'}
-                {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
-              </button>
+              {/* Recoleta completa e Recovery saíram daqui: agora vivem no
+                  submenu "Avançado" (advancedActions.tsx), junto de Ver Debug e
+                  dos dois reinícios especiais. */}
               <button
                 type="button"
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
@@ -1264,6 +1261,51 @@ export default function AgentDetail() {
                 <Icon name="web_asset" className="h-4 w-4" />
                 Automação
               </button>
+
+              {/* Submenu "Avançado": operações de diagnóstico e reparo que antes
+                  ficavam no topo do menu (Ver Debug, Recoletar inventário,
+                  Recovery) ou dentro de "Energia" (os dois reinícios especiais).
+                  Catálogo/ordem vêm de advancedActions.tsx (fonte única dos três
+                  menus); aqui só se resolve o handler de cada kind. */}
+              <div
+                className="relative flex w-full"
+                onMouseEnter={() => setAdvancedSubmenuOpen(true)}
+                onMouseLeave={() => setAdvancedSubmenuOpen(false)}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={advancedSubmenuOpen}
+                  onClick={() => setAdvancedSubmenuOpen((open) => !open)}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
+                >
+                  <Icon name={ADVANCED_MENU_ICON} className="h-4 w-4" />
+                  Avançado
+                  <Icon name="chevron_right" className="ml-auto h-4 w-4" />
+                </button>
+                {advancedSubmenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Opções avançadas"
+                    className="absolute right-full top-0 z-50 min-w-[200px] overflow-hidden rounded-lg border border-border bg-surface shadow-xl"
+                  >
+                    {ADVANCED_ACTIONS.map((action) => (
+                      <button
+                        key={action.kind}
+                        type="button"
+                        className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${action.separatorBefore ? 'border-t border-border ' : ''}${action.danger ? 'text-danger hover:bg-danger/10' : 'text-foreground hover:bg-surface-hover'}`}
+                        onClick={() => handleAdvancedAction(action.kind)}
+                        disabled={isAdvancedActionDisabled(action.kind)}
+                        title={advancedActionTitle(action.kind)}
+                      >
+                        {advancedActionIcon(action)}
+                        {advancedActionLabel(action.kind)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div className="border-t border-border" />
 
@@ -1306,8 +1348,10 @@ export default function AgentDetail() {
                         <Icon name="power_settings_new" className="h-4 w-4" />
                         Desligar
                       </button>
-                      {/* Verbos do comando genérico "poweraction" — declarados
-                          em powerActionVerbs.tsx (fonte única dos três menus). */}
+                      {/* Os reinícios em BIOS/UEFI e nas Opções Avançadas saíram
+                          daqui: agora vivem no submenu "Avançado". "Bloquear
+                          sessão" — o único verbo restante de POWER_ACTION_VERBS —
+                          continua no submenu de energia. */}
                       {POWER_ACTION_VERBS.map((verb) => (
                         <button
                           key={verb.kind}

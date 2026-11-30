@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -121,6 +121,21 @@ function gatilhoPatches(): HTMLElement {
     .find((botao) => botao.getAttribute('aria-haspopup') === 'menu' && /Patches/.test(botao.textContent ?? '')) as HTMLElement;
 }
 
+/** Gatilho do submenu "Avançado" (mesmo critério do gatilho de Patches). */
+function gatilhoAvancado(): HTMLElement {
+  return screen
+    .getAllByRole('button')
+    .find((botao) => botao.getAttribute('aria-haspopup') === 'menu' && /Avançado/.test(botao.textContent ?? '')) as HTMLElement;
+}
+
+/** Abre o submenu "Avançado" e devolve o elemento role="menu" dele. */
+function abrirAvancado(): HTMLElement {
+  const gatilho = gatilhoAvancado();
+  expect(gatilho).toBeTruthy();
+  fireEvent.mouseOver(gatilho);
+  return gatilho.parentElement!.querySelector('[role="menu"]') as HTMLElement;
+}
+
 beforeEach(() => {
   navigateSpy.mockClear();
   scanSpy.mockClear();
@@ -214,11 +229,82 @@ describe('AgentContextMenu — submenu Patches', () => {
   });
 });
 
-describe('AgentContextMenu — Recovery', () => {
-  it('oferece a ação "Recovery" no menu de contexto', () => {
+describe('AgentContextMenu — submenu Avançado', () => {
+  it('agrupa inventário, debug, reinícios especiais e Recovery num submenu', () => {
     renderMenu();
 
-    expect(screen.getByRole('menuitem', { name: /Recovery/ })).toBeTruthy();
+    const submenu = abrirAvancado();
+    for (const nome of [
+      'Recoletar inventário',
+      'Ver debug',
+      'Reiniciar na BIOS/UEFI',
+      'Reiniciar nas Opções Avançadas',
+      'Recovery',
+    ]) {
+      expect(within(submenu).getByRole('menuitem', { name: new RegExp(nome) })).toBeTruthy();
+    }
+  });
+
+  it('tira essas ações do nível de topo do menu', () => {
+    renderMenu();
+
+    // O ContextMenu compartilhado mantém o painel do submenu montado e apenas o
+    // esconde (classe "invisible"), então um queryByRole sozinho não provaria a
+    // mudança: a asserção certa é o painel continuar FECHADO até o hover.
+    expect(gatilhoAvancado().getAttribute('aria-expanded')).toBe('false');
+
+    // E, com o submenu aberto, cada item aparece exatamente UMA vez — antes
+    // "Ver debug" e "Recovery" também estavam no nível de topo.
+    const submenu = abrirAvancado();
+    for (const nome of ['Ver debug', 'Recoletar inventário', 'Recovery']) {
+      expect(within(submenu).getAllByRole('menuitem', { name: new RegExp(nome) })).toHaveLength(1);
+    }
+  });
+
+  it('não oferece os reinícios especiais no submenu de energia', () => {
+    renderMenu();
+
+    const gatilhoEnergia = screen
+      .getAllByRole('button')
+      .find((botao) => botao.getAttribute('aria-haspopup') === 'menu' && /Energia/.test(botao.textContent ?? ''));
+    expect(gatilhoEnergia).toBeTruthy();
+    fireEvent.mouseOver(gatilhoEnergia as HTMLElement);
+
+    // Escopo restrito ao painel de Energia: os verbos migraram para o Avançado
+    // e não podem aparecer nos dois submenus. "Bloquear sessão" permanece aqui.
+    const painelEnergia = (gatilhoEnergia as HTMLElement).parentElement!.querySelector('[role="menu"]') as HTMLElement;
+    expect(within(painelEnergia).queryByRole('menuitem', { name: /Reiniciar na BIOS\/UEFI/ })).toBeNull();
+    expect(within(painelEnergia).queryByRole('menuitem', { name: /Reiniciar nas Opções Avançadas/ })).toBeNull();
+    expect(within(painelEnergia).getByRole('menuitem', { name: /Bloquear sessão/ })).toBeTruthy();
+  });
+
+  it('sem permissão de execução inventário e Recovery ficam desabilitados', () => {
+    hasAnyPermission.mockImplementation((perms: string[]) =>
+      perms.some((p) => p.startsWith('Agents.View') || p.startsWith('agents.view')),
+    );
+
+    renderMenu();
+
+    const submenu = abrirAvancado();
+    expect((within(submenu).getByRole('menuitem', { name: /Recoletar inventário/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(submenu).getByRole('menuitem', { name: /Recovery/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('com o agente offline o debug fica desabilitado e os comandos de fila não', () => {
+    renderMenu({ status: 'Offline', lastSeenAt: new Date(NOW - 2 * 24 * 60 * 60 * 1000).toISOString() });
+
+    const submenu = abrirAvancado();
+    expect((within(submenu).getByRole('menuitem', { name: /Ver debug/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(submenu).getByRole('menuitem', { name: /Recoletar inventário/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(submenu).getByRole('menuitem', { name: /Recovery/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe('AgentContextMenu — Recovery', () => {
+  it('oferece a ação "Recovery" no submenu Avançado', () => {
+    renderMenu();
+
+    expect(within(abrirAvancado()).getByRole('menuitem', { name: /Recovery/ })).toBeTruthy();
   });
 
   it('exige confirmação com o nome do agente antes de executar', async () => {
