@@ -1,16 +1,241 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { getPublicFileDownloadUrl, getPublicPortal, getZeroTouchDownloadUrl } from "@/api/publicDownloads";
+import type { ManagedFileSummaryDto } from "@/api/files";
 import { PublicPortalLayout, formatBytes } from "./PublicPortalLayout";
 import { Icon } from "@/components/ui/Icon";
+import { FileIcon } from "@/modules/remote-files/fileIcons";
 
 function normalizeFolder(path?: string | null): string {
   if (!path) return "/";
   const parts = path.replace(/\\/g, "/").split("/").filter((s) => s && s !== "." && s !== "..");
   return parts.length === 0 ? "/" : `/${parts.join("/")}`;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Modo de exibicao                                                            */
+/* -------------------------------------------------------------------------- */
+
+export type PublicFilesViewMode = "list" | "grid";
+
+/**
+ * Default LISTA: a pagina publica existe para o visitante encontrar e baixar um
+ * arquivo. Nome, tamanho e SHA-256 cabem numa linha horizontal sem que ele
+ * precise varrer uma grade, e a lista deixa a pagina curta mesmo com catalogo
+ * grande (fluxo identico ao das versoes anteriores). A GRADE continua a um
+ * clique, para quem prefere reconhecer o tipo pelo icone grande.
+ */
+export const DEFAULT_PUBLIC_FILES_VIEW_MODE: PublicFilesViewMode = "list";
+
+/**
+ * Preferencia de exibicao no localStorage. E uma pagina PUBLICA e sem login,
+ * entao ha duas opcoes: guardar por dispositivo ou manter so em memoria.
+ * Guardar por dispositivo e aceitavel porque:
+ *   - NAO e dado sensivel nem identificador de usuario (um unico booleano
+ *     "lista ou grade"), nao ha rastreamento nem correlacao entre visitantes;
+ *   - o dado nao sai do navegador: nada e enviado ao servidor, entao nao ha
+ *     efeito de LGPD nem de consentimento de cookies;
+ *   - o ganho de UX e real: quem prefere miniaturas escolhe uma vez e a
+ *     escolha sobrevive ao recarregar/F5 e a novos links.
+ * Toda a interacao com o storage fica dentro de try/catch: em modo privado,
+ * com storage bloqueado por politica ou desabilitado o render NAO pode quebrar
+ * — nesse caso a preferencia simplesmente vive so em memoria.
+ */
+export const PUBLIC_FILES_VIEW_MODE_STORAGE_KEY = "discovery.public.files.viewMode";
+
+export function isPublicFilesViewMode(value: string | null | undefined): value is PublicFilesViewMode {
+  return value === "list" || value === "grid";
+}
+
+/** Le a preferencia salva. Devolve null quando nao ha valor valido ou o storage falha. */
+export function readStoredPublicFilesViewMode(): PublicFilesViewMode | null {
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_FILES_VIEW_MODE_STORAGE_KEY);
+    return isPublicFilesViewMode(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Persiste a preferencia. Falha em silencio (a escolha vale so nesta sessao). */
+export function storePublicFilesViewMode(mode: PublicFilesViewMode): void {
+  try {
+    window.localStorage.setItem(PUBLIC_FILES_VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    /* storage indisponivel: seguir sem persistir */
+  }
+}
+
+/** Momento em que o item "Abrir pasta" aparece: a linha ja mostra a pasta de origem. */
+export function showOpenFolderAction(isFiltering: boolean, folderPath?: string | null): boolean {
+  return isFiltering && Boolean(folderPath) && folderPath !== "/";
+}
+
+/** Rodape de acoes (copiar SHA-256 + Baixar), compartilhado por lista e grade. */
+interface PublicFileActionsProps {
+  file: ManagedFileSummaryDto;
+  isDownloading: boolean;
+  onCopyHash: (sha256: string) => void;
+  onDownload: (id: string) => void;
+  /** Embutido na linha da lista: sem borda superior nem "empurrao" para o rodape. */
+  inline?: boolean;
+}
+
+function PublicFileActions({ file, isDownloading, onCopyHash, onDownload, inline = false }: PublicFileActionsProps) {
+  return (
+    <div
+      className={
+        "flex items-center justify-between gap-2 " +
+        (inline ? "shrink-0" : "pt-2 border-t border-slate-100 dark:border-slate-800")
+      }
+    >
+      <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+        <span>{formatBytes(file.sizeBytes)}</span>
+        {file.sha256 && (
+          <button
+            type="button"
+            onClick={() => onCopyHash(file.sha256!)}
+            className="inline-flex items-center gap-1 hover:text-blue-600 font-mono text-[11px]"
+            title={`SHA-256: ${file.sha256}`}
+          >
+            <Icon name="verified" size={13} />
+            <span>SHA-256</span>
+          </button>
+        )}
+      </div>
+
+      <button
+        type="button"
+        disabled={isDownloading}
+        onClick={() => onDownload(file.id)}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-medium transition-colors"
+      >
+        <Icon name="download" size={16} />
+        <span>{isDownloading ? "Gerando..." : "Baixar"}</span>
+      </button>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Item de arquivo (unico componente, dois layouts)                            */
+/* -------------------------------------------------------------------------- */
+
+interface PublicFileItemProps {
+  file: ManagedFileSummaryDto;
+  mode: PublicFilesViewMode;
+  isDownloading: boolean;
+  isFiltering: boolean;
+  onCopyHash: (sha256: string) => void;
+  onDownload: (id: string) => void;
+  onOpenFolder: (folderPath: string) => void;
+}
+
+/**
+ * Um arquivo publico em LISTA (linha horizontal compacta, empilha no mobile) ou
+ * em GRADE (card com icone grande no topo). A marcacao muda por modo, mas o
+ * conteudo (icone por tipo, nome, fileName, categoria, pasta de origem,
+ * descricao, tamanho, SHA e Baixar) e o rodape de acoes vem sempre daqui —
+ * nao existe handler nem bloco de metadados duplicado.
+ */
+function PublicFileItem({
+  file,
+  mode,
+  isDownloading,
+  isFiltering,
+  onCopyHash,
+  onDownload,
+  onOpenFolder,
+}: PublicFileItemProps) {
+  // Sempre file.fileName: e ele que carrega a extensao usada para escolher o icone.
+  const icon = <FileIcon name={file.fileName} size={mode === "grid" ? 36 : 26} />;
+  const openFolder = showOpenFolderAction(isFiltering, file.folderPath);
+  const openFolderButton = openFolder ? (
+    <button
+      type="button"
+      onClick={() => onOpenFolder(file.folderPath)}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:underline"
+      title="Abrir pasta"
+    >
+      <Icon name="folder" size={12} />
+      <span>{file.folderPath}</span>
+    </button>
+  ) : null;
+  const categoryBadge = file.category ? (
+    <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+      {file.category}
+    </span>
+  ) : null;
+
+  if (mode === "list") {
+    return (
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 hover:border-blue-300 dark:hover:border-blue-800 transition-colors">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <div className="w-9 h-9 rounded-lg bg-slate-50 dark:bg-slate-800/60 flex items-center justify-center shrink-0">
+            {icon}
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className="font-semibold text-sm truncate" title={file.name}>{file.name}</h3>
+              {categoryBadge}
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">{file.fileName}</div>
+            {file.description && (
+              <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1">{file.description}</p>
+            )}
+            {openFolderButton && (
+              <div className="flex items-center gap-1.5 flex-wrap pt-0.5">{openFolderButton}</div>
+            )}
+          </div>
+        </div>
+
+        <PublicFileActions
+          file={file}
+          isDownloading={isDownloading}
+          onCopyHash={onCopyHash}
+          onDownload={onDownload}
+          inline
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-4 hover:border-blue-300 dark:hover:border-blue-800 transition-colors">
+      <div className="space-y-2 min-w-0">
+        <div className="flex items-start justify-between gap-2">
+          <div className="w-12 h-12 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-center shrink-0">
+            {icon}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+            {openFolderButton}
+            {categoryBadge}
+          </div>
+        </div>
+        <div className="space-y-1.5 min-w-0">
+          <h3 className="font-semibold text-sm truncate" title={file.name}>{file.name}</h3>
+          <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">{file.fileName}</div>
+          {file.description && (
+            <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">{file.description}</p>
+          )}
+        </div>
+      </div>
+
+      <PublicFileActions
+        file={file}
+        isDownloading={isDownloading}
+        onCopyHash={onCopyHash}
+        onDownload={onDownload}
+      />
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Pagina                                                                      */
+/* -------------------------------------------------------------------------- */
 
 export default function PublicDownloadPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -19,17 +244,23 @@ export default function PublicDownloadPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [category, setCategory] = useState("");
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  // Inicializador preguicoso: le o localStorage uma unica vez, ja com fallback.
+  const [viewMode, setViewMode] = useState<PublicFilesViewMode>(
+    () => readStoredPublicFilesViewMode() ?? DEFAULT_PUBLIC_FILES_VIEW_MODE,
+  );
 
-  const navigateToFolder = (path: string) => {
+  const navigateToFolder = useCallback((path: string) => {
     const norm = normalizeFolder(path);
-    const next = new URLSearchParams(searchParams);
-    if (norm === "/") {
-      next.delete("folder");
-    } else {
-      next.set("folder", norm);
-    }
-    setSearchParams(next);
-  };
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (norm === "/") {
+        next.delete("folder");
+      } else {
+        next.set("folder", norm);
+      }
+      return next;
+    });
+  }, [setSearchParams]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search), 300);
@@ -41,6 +272,11 @@ export default function PublicDownloadPage() {
     queryFn: () => getPublicPortal(debouncedSearch || undefined, category || undefined),
     retry: 1,
   });
+
+  const handleViewModeChange = (mode: PublicFilesViewMode) => {
+    setViewMode(mode);
+    storePublicFilesViewMode(mode);
+  };
 
   const handleDownloadFile = async (id: string) => {
     setDownloadingId(id);
@@ -154,7 +390,7 @@ export default function PublicDownloadPage() {
           </div>
         )}
 
-        {/* Busca e filtro de categoria */}
+        {/* Busca, filtro de categoria e modo de exibicao */}
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -170,6 +406,7 @@ export default function PublicDownloadPage() {
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
+              aria-label="Filtrar por categoria"
               className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">Todas as categorias</option>
@@ -178,6 +415,17 @@ export default function PublicDownloadPage() {
               ))}
             </select>
           )}
+          <label htmlFor="publicFilesViewMode" className="sr-only">Modo de exibição</label>
+          <select
+            id="publicFilesViewMode"
+            value={viewMode}
+            onChange={(e) => handleViewModeChange(e.target.value === "grid" ? "grid" : "list")}
+            aria-label="Modo de exibição"
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="list">Lista</option>
+            <option value="grid">Miniaturas</option>
+          </select>
         </div>
 
         {(() => {
@@ -192,6 +440,7 @@ export default function PublicDownloadPage() {
             : data.files.filter((f) => normalizeFolder(f.folderPath).toLowerCase() === currentFolderLower);
           const segments = currentFolder === "/" ? [] : currentFolder.split("/").filter(Boolean);
           const parentFolder = segments.length <= 1 ? "/" : `/${segments.slice(0, -1).join("/")}`;
+          const folderTitle = segments.length > 0 ? segments[segments.length - 1] : "Início";
 
           return (
             <div className="space-y-4">
@@ -238,7 +487,11 @@ export default function PublicDownloadPage() {
               )}
 
               {subfolders.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"
+                  role="group"
+                  aria-label={segments.length > 0 ? `Subpastas de ${folderTitle}` : "Pastas"}
+                >
                   {subfolders.map((folder) => (
                     <button
                       key={folder.path}
@@ -274,71 +527,32 @@ export default function PublicDownloadPage() {
                     : "Nenhum arquivo público disponível no momento."}
                 </div>
               ) : visibleFiles.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div
+                  id="publicFilesItems"
+                  role="list"
+                  aria-label="Arquivos públicos"
+                  className={
+                    viewMode === "grid"
+                      ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                      : "flex flex-col gap-2"
+                  }
+                >
                   {visibleFiles.map((file) => (
-                    <div
-                      key={file.id}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-4 hover:border-blue-300 dark:hover:border-blue-800 transition-colors"
-                    >
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-semibold text-sm truncate" title={file.name}>{file.name}</h3>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {isFiltering && file.folderPath && file.folderPath !== "/" && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSearch("");
-                                  setDebouncedSearch("");
-                                  setCategory("");
-                                  navigateToFolder(file.folderPath);
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:underline"
-                                title="Abrir pasta"
-                              >
-                                <Icon name="folder" size={12} />
-                                <span>{file.folderPath}</span>
-                              </button>
-                            )}
-                            {file.category && (
-                              <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                                {file.category}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">{file.fileName}</div>
-                        {file.description && (
-                          <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">{file.description}</p>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                        <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-                          <span>{formatBytes(file.sizeBytes)}</span>
-                          {file.sha256 && (
-                            <button
-                              type="button"
-                              onClick={() => copyHash(file.sha256!)}
-                              className="inline-flex items-center gap-1 hover:text-blue-600 font-mono text-[11px]"
-                              title={`SHA-256: ${file.sha256}`}
-                            >
-                              <Icon name="verified" size={13} />
-                              <span>SHA-256</span>
-                            </button>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled={downloadingId === file.id}
-                          onClick={() => handleDownloadFile(file.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-medium transition-colors"
-                        >
-                          <Icon name="download" size={16} />
-                          <span>{downloadingId === file.id ? "Gerando..." : "Baixar"}</span>
-                        </button>
-                      </div>
+                    <div key={file.id} role="listitem" className="min-w-0">
+                      <PublicFileItem
+                        file={file}
+                        mode={viewMode}
+                        isDownloading={downloadingId === file.id}
+                        isFiltering={isFiltering}
+                        onCopyHash={copyHash}
+                        onDownload={handleDownloadFile}
+                        onOpenFolder={(folderPath) => {
+                          setSearch("");
+                          setDebouncedSearch("");
+                          setCategory("");
+                          navigateToFolder(folderPath);
+                        }}
+                      />
                     </div>
                   ))}
                 </div>

@@ -97,6 +97,71 @@ export default [
       ],
     },
   },
+  // O modulo de icones expoe, junto do componente FileIcon, o mapa de visuais e
+  // os helpers puros usados pelos testes e pelas grades de miniaturas. Mesma
+  // decisao do ThemeContext: nomear o que e intencional em vez de desligar a
+  // regra, para um export NOVO nao previsto continuar gerando o aviso.
+  {
+    files: ["src/modules/remote-files/fileIcons.tsx"],
+    rules: {
+      "react-refresh/only-export-components": [
+        "warn",
+        {
+          allowConstantExport: true,
+          allowExportNames: [
+            "KIND_VISUALS",
+            "FILE_ICON_DEFAULT_SIZE",
+            "fileVisual",
+            "parentVisual",
+          ],
+        },
+      ],
+    },
+  },
+  // As paginas abaixo exportam, alem do componente, helpers puros e chaves de
+  // storage para poderem ser testados sem renderizar a pagina — mesma decisao
+  // tomada no ThemeContext acima. Declaramos os nomes intencionais em vez de
+  // desligar a regra, para o aviso continuar valendo em qualquer export novo.
+  {
+    files: ["src/pages/files/FilesHubPage.tsx"],
+    rules: {
+      "react-refresh/only-export-components": [
+        "warn",
+        {
+          allowConstantExport: true,
+          allowExportNames: [
+            "FilesViewMode",
+            "FILES_VIEW_MODE_STORAGE_KEY",
+            "FILES_VIEW_MODE_DEFAULT",
+            "FILES_VIEW_MODE_OPTIONS",
+            "normalizeFilesViewMode",
+            "readFilesViewMode",
+            "writeFilesViewMode",
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["src/pages/public/PublicDownloadPage.tsx"],
+    rules: {
+      "react-refresh/only-export-components": [
+        "warn",
+        {
+          allowConstantExport: true,
+          allowExportNames: [
+            "PublicFilesViewMode",
+            "DEFAULT_PUBLIC_FILES_VIEW_MODE",
+            "PUBLIC_FILES_VIEW_MODE_STORAGE_KEY",
+            "isPublicFilesViewMode",
+            "readStoredPublicFilesViewMode",
+            "storePublicFilesViewMode",
+            "showOpenFolderAction",
+          ],
+        },
+      ],
+    },
+  },
   {
     files: [
       "scripts/**/*.mjs",

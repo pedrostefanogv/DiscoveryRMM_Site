@@ -33,8 +33,47 @@ import {
   FILE_ACTION_BTN_PRIMARY,
 } from "@/components/files/fileActionStyles";
 import { ticketsApi } from "@/api/tickets";
+import { FileIcon } from "@/modules/remote-files/fileIcons";
 
 type HubTab = "files" | "shares" | "uploads" | "logs";
+
+/** Modo de exibição da listagem de arquivos. */
+type FilesViewMode = "list" | "grid";
+
+/** Chave do localStorage que lembra o modo escolhido entre visitas. */
+const FILES_VIEW_MODE_KEY = "discovery.files.viewMode";
+
+/**
+ * Normaliza um valor arbitrário (localStorage adulterado, chave antiga) em um modo
+ * válido. Qualquer coisa diferente de "grid" cai no padrão, para nunca propagarmos
+ * lixo para a tela.
+ */
+function normalizeFilesViewMode(value: unknown): FilesViewMode {
+  return typeof value === "string" && value.trim().toLowerCase() === "grid" ? "grid" : "list";
+}
+
+/**
+ * Lê o modo salvo. O acesso ao localStorage fica dentro de try/catch de propósito:
+ * em navegação privada, com storage bloqueado por política ou em iframe de terceiros,
+ * só o acesso à propriedade já lança SecurityError. Uma preferência de exibição nunca
+ * pode derrubar o render da página.
+ */
+function readFilesViewMode(): FilesViewMode {
+  try {
+    return normalizeFilesViewMode(window.localStorage.getItem(FILES_VIEW_MODE_KEY));
+  } catch {
+    return "list";
+  }
+}
+
+/** Grava o modo; falha de escrita (cota/private mode) é silenciosa e inofensiva. */
+function writeFilesViewMode(mode: FilesViewMode): void {
+  try {
+    window.localStorage.setItem(FILES_VIEW_MODE_KEY, mode);
+  } catch {
+    // Sem persistência: a alternância continua valendo só nesta sessão.
+  }
+}
 
 interface ClientItem {
   id: string;
@@ -153,6 +192,9 @@ export default function FilesHubPage() {
   // Link de upload cujos arquivos recebidos estão sendo exibidos na aba Arquivos
   // ("Ver arquivos" na aba de Links de Upload).
   const [linkFilter, setLinkFilter] = useState<{ id: string; title: string } | null>(null);
+  // Modo de exibição. É estado à parte: alternar lista<->grade não toca em busca,
+  // filtros, pasta atual, aba nem paginação.
+  const [viewMode, setViewMode] = useState<FilesViewMode>(() => readFilesViewMode());
 
   // Upload modal state
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -315,6 +357,12 @@ export default function FilesHubPage() {
     setScopeFilter("");
     setVisFilter("");
     setTab("files");
+  };
+
+  // Persistir é best-effort: se o localStorage recusar, o modo vale só nesta sessão.
+  const changeViewMode = (mode: FilesViewMode) => {
+    setViewMode(normalizeFilesViewMode(mode));
+    writeFilesViewMode(mode);
   };
 
   const copyLink = async (path: string, passcode?: string) => {
@@ -656,6 +704,73 @@ export default function FilesHubPage() {
     }
   };
 
+  /**
+   * Ações de uma PASTA — ÚNICA fonte para os dois modos. A célula da tabela (lista) e o
+   * rodapé do card (grade) renderizam exatamente os mesmos botões, com os mesmos handlers.
+   */
+  const renderFolderActions = (folder: ManagedFileFolderDto) => (
+    <>
+      {isWebPublicVisibility(folder.visibility) && (
+        <button
+          type="button"
+          onClick={() => copyLink(`/download?folder=${encodeURIComponent(folder.path)}`)}
+          className={FILE_ACTION_BTN}
+        >
+          Link /download
+        </button>
+      )}
+      <button type="button" onClick={() => openShareForFolder(folder)} className={FILE_ACTION_BTN_PRIMARY}>
+        Compartilhar
+      </button>
+      <button type="button" onClick={() => setCurrentFolder(folder.path)} className={FILE_ACTION_BTN}>
+        Abrir
+      </button>
+      {(!folder.isVirtual || folder.parentPath === "/") && (
+        <button type="button" onClick={() => openEditFolderModal(folder)} className={FILE_ACTION_BTN}>
+          Editar
+        </button>
+      )}
+      {!folder.isVirtual && (
+        <button type="button" onClick={() => handleDeleteFolder(folder)} className={FILE_ACTION_BTN_DANGER}>
+          Excluir
+        </button>
+      )}
+    </>
+  );
+
+  /**
+   * Ações de um ARQUIVO — ÚNICA fonte para os dois modos. A tabela já exibia esta ordem
+   * (Editar/Mover, Compartilhar, Baixar, Excluir) e a grade usa a mesma, sem duplicar
+   * nenhum handler.
+   */
+  const renderFileActions = (file: ManagedFileDto) => (
+    <>
+      <button type="button" onClick={() => openEditFileModal(file)} className={FILE_ACTION_BTN}>
+        Editar/Mover
+      </button>
+      <button type="button" onClick={() => openShareForFile(file)} className={FILE_ACTION_BTN_PRIMARY}>
+        Compartilhar
+      </button>
+      <button type="button" onClick={() => handleDownload(file)} className={FILE_ACTION_BTN}>
+        Baixar
+      </button>
+      <button type="button" onClick={() => handleDelete(file)} className={FILE_ACTION_BTN_DANGER}>
+        Excluir
+      </button>
+    </>
+  );
+
+  // Condição e texto do estado vazio valem para os DOIS modos: a tabela usa numa <tr>
+  // com colSpan e a grade usa num card que ocupa a largura toda.
+  const isListEmpty =
+    (filesQuery.data?.items || []).length === 0 &&
+    (isSearching || Boolean(linkFilter) || (foldersQuery.data || []).length === 0);
+  const emptyMessage = linkFilter
+    ? "Nenhum arquivo recebido por este link até agora."
+    : isSearching
+      ? "Nenhum arquivo encontrado para a busca."
+      : "Esta pasta está vazia.";
+
   const stats = statsQuery.data;
 
   return (
@@ -821,6 +936,19 @@ export default function FilesHubPage() {
               <option value="1">Somente Agent</option>
               <option value="0">Privado</option>
             </select>
+            <label htmlFor="filesViewMode" className="sr-only">
+              Modo de exibição
+            </label>
+            <select
+              id="filesViewMode"
+              value={viewMode}
+              onChange={(e) => changeViewMode(e.target.value as FilesViewMode)}
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm"
+              title="Modo de exibição"
+            >
+              <option value="list">Lista</option>
+              <option value="grid">Miniaturas</option>
+            </select>
             <button
               type="button"
               onClick={openNewFolderModal}
@@ -912,6 +1040,7 @@ export default function FilesHubPage() {
             </div>
           )}
 
+          {viewMode === "list" && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 dark:bg-slate-800/50 text-left text-xs text-slate-500 uppercase">
@@ -960,47 +1089,7 @@ export default function FilesHubPage() {
                       <td className="px-4 py-3 text-xs text-slate-400">-</td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                          {isWebPublicVisibility(folder.visibility) && (
-                            <button
-                              type="button"
-                              onClick={() => copyLink(`/download?folder=${encodeURIComponent(folder.path)}`)}
-                              className={FILE_ACTION_BTN}
-                            >
-                              Link /download
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => openShareForFolder(folder)}
-                            className={FILE_ACTION_BTN_PRIMARY}
-                          >
-                            Compartilhar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setCurrentFolder(folder.path)}
-                            className={FILE_ACTION_BTN}
-                          >
-                            Abrir
-                          </button>
-                          {(!folder.isVirtual || folder.parentPath === "/") && (
-                            <button
-                              type="button"
-                              onClick={() => openEditFolderModal(folder)}
-                              className={FILE_ACTION_BTN}
-                            >
-                              Editar
-                            </button>
-                          )}
-                          {!folder.isVirtual && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteFolder(folder)}
-                              className={FILE_ACTION_BTN_DANGER}
-                            >
-                              Excluir
-                            </button>
-                          )}
+                          {renderFolderActions(folder)}
                         </div>
                       </td>
                     </tr>
@@ -1009,6 +1098,8 @@ export default function FilesHubPage() {
                   <tr key={f.id} className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/30 ${getVisibilityRowBorder(f.visibility)}`}>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2 flex-wrap">
+                        {/* O tipo vem do fileName (é ele que tem a extensão); f.name é o rótulo amigável. */}
+                        <FileIcon name={f.fileName} size={18} />
                         <span className="font-medium">{f.name}</span>
                         {isSearching && f.folderPath && f.folderPath !== "/" && (
                           <button
@@ -1037,50 +1128,17 @@ export default function FilesHubPage() {
                     <td className="px-4 py-3 text-xs">{f.downloadCount}</td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => openEditFileModal(f)}
-                          className={FILE_ACTION_BTN}
-                        >
-                          Editar/Mover
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openShareForFile(f)}
-                          className={FILE_ACTION_BTN_PRIMARY}
-                        >
-                          Compartilhar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownload(f)}
-                          className={FILE_ACTION_BTN}
-                        >
-                          Baixar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(f)}
-                          className={FILE_ACTION_BTN_DANGER}
-                        >
-                          Excluir
-                        </button>
+                        {renderFileActions(f)}
                       </div>
                     </td>
                   </tr>
                 ))}
-                {(filesQuery.data?.items || []).length === 0 && (isSearching || linkFilter || (foldersQuery.data || []).length === 0) && (
+                {isListEmpty && (
                   <tr>
                     <td colSpan={6} className="px-4 py-12 text-center">
                       <div className="flex flex-col items-center gap-2 text-slate-500">
                         <Icon name="folder" size={32} className="text-slate-300 dark:text-slate-700" />
-                        <div className="text-sm font-medium">
-                          {linkFilter
-                            ? "Nenhum arquivo recebido por este link até agora."
-                            : isSearching
-                              ? "Nenhum arquivo encontrado para a busca."
-                              : "Esta pasta está vazia."}
-                        </div>
+                        <div className="text-sm font-medium">{emptyMessage}</div>
                         {!isSearching && !linkFilter && (
                           <div className="flex items-center gap-2 mt-1">
                             <button
@@ -1108,6 +1166,122 @@ export default function FilesHubPage() {
               </tbody>
             </table>
           </div>
+          )}
+
+          {viewMode === "grid" && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {!isSearching &&
+                !linkFilter &&
+                (foldersQuery.data || []).map((folder) => (
+                  <div
+                    key={`folder-${folder.scope}-${folder.clientId || ""}-${folder.siteId || ""}-${folder.path}`}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3 hover:border-blue-300 dark:hover:border-blue-800 transition-colors"
+                  >
+                    <div className="flex items-start gap-3">
+                      <Icon name="folder" size={32} className={`${getFolderIconColor(folder.visibility)} shrink-0`} />
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setCurrentFolder(folder.path)}
+                          className="font-medium text-left truncate hover:text-blue-600 dark:hover:text-blue-400"
+                          title={folder.name}
+                        >
+                          {folder.name}
+                        </button>
+                        <div className="text-[11px] text-slate-500 font-mono truncate">{folder.path}</div>
+                      </div>
+                    </div>
+                    {folder.description && (
+                      <p className="text-xs text-slate-500 line-clamp-2">{folder.description}</p>
+                    )}
+                    <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700">
+                        {SCOPE_LABELS[folder.scope]}
+                        {folder.clientName ? ` • ${folder.clientName}` : ""}
+                        {folder.siteName ? ` / ${folder.siteName}` : ""}
+                      </span>
+                      {renderVisibilityBadge(folder.visibility)}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {folder.fileCount} {folder.fileCount === 1 ? "arquivo" : "arquivos"}
+                      {folder.subfolderCount > 0 ? ` • ${folder.subfolderCount} subpasta(s)` : ""}
+                    </div>
+                    <div className="mt-auto pt-1 flex items-center gap-1.5 flex-wrap">
+                      {renderFolderActions(folder)}
+                    </div>
+                  </div>
+                ))}
+              {(filesQuery.data?.items || []).map((f) => (
+                <div
+                  key={f.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3 hover:border-blue-300 dark:hover:border-blue-800 transition-colors"
+                >
+                  <div className="flex items-start gap-3">
+                    <FileIcon name={f.fileName} size={32} />
+                    <div className="min-w-0">
+                      <div className="font-medium truncate" title={f.name}>{f.name}</div>
+                      <div className="text-[11px] text-slate-500 font-mono truncate">{f.fileName}</div>
+                    </div>
+                  </div>
+                  {f.description && <p className="text-xs text-slate-500 line-clamp-2">{f.description}</p>}
+                  {isSearching && f.folderPath && f.folderPath !== "/" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearch("");
+                        setCurrentFolder(f.folderPath);
+                      }}
+                      className="self-start px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-[11px] font-mono hover:underline"
+                    >
+                      {f.folderPath}
+                    </button>
+                  )}
+                  <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700">
+                      {SCOPE_LABELS[f.scope]}
+                      {f.clientName ? ` • ${f.clientName}` : ""}
+                      {f.siteName ? ` / ${f.siteName}` : ""}
+                    </span>
+                    {renderVisibilityBadge(f.visibility)}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {formatBytes(f.sizeBytes)} • {f.downloadCount} download(s)
+                  </div>
+                  <div className="mt-auto pt-1 flex items-center gap-1.5 flex-wrap">
+                    {renderFileActions(f)}
+                  </div>
+                </div>
+              ))}
+              {isListEmpty && (
+                <div className="sm:col-span-2 lg:col-span-3 xl:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-12 text-center">
+                  <div className="flex flex-col items-center gap-2 text-slate-500">
+                    <Icon name="folder" size={32} className="text-slate-300 dark:text-slate-700" />
+                    <div className="text-sm font-medium">{emptyMessage}</div>
+                    {!isSearching && !linkFilter && (
+                      <div className="flex items-center gap-2 mt-1">
+                        <button
+                          type="button"
+                          onClick={openNewFolderModal}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200"
+                        >
+                          <Icon name="create_new_folder" size={14} />
+                          <span>Nova Pasta</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={openUploadModal}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
+                        >
+                          <Icon name="upload" size={14} />
+                          <span>Enviar Arquivo</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
