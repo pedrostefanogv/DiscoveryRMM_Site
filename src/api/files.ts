@@ -619,7 +619,45 @@ export function revokeTicketUploadLink(ticketId: string, linkId: string): Promis
   return apiRequest<void>(`/tickets/${ticketId}/upload-links/${linkId}`, { method: "DELETE" });
 }
 
-export function listFileAccessLogs(eventType?: string): Promise<FileAccessLogDto[]> {
-  const qs = eventType ? `?eventType=${encodeURIComponent(eventType)}` : "";
-  return apiRequest<FileAccessLogDto[]>(`/files/logs${qs}`);
+export interface ListFileAccessLogsParams {
+  eventType?: string;
+  /**
+   * Filtra os eventos de UM arquivo. O backend passou a aceitar este parâmetro
+   * (?managedFileId=) — enquanto ele não estiver disponível, o servidor IGNORA o
+   * valor em silêncio, então quem consome DEVE continuar filtrando no cliente.
+   */
+  managedFileId?: string;
+  /**
+   * Teto de eventos devolvidos. O backend aplica .Take(limit) sobre TODOS os logs
+   * (ordenados por data), NÃO por arquivo — por isso este valor é enviado junto com
+   * managedFileId: quanto maior o limite, menor a chance de o corte esconder eventos
+   * do arquivo pedido. O default do servidor é 100 (clamp 1..500).
+   */
+  limit?: number;
+}
+
+/**
+ * Lista os eventos de auditoria de arquivos.
+ *
+ * Aceita parâmetros como OBJETO (eventType, managedFileId, limit). A assinatura
+ * anterior (`listFileAccessLogs(eventType?: string)`) continua funcionando porque
+ * uma string é aceita como atalho para { eventType } — quem chamava sem argumento
+ * (a aba "Logs") não muda nada.
+ */
+export function listFileAccessLogs(
+  params?: ListFileAccessLogsParams | string,
+): Promise<FileAccessLogDto[]> {
+  const normalized: ListFileAccessLogsParams =
+    typeof params === "string" ? { eventType: params } : params || {};
+
+  const qs = new URLSearchParams();
+  if (normalized.eventType) qs.set("eventType", normalized.eventType);
+  if (normalized.managedFileId) qs.set("managedFileId", normalized.managedFileId);
+  // Number.isFinite evita enviar "?limit=NaN" (ou 0/negativo) por engano.
+  if (typeof normalized.limit === "number" && Number.isFinite(normalized.limit) && normalized.limit > 0) {
+    qs.set("limit", String(Math.floor(normalized.limit)));
+  }
+
+  const query = qs.toString();
+  return apiRequest<FileAccessLogDto[]>(`/files/logs${query ? `?${query}` : ""}`);
 }

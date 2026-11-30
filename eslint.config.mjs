@@ -137,6 +137,10 @@ export default [
             "normalizeFilesViewMode",
             "readFilesViewMode",
             "writeFilesViewMode",
+            // Helpers puros exportados para teste (mesmo tratamento do ThemeContext):
+            // rotulo legivel de evento de auditoria e de origem do arquivo.
+            "accessLogEventLabel",
+            "fileSourceLabel",
           ],
         },
       ],

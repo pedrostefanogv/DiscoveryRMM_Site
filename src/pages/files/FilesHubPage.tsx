@@ -34,6 +34,7 @@ import {
 } from "@/components/files/fileActionStyles";
 import { ticketsApi } from "@/api/tickets";
 import { FileIcon } from "@/modules/remote-files/fileIcons";
+import { ContextMenu, Modal, type ContextMenuItem } from "@/components/ui";
 
 type HubTab = "files" | "shares" | "uploads" | "logs";
 
@@ -42,6 +43,17 @@ type FilesViewMode = "list" | "grid";
 
 /** Chave do localStorage que lembra o modo escolhido entre visitas. */
 const FILES_VIEW_MODE_KEY = "discovery.files.viewMode";
+
+/**
+ * Quantos eventos de auditoria pedimos ao servidor ao abrir o modal de detalhes.
+ * Alto de propósito: o backend corta com .Take(limit) sobre TODOS os logs (não por
+ * arquivo), então um limite pequeno esconderia eventos do arquivo aberto. O teto do
+ * servidor é 500 (clamp 1..500).
+ */
+const AUDIT_FETCH_LIMIT = 200;
+
+/** Quantos eventos exibimos no modal, para ele não ficar gigante. */
+const AUDIT_VISIBLE_LIMIT = 20;
 
 /**
  * Normaliza um valor arbitrário (localStorage adulterado, chave antiga) em um modo
@@ -73,6 +85,72 @@ function writeFilesViewMode(mode: FilesViewMode): void {
   } catch {
     // Sem persistência: a alternância continua valendo só nesta sessão.
   }
+}
+
+/**
+ * Rótulos pt-BR dos eventos de auditoria (`eventType` cru na API).
+ *
+ * O mapa é um ACRÉSCIMO, nunca um filtro: `accessLogEventLabel` devolve o valor cru
+ * quando o evento não está aqui. Isso é deliberado — o backend registra eventos novos
+ * em paralelo (folder_created/updated/deleted, file_uploaded/updated/deleted, limpeza
+ * por TTL) e um evento desconhecido precisa APARECER na tela (legível, com o
+ * identificador cru) em vez de sumir ou virar "desconhecido".
+ */
+const ACCESS_LOG_EVENT_LABELS: Record<string, string> = {
+  // Downloads
+  agent_download: "Download pelo Agent",
+  public_download: "Download público",
+  share_download: "Download por link de compartilhamento",
+  // Links de compartilhamento
+  share_link_created: "Link de compartilhamento criado",
+  share_link_revoked: "Link de compartilhamento revogado",
+  share_passcode_fail: "Senha incorreta no link de compartilhamento",
+  // Links de upload (File Drop)
+  upload_link_created: "Link de upload criado",
+  upload_link_revoked: "Link de upload revogado",
+  upload_completed: "Upload concluído",
+  upload_rejected: "Upload recusado",
+  upload_passcode_fail: "Senha incorreta no link de upload",
+  // Pastas (backend em ampliação — task-24)
+  folder_created: "Pasta criada",
+  folder_updated: "Pasta atualizada",
+  folder_deleted: "Pasta excluída",
+  // Arquivos (backend em ampliação — task-24)
+  file_created: "Arquivo criado",
+  file_uploaded: "Arquivo enviado",
+  file_updated: "Arquivo atualizado",
+  file_deleted: "Arquivo excluído",
+  file_downloaded: "Arquivo baixado",
+  // Limpeza automática por retenção (TTL)
+  retention_cleanup: "Limpeza por retenção (TTL)",
+  ttl_cleanup: "Limpeza por retenção (TTL)",
+};
+
+/**
+ * Texto legível de um `eventType`. FALLBACK = valor cru (nunca vazio, nunca "—"),
+ * para que um evento novo do backend continue visível para o operador.
+ */
+export function accessLogEventLabel(eventType?: string | null): string {
+  const raw = (eventType || "").trim();
+  if (!raw) return "—";
+  return ACCESS_LOG_EVENT_LABELS[raw] || raw;
+}
+
+/**
+ * Rótulos de `FileSource` (0|1 — ver src/api/files.ts). Sem isto o modal exibia
+ * "Origem: 0" para o operador. Mesma regra do eventType: FALLBACK para o valor cru,
+ * porque a API pode passar a devolver uma origem nova (ex.: 2) antes do frontend
+ * conhecer o rótulo — melhor mostrar "2" do que sumir com o campo.
+ */
+const FILE_SOURCE_LABELS: Record<number, string> = {
+  0: "Upload administrativo",
+  1: "Link de upload",
+};
+
+/** Rótulo legível da origem do arquivo; fallback = valor cru. */
+export function fileSourceLabel(source?: number | null): string {
+  if (source === null || source === undefined) return "—";
+  return FILE_SOURCE_LABELS[source] ?? String(source);
 }
 
 interface ClientItem {
@@ -149,6 +227,16 @@ function renderVisibilityBadge(vis: FileVisibility) {
   );
 }
 
+/** Rótulo + valor dentro do modal de detalhes (evita repetir <dt>/<dd> 20 vezes). */
+function DetailsField({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt>
+      <dd className={`mt-1 break-words ${mono ? "font-mono text-xs" : ""}`}>{value}</dd>
+    </div>
+  );
+}
+
 function generateRandomPasscode(length = 10): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
   const bytes = new Uint8Array(length);
@@ -195,6 +283,21 @@ export default function FilesHubPage() {
   // Modo de exibição. É estado à parte: alternar lista<->grade não toca em busca,
   // filtros, pasta atual, aba nem paginação.
   const [viewMode, setViewMode] = useState<FilesViewMode>(() => readFilesViewMode());
+  // Menu de contexto (botão direito) — posição em coordenadas de viewport.
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  // Menu do botão kebab. Guarda a âncora para devolver o foco ao fechar.
+  const [menuAnchor, setMenuAnchor] = useState<{
+    x: number;
+    y: number;
+    items: ContextMenuItem[];
+    trigger: HTMLElement | null;
+    /** Identidade do item dono do menu, para aria-expanded no kebab certo. */
+    ownerId: string;
+  } | null>(null);
+  // Item cujo modal de detalhes/auditoria está aberto.
+  const [detailsTarget, setDetailsTarget] = useState<
+    { item: ManagedFileDto | ManagedFileFolderDto; isFolder: boolean } | null
+  >(null);
 
   // Upload modal state
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -705,60 +808,192 @@ export default function FilesHubPage() {
   };
 
   /**
-   * Ações de uma PASTA — ÚNICA fonte para os dois modos. A célula da tabela (lista) e o
-   * rodapé do card (grade) renderizam exatamente os mesmos botões, com os mesmos handlers.
+   * Botão de menu (kebab) — substitui a fileira de botões na coluna Ações e no rodapé
+   * do card. Abre as MESMAS ações do menu de contexto, ancoradas no próprio botão.
+   * Devolve o foco ao botão quando o menu fecha (o ContextMenu fecha no mousedown
+   * externo e no Esc).
    */
-  const renderFolderActions = (folder: ManagedFileFolderDto) => (
-    <>
-      {isWebPublicVisibility(folder.visibility) && (
-        <button
-          type="button"
-          onClick={() => copyLink(`/download?folder=${encodeURIComponent(folder.path)}`)}
-          className={FILE_ACTION_BTN}
-        >
-          Link /download
-        </button>
-      )}
-      <button type="button" onClick={() => openShareForFolder(folder)} className={FILE_ACTION_BTN_PRIMARY}>
-        Compartilhar
-      </button>
-      <button type="button" onClick={() => setCurrentFolder(folder.path)} className={FILE_ACTION_BTN}>
-        Abrir
-      </button>
-      {(!folder.isVirtual || folder.parentPath === "/") && (
-        <button type="button" onClick={() => openEditFolderModal(folder)} className={FILE_ACTION_BTN}>
-          Editar
-        </button>
-      )}
-      {!folder.isVirtual && (
-        <button type="button" onClick={() => handleDeleteFolder(folder)} className={FILE_ACTION_BTN_DANGER}>
-          Excluir
-        </button>
-      )}
-    </>
+  const renderKebab = (item: ManagedFileDto | ManagedFileFolderDto, isFolder: boolean) => (
+    <button
+      type="button"
+      data-row-action=""
+      aria-haspopup="menu"
+      aria-expanded={menuAnchor?.ownerId === item.id}
+      aria-label={`Ações de ${item.name}`}
+      title="Ações"
+      onClick={(e) => {
+        e.stopPropagation();
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        setMenuAnchor({
+          x: rect.right,
+          y: rect.bottom + 4,
+          items: itemActions(item, isFolder),
+          trigger: e.currentTarget as HTMLElement,
+          ownerId: item.id,
+        });
+      }}
+      className="inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+    >
+      <Icon name="more_vert" size={18} />
+    </button>
   );
 
+  /** Abre o menu de contexto no ponto do mouse. Só para itens da lista/card. */
+  const handleItemContextMenu = (
+    event: React.MouseEvent,
+    item: ManagedFileDto | ManagedFileFolderDto,
+    isFolder: boolean,
+  ) => {
+    // preventDefault APENAS aqui: o menu nativo (copiar/colar texto) continua valendo
+    // em qualquer outro lugar da página.
+    event.preventDefault();
+    event.stopPropagation();
+    setMenuAnchor(null);
+    setContextMenu({ x: event.clientX, y: event.clientY, items: itemActions(item, isFolder) });
+  };
+
   /**
-   * Ações de um ARQUIVO — ÚNICA fonte para os dois modos. A tabela já exibia esta ordem
-   * (Editar/Mover, Compartilhar, Baixar, Excluir) e a grade usa a mesma, sem duplicar
-   * nenhum handler.
+   * FONTE ÚNICA da lista de ações de um item. Devolve itens no formato do ContextMenu
+   * do projeto e é consumida pelo menu de contexto (botão direito), pelo botão de menu
+   * (kebab) e pelo menu do card. Nenhuma ação é reimplementada por superfície.
    */
-  const renderFileActions = (file: ManagedFileDto) => (
-    <>
-      <button type="button" onClick={() => openEditFileModal(file)} className={FILE_ACTION_BTN}>
-        Editar/Mover
-      </button>
-      <button type="button" onClick={() => openShareForFile(file)} className={FILE_ACTION_BTN_PRIMARY}>
-        Compartilhar
-      </button>
-      <button type="button" onClick={() => handleDownload(file)} className={FILE_ACTION_BTN}>
-        Baixar
-      </button>
-      <button type="button" onClick={() => handleDelete(file)} className={FILE_ACTION_BTN_DANGER}>
-        Excluir
-      </button>
-    </>
-  );
+  const itemActions = (
+    item: ManagedFileDto | ManagedFileFolderDto,
+    isFolder: boolean,
+  ): ContextMenuItem[] => {
+    if (isFolder) {
+      const folder = item as ManagedFileFolderDto;
+      const items: ContextMenuItem[] = [];
+      items.push({
+        key: "open",
+        label: "Abrir",
+        icon: <Icon name="folder" size={16} />,
+        onClick: () => setCurrentFolder(folder.path),
+      });
+      if (isWebPublicVisibility(folder.visibility)) {
+        items.push({
+          key: "link",
+          label: "Copiar link /download",
+          icon: <Icon name="link" size={16} />,
+          onClick: () => void copyLink(`/download?folder=${encodeURIComponent(folder.path)}`),
+        });
+      }
+      items.push({
+        key: "share",
+        label: "Compartilhar",
+        icon: <Icon name="open_in_new" size={16} />,
+        onClick: () => openShareForFolder(folder),
+      });
+      items.push({
+        key: "details",
+        label: "Detalhes e auditoria",
+        icon: <Icon name="info" size={16} />,
+        onClick: () => setDetailsTarget({ item: folder, isFolder: true }),
+      });
+      if (!folder.isVirtual || folder.parentPath === "/") {
+        items.push({
+          key: "edit",
+          label: "Editar",
+          icon: <Icon name="edit" size={16} />,
+          separatorBefore: true,
+          onClick: () => openEditFolderModal(folder),
+        });
+      }
+      if (!folder.isVirtual) {
+        items.push({
+          key: "delete",
+          label: "Excluir",
+          icon: <Icon name="delete" size={16} />,
+          danger: true,
+          onClick: () => void handleDeleteFolder(folder),
+        });
+      }
+      return items;
+    }
+
+    const file = item as ManagedFileDto;
+    return [
+      {
+        key: "download",
+        label: "Baixar",
+        icon: <Icon name="download" size={16} />,
+        onClick: () => void handleDownload(file),
+      },
+      {
+        key: "share",
+        label: "Compartilhar",
+        icon: <Icon name="open_in_new" size={16} />,
+        onClick: () => openShareForFile(file),
+      },
+      {
+        key: "details",
+        label: "Detalhes e auditoria",
+        icon: <Icon name="info" size={16} />,
+        onClick: () => setDetailsTarget({ item: file, isFolder: false }),
+      },
+      {
+        key: "edit",
+        label: "Editar/Mover",
+        icon: <Icon name="edit" size={16} />,
+        separatorBefore: true,
+        onClick: () => openEditFileModal(file),
+      },
+      {
+        key: "delete",
+        label: "Excluir",
+        icon: <Icon name="delete" size={16} />,
+        danger: true,
+        onClick: () => void handleDelete(file),
+      },
+    ];
+  };
+
+  /**
+   * Abrir um item = o que o clique na linha/card faz. É a MESMA fonte usada pela
+   * tabela (modo lista) e pelos cards (modo grade): pasta entra nela, arquivo baixa.
+   * Reaproveita handleDownload, então não existe uma segunda lógica de download.
+   */
+  const openItem = (item: ManagedFileDto | ManagedFileFolderDto, isFolder: boolean) => {
+    if (isFolder) setCurrentFolder((item as ManagedFileFolderDto).path);
+    else void handleDownload(item as ManagedFileDto);
+  };
+
+  /**
+   * O clique veio de um controle interno (botão de ação, menu, link)? Então a linha
+   * NÃO pode tratar como "abrir o item" — senão clicar em Excluir também baixaria o
+   * arquivo. Cobrimos os elementos interativos e os portais de menu/modal.
+   */
+  const isInteractiveTarget = (target: EventTarget | null): boolean =>
+    target instanceof Element &&
+    Boolean(target.closest('button, a, input, select, textarea, [role="menu"], [role="menuitem"], [data-row-action]'));
+
+  /**
+   * Handler de clique compartilhado por linha e card. Ignora o clique quando:
+   *  - veio de um controle interno (acima);
+   *  - o usuário acabou de selecionar texto (arrastar para copiar não deve baixar).
+   */
+  const handleItemClick = (
+    event: React.MouseEvent,
+    item: ManagedFileDto | ManagedFileFolderDto,
+    isFolder: boolean,
+  ) => {
+    if (isInteractiveTarget(event.target)) return;
+    const selection = window.getSelection?.();
+    if (selection && selection.toString().trim().length > 0) return;
+    openItem(item, isFolder);
+  };
+
+  /** Enter/Espaço abrem o item quando o foco está na própria linha/card. */
+  const handleItemKeyDown = (
+    event: React.KeyboardEvent,
+    item: ManagedFileDto | ManagedFileFolderDto,
+    isFolder: boolean,
+  ) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openItem(item, isFolder);
+  };
 
   // Condição e texto do estado vazio valem para os DOIS modos: a tabela usa numa <tr>
   // com colSpan e a grade usa num card que ocupa a largura toda.
@@ -770,6 +1005,43 @@ export default function FilesHubPage() {
     : isSearching
       ? "Nenhum arquivo encontrado para a busca."
       : "Esta pasta está vazia.";
+
+  /**
+   * Auditoria do item aberto no modal de detalhes.
+   *
+   * PEDIMOS O FILTRO AO SERVIDOR (managedFileId) E TAMBÉM FILTRAMOS NO CLIENTE:
+   *  - o backend passou a aceitar ?managedFileId=, mas enquanto isso não estiver no ar
+   *    ele IGNORA o parâmetro em silêncio. O filtro do cliente é a defesa que impede um
+   *    evento de OUTRO arquivo de vazar para este modal.
+   *  - o limite é explícito e alto (AUDIT_FETCH_LIMIT) de propósito: o servidor aplica
+   *    .Take(limit) sobre TODOS os logs (não por arquivo), então o corte pode esconder
+   *    eventos deste arquivo. Pedir mais eventos reduz a chance do truncamento silencioso.
+   * Não inventamos eventos: exibimos só o que a API devolver.
+   */
+  const auditTargetFileId = detailsTarget && !detailsTarget.isFolder
+    ? (detailsTarget.item as ManagedFileDto).id
+    : null;
+
+  const auditQuery = useQuery({
+    queryKey: ["file-access-logs", "details", auditTargetFileId],
+    queryFn: () => listFileAccessLogs({ managedFileId: auditTargetFileId!, limit: AUDIT_FETCH_LIMIT }),
+    enabled: Boolean(auditTargetFileId),
+  });
+
+  const auditLogsReturned = auditQuery.data?.length ?? 0;
+
+  /**
+   * O servidor pode ter cortado a lista no limite (devolveu exatamente AUDIT_FETCH_LIMIT
+   * eventos). Nesse caso NÃO podemos afirmar ausência: os eventos deste arquivo podem ter
+   * ficado fora do corte. Só declaramos "nenhum evento" quando a resposta veio INTEIRA
+   * (menos que o limite) — aí a ausência é uma conclusão válida.
+   */
+  const auditMayBeTruncated = !auditQuery.isLoading && !auditQuery.isError && auditLogsReturned >= AUDIT_FETCH_LIMIT;
+
+  const itemAuditLogs = (auditTargetFileId
+    ? (auditQuery.data || []).filter((log) => log.managedFileId === auditTargetFileId)
+    : []
+  ).slice(0, AUDIT_VISIBLE_LIMIT);
 
   const stats = statsQuery.data;
 
@@ -1059,7 +1331,12 @@ export default function FilesHubPage() {
                   (foldersQuery.data || []).map((folder) => (
                     <tr
                       key={`folder-${folder.scope}-${folder.clientId || ""}-${folder.siteId || ""}-${folder.path}`}
-                      className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/30 ${getVisibilityRowBorder(folder.visibility)}`}
+                      className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/30 cursor-pointer ${getVisibilityRowBorder(folder.visibility)}`}
+                      onClick={(e) => handleItemClick(e, folder, true)}
+                      onContextMenu={(e) => handleItemContextMenu(e, folder, true)}
+                      onKeyDown={(e) => handleItemKeyDown(e, folder, true)}
+                      tabIndex={0}
+                      aria-label={`Abrir pasta ${folder.name}`}
                     >
                       <td className="px-4 py-3">
                         <button
@@ -1088,14 +1365,22 @@ export default function FilesHubPage() {
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-400">-</td>
                       <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                          {renderFolderActions(folder)}
+                        <div className="inline-flex items-center justify-end">
+                          {renderKebab(folder, true)}
                         </div>
                       </td>
                     </tr>
                   ))}
                 {(filesQuery.data?.items || []).map((f) => (
-                  <tr key={f.id} className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/30 ${getVisibilityRowBorder(f.visibility)}`}>
+                  <tr
+                    key={f.id}
+                    className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/30 cursor-pointer ${getVisibilityRowBorder(f.visibility)}`}
+                    onClick={(e) => handleItemClick(e, f, false)}
+                    onContextMenu={(e) => handleItemContextMenu(e, f, false)}
+                    onKeyDown={(e) => handleItemKeyDown(e, f, false)}
+                    tabIndex={0}
+                    aria-label={`Baixar arquivo ${f.name}`}
+                  >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2 flex-wrap">
                         {/* O tipo vem do fileName (é ele que tem a extensão); f.name é o rótulo amigável. */}
@@ -1127,8 +1412,8 @@ export default function FilesHubPage() {
                     <td className="px-4 py-3 text-xs">{formatBytes(f.sizeBytes)}</td>
                     <td className="px-4 py-3 text-xs">{f.downloadCount}</td>
                     <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                        {renderFileActions(f)}
+                      <div className="inline-flex items-center justify-end">
+                        {renderKebab(f, false)}
                       </div>
                     </td>
                   </tr>
@@ -1175,7 +1460,12 @@ export default function FilesHubPage() {
                 (foldersQuery.data || []).map((folder) => (
                   <div
                     key={`folder-${folder.scope}-${folder.clientId || ""}-${folder.siteId || ""}-${folder.path}`}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3 hover:border-blue-300 dark:hover:border-blue-800 transition-colors"
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3 hover:border-blue-300 dark:hover:border-blue-800 transition-colors cursor-pointer"
+                    onClick={(e) => handleItemClick(e, folder, true)}
+                    onContextMenu={(e) => handleItemContextMenu(e, folder, true)}
+                    onKeyDown={(e) => handleItemKeyDown(e, folder, true)}
+                    tabIndex={0}
+                    aria-label={`Abrir pasta ${folder.name}`}
                   >
                     <div className="flex items-start gap-3">
                       <Icon name="folder" size={32} className={`${getFolderIconColor(folder.visibility)} shrink-0`} />
@@ -1206,15 +1496,20 @@ export default function FilesHubPage() {
                       {folder.fileCount} {folder.fileCount === 1 ? "arquivo" : "arquivos"}
                       {folder.subfolderCount > 0 ? ` • ${folder.subfolderCount} subpasta(s)` : ""}
                     </div>
-                    <div className="mt-auto pt-1 flex items-center gap-1.5 flex-wrap">
-                      {renderFolderActions(folder)}
+                    <div className="mt-auto pt-1 flex items-center justify-end">
+                      {renderKebab(folder, true)}
                     </div>
                   </div>
                 ))}
               {(filesQuery.data?.items || []).map((f) => (
                 <div
                   key={f.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3 hover:border-blue-300 dark:hover:border-blue-800 transition-colors"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3 hover:border-blue-300 dark:hover:border-blue-800 transition-colors cursor-pointer"
+                  onClick={(e) => handleItemClick(e, f, false)}
+                  onContextMenu={(e) => handleItemContextMenu(e, f, false)}
+                  onKeyDown={(e) => handleItemKeyDown(e, f, false)}
+                  tabIndex={0}
+                  aria-label={`Baixar arquivo ${f.name}`}
                 >
                   <div className="flex items-start gap-3">
                     <FileIcon name={f.fileName} size={32} />
@@ -1247,8 +1542,8 @@ export default function FilesHubPage() {
                   <div className="text-xs text-slate-500">
                     {formatBytes(f.sizeBytes)} • {f.downloadCount} download(s)
                   </div>
-                  <div className="mt-auto pt-1 flex items-center gap-1.5 flex-wrap">
-                    {renderFileActions(f)}
+                  <div className="mt-auto pt-1 flex items-center justify-end">
+                    {renderKebab(f, false)}
                   </div>
                 </div>
               ))}
@@ -1284,6 +1579,146 @@ export default function FilesHubPage() {
           )}
         </div>
       )}
+
+      {/* Menu de contexto (botão direito) e menu do kebab usam o MESMO componente e a
+          MESMA lista de itens (itemActions). onClose devolve o foco ao botão de origem. */}
+      {contextMenu && (
+        <ContextMenu
+          position={{ x: contextMenu.x, y: contextMenu.y }}
+          items={contextMenu.items}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
+      {menuAnchor && (
+        <ContextMenu
+          position={{ x: menuAnchor.x, y: menuAnchor.y }}
+          items={menuAnchor.items}
+          onClose={() => {
+            menuAnchor.trigger?.focus?.();
+            setMenuAnchor(null);
+          }}
+        />
+      )}
+
+      {/* Modal de detalhes/auditoria. Mostra SOMENTE campos que o DTO realmente tem. */}
+      <Modal
+        open={Boolean(detailsTarget)}
+        onClose={() => setDetailsTarget(null)}
+        title={detailsTarget?.isFolder ? "Detalhes da pasta" : "Detalhes do arquivo"}
+        maxWidth="max-w-2xl"
+      >
+        {detailsTarget && (
+          <div className="space-y-4 text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+              <DetailsField label="Nome" value={detailsTarget.item.name} />
+              {!detailsTarget.isFolder && (
+                <DetailsField label="Arquivo (fileName)" value={(detailsTarget.item as ManagedFileDto).fileName} mono />
+              )}
+              <DetailsField
+                label="Caminho"
+                value={detailsTarget.isFolder ? (detailsTarget.item as ManagedFileFolderDto).path : (detailsTarget.item as ManagedFileDto).folderPath}
+                mono
+              />
+              <DetailsField label="Escopo" value={SCOPE_LABELS[detailsTarget.item.scope]} />
+              <DetailsField label="Cliente / Site" value={[detailsTarget.item.clientName, detailsTarget.item.siteName].filter(Boolean).join(" / ") || "—"} />
+              <div>
+                <dt className="text-xs text-slate-500 dark:text-slate-400">Visibilidade</dt>
+                <dd className="mt-1">{renderVisibilityBadge(detailsTarget.item.visibility)}</dd>
+              </div>
+              <DetailsField label="ID" value={detailsTarget.item.id} mono />
+              {detailsTarget.isFolder ? (
+                <>
+                  <DetailsField label="Conteúdo" value={`${(detailsTarget.item as ManagedFileFolderDto).fileCount} arquivo(s) • ${(detailsTarget.item as ManagedFileFolderDto).subfolderCount} subpasta(s)`} />
+                  <DetailsField label="Pasta virtual" value={(detailsTarget.item as ManagedFileFolderDto).isVirtual ? "Sim" : "Não"} />
+                </>
+              ) : (
+                <>
+                  <DetailsField label="Categoria" value={(detailsTarget.item as ManagedFileDto).category || "—"} />
+                  <DetailsField label="Tipo de conteúdo" value={(detailsTarget.item as ManagedFileDto).contentType} mono />
+                  <DetailsField label="Tamanho" value={formatBytes((detailsTarget.item as ManagedFileDto).sizeBytes)} />
+                  <DetailsField label="Downloads" value={String((detailsTarget.item as ManagedFileDto).downloadCount)} />
+                  <DetailsField label="SHA-256" value={(detailsTarget.item as ManagedFileDto).sha256 || "—"} mono />
+                  <DetailsField label="Origem" value={fileSourceLabel((detailsTarget.item as ManagedFileDto).source)} />
+                  {/* Vínculo com o link de upload que originou o arquivo — é o que permite
+                      rastrear de qual File Drop o arquivo veio. Só aparece quando existe. */}
+                  {(detailsTarget.item as ManagedFileDto).sourceUploadLinkId && (
+                    <DetailsField
+                      label="Link de upload de origem"
+                      value={(detailsTarget.item as ManagedFileDto).sourceUploadLinkId as string}
+                      mono
+                    />
+                  )}
+                  <DetailsField label="Ativo" value={(detailsTarget.item as ManagedFileDto).isActive ? "Sim" : "Não"} />
+                  <DetailsField label="Expira em" value={(detailsTarget.item as ManagedFileDto).expiresAtUtc ? new Date((detailsTarget.item as ManagedFileDto).expiresAtUtc as string).toLocaleString("pt-BR") : "—"} />
+                </>
+              )}
+              <DetailsField label="Criado por" value={detailsTarget.item.createdBy || "—"} />
+              <DetailsField label="Criado em" value={new Date(detailsTarget.item.createdAt).toLocaleString("pt-BR")} />
+              {!detailsTarget.isFolder && (
+                <DetailsField label="Atualizado em" value={new Date((detailsTarget.item as ManagedFileDto).updatedAt).toLocaleString("pt-BR")} />
+              )}
+            </div>
+
+            {detailsTarget.item.description && (
+              <div>
+                <dt className="text-xs text-slate-500 dark:text-slate-400">Descrição</dt>
+                <dd className="mt-1 whitespace-pre-wrap">{detailsTarget.item.description}</dd>
+              </div>
+            )}
+
+            {detailsTarget.isFolder ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-800 pt-3">
+                A auditoria por pasta ainda não é registrada pela API: os eventos guardam o arquivo
+                (managedFileId), não a pasta. Assim que o backend vincular os eventos à pasta, eles
+                aparecem aqui.
+              </p>
+            ) : (
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
+                <h3 className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400 mb-2">Auditoria de acesso</h3>
+                {auditQuery.isLoading && <p className="text-xs text-slate-500">Carregando auditoria…</p>}
+                {auditQuery.isError && (
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    Não foi possível carregar a auditoria. Os dados do arquivo continuam disponíveis acima.
+                  </p>
+                )}
+                {!auditQuery.isLoading && !auditQuery.isError && itemAuditLogs.length === 0 && (
+                  auditMayBeTruncated ? (
+                    <p className="text-xs text-slate-500">
+                      Não há eventos deste arquivo entre os {AUDIT_FETCH_LIMIT} eventos mais recentes do
+                      sistema. A auditoria pode estar incompleta — eventos mais antigos não foram consultados.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-slate-500">Nenhum evento registrado para este arquivo.</p>
+                  )
+                )}
+                {itemAuditLogs.length > 0 && (
+                  <>
+                    <ul className="space-y-1.5">
+                      {itemAuditLogs.map((log) => (
+                        <li key={log.id} className="flex items-start gap-2 text-xs">
+                          <span className="font-mono text-slate-500 shrink-0">
+                            {new Date(log.createdAt).toLocaleString("pt-BR")}
+                          </span>
+                          {/* accessLogEventLabel: rótulo pt-BR e FALLBACK para o valor cru
+                              (evento novo do backend continua visível em vez de sumir). */}
+                          <span className="font-medium">{accessLogEventLabel(log.eventType)}</span>
+                          {log.clientIp && <span className="text-slate-500 font-mono">{log.clientIp}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                    {auditMayBeTruncated && (
+                      <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        Mostrando os {itemAuditLogs.length} eventos mais recentes deste arquivo. A consulta
+                        foi limitada aos {AUDIT_FETCH_LIMIT} eventos mais recentes do sistema.
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
 
       {tab === "shares" && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
@@ -1436,7 +1871,8 @@ export default function FilesHubPage() {
               {(logsQuery.data || []).map((log) => (
                 <tr key={log.id}>
                   <td className="px-4 py-2.5 text-xs">{new Date(log.createdAt).toLocaleString("pt-BR")}</td>
-                  <td className="px-4 py-2.5 text-xs font-mono">{log.eventType}</td>
+                  {/* Mesmo mapa do modal: rótulo pt-BR com fallback para o valor cru. */}
+                  <td className="px-4 py-2.5 text-xs">{accessLogEventLabel(log.eventType)}</td>
                   <td className="px-4 py-2.5 text-xs font-mono">{log.clientIp || "-"}</td>
                   <td className="px-4 py-2.5 text-xs font-mono truncate max-w-md">{log.detailsJson || "-"}</td>
                 </tr>
