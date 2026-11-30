@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { api } from "@/api/client";
@@ -19,24 +20,69 @@ import {
   revokeUploadLink,
   updateManagedFile,
   updateManagedFolder,
+  updateShareLink,
+  updateUploadLink,
   uploadManagedFile,
   type FileScope,
+  type FileShareLinkDto,
+  type FileUploadLinkDto,
   type FileVisibility,
   type ManagedFileDto,
   type ManagedFileFolderDto,
+  type UpdateShareLinkBody,
+  type UpdateUploadLinkBody,
 } from "@/api/files";
 import { formatBytes } from "@/pages/public/PublicPortalLayout";
 import { Icon } from "@/components/ui/Icon";
 import {
   FILE_ACTION_BTN,
-  FILE_ACTION_BTN_DANGER,
   FILE_ACTION_BTN_PRIMARY,
 } from "@/components/files/fileActionStyles";
 import { ticketsApi } from "@/api/tickets";
 import { FileIcon } from "@/modules/remote-files/fileIcons";
-import { ContextMenu, Modal, type ContextMenuItem } from "@/components/ui";
+import { ConfirmDialog, ContextMenu, Modal, type ContextMenuItem } from "@/components/ui";
 
 type HubTab = "files" | "shares" | "uploads" | "logs";
+
+/** Nome do parâmetro de URL que guarda a aba ativa. */
+const TAB_PARAM = "tab";
+
+/** Aba padrão — é também a que OMITIMOS da URL (ver writeTabToParams). */
+const DEFAULT_HUB_TAB: HubTab = "files";
+
+/**
+ * Normaliza o valor de ?tab= para uma aba válida. Ausência do parâmetro (ou lixo,
+ * ou uma aba removida numa versão futura) cai no padrão em vez de quebrar a tela.
+ */
+function normalizeHubTab(value: string | null | undefined): HubTab {
+  switch ((value || "").trim().toLowerCase()) {
+    case "shares":
+      return "shares";
+    case "uploads":
+      return "uploads";
+    case "logs":
+      return "logs";
+    case "files":
+    default:
+      return DEFAULT_HUB_TAB;
+  }
+}
+
+/**
+ * Aplica a aba numa cópia dos search params, PRESERVANDO o resto (pasta, busca,
+ * escopo...): trocar de aba não pode descartar o contexto em que o usuário estava.
+ * "files" é OMITIDA da URL para mantê-la legível — a ausência do parâmetro já
+ * significa a aba padrão (é o que normalizeHubTab faz).
+ */
+function writeTabToParams(params: URLSearchParams, tab: HubTab): URLSearchParams {
+  const next = new URLSearchParams(params);
+  if (tab === DEFAULT_HUB_TAB) {
+    next.delete(TAB_PARAM);
+  } else {
+    next.set(TAB_PARAM, tab);
+  }
+  return next;
+}
 
 /** Modo de exibição da listagem de arquivos. */
 type FilesViewMode = "list" | "grid";
@@ -151,6 +197,81 @@ const FILE_SOURCE_LABELS: Record<number, string> = {
 export function fileSourceLabel(source?: number | null): string {
   if (source === null || source === undefined) return "—";
   return FILE_SOURCE_LABELS[source] ?? String(source);
+}
+
+/** Lista de rótulo/valor do modal de LINK (mesmo visual do DetailsField). */
+function LinkDetailsFields({ rows }: { rows: [string, string, boolean?][] }) {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+      {rows.map(([label, value, mono]) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt>
+          <dd className={`mt-1 break-words ${mono ? "font-mono text-xs" : ""}`}>{value}</dd>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Status e filtros dos LINKS (shares/uploads)                                 */
+/* -------------------------------------------------------------------------- */
+
+/** Filtro de status aplicado às abas de links. "all" = sem filtro. */
+export type LinkStatusFilter = "all" | "active" | "expired" | "revoked" | "inactive";
+
+export const LINK_STATUS_FILTERS: { value: LinkStatusFilter; label: string; emptyMessage: string }[] = [
+  { value: "all", label: "Todos", emptyMessage: "Nenhum link cadastrado." },
+  { value: "active", label: "Ativos", emptyMessage: "Nenhum link ativo." },
+  { value: "expired", label: "Expirados", emptyMessage: "Nenhum link expirado." },
+  { value: "revoked", label: "Revogados", emptyMessage: "Nenhum link revogado." },
+  { value: "inactive", label: "Desativados", emptyMessage: "Nenhum link desativado." },
+];
+
+/**
+ * Status efetivo de um link. A ORDEM importa e espelha a precedência do servidor:
+ * revogado vence expirado (um link revogado continua revogado depois de vencer), e
+ * desativado (isActive === false) é um estado temporário distinto dos dois.
+ *
+ * `isActive` é opcional porque o campo só existe depois da task-31; quando vier
+ * ausente o link é tratado como ativo (comportamento anterior).
+ */
+export function linkStatus(link: {
+  isRevoked?: boolean;
+  isExpired?: boolean;
+  isActive?: boolean;
+}): Exclude<LinkStatusFilter, "all"> {
+  if (link.isRevoked) return "revoked";
+  if (link.isExpired) return "expired";
+  if (link.isActive === false) return "inactive";
+  return "active";
+}
+
+const LINK_STATUS_LABELS: Record<Exclude<LinkStatusFilter, "all">, string> = {
+  active: "Ativo",
+  expired: "Expirado",
+  revoked: "Revogado",
+  inactive: "Desativado",
+};
+
+/** Texto do status; fallback para o valor cru se surgir um estado novo. */
+export function linkStatusLabel(status: string): string {
+  return LINK_STATUS_LABELS[status as Exclude<LinkStatusFilter, "all">] ?? status;
+}
+
+/** Aplica o filtro de status + a busca por título/shortCode sobre a lista de links. */
+export function filterLinks<T extends { title?: string | null; shortCode?: string | null; isRevoked?: boolean; isExpired?: boolean; isActive?: boolean }>(
+  links: T[],
+  status: LinkStatusFilter,
+  search: string,
+): T[] {
+  const term = search.trim().toLowerCase();
+  return links.filter((link) => {
+    if (status !== "all" && linkStatus(link) !== status) return false;
+    if (!term) return true;
+    const haystack = `${link.title || ""} ${link.shortCode || ""}`.toLowerCase();
+    return haystack.includes(term);
+  });
 }
 
 interface ClientItem {
@@ -270,9 +391,297 @@ function defaultExpiryLocal(days = 7): string {
   return d.toISOString().slice(0, 16);
 }
 
+/** Converte ISO em valor de <input type="datetime-local"> (hora local). */
+function isoToLocalInput(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+
+/**
+ * Modal de EDIÇÃO de um link de compartilhamento.
+ *
+ * Reusa o Modal do projeto. Os campos são exatamente os do FileShareLinkDto — não
+ * inventamos nenhum. A senha NUNCA é carregada da API (ela não é devolvida): o campo
+ * só serve para DEFINIR uma nova senha, por isso é opcional e vem vazio.
+ */
+function ShareLinkEditModal({
+  link,
+  saving,
+  onClose,
+  onSave,
+}: {
+  link: FileShareLinkDto | null;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (id: string, body: UpdateShareLinkBody) => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [message, setMessage] = useState("");
+  const [expires, setExpires] = useState("");
+  const [maxDownloads, setMaxDownloads] = useState("");
+  const [requirePasscode, setRequirePasscode] = useState(false);
+  const [passcode, setPasscode] = useState("");
+
+  // Recarrega os campos sempre que OUTRO link é aberto.
+  const key = link?.id ?? null;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  if (key !== loadedKey) {
+    setLoadedKey(key);
+    setTitle(link?.title ?? "");
+    setMessage(link?.message ?? "");
+    setExpires(isoToLocalInput(link?.expiresAtUtc));
+    setMaxDownloads(link?.maxDownloads ? String(link.maxDownloads) : "");
+    setRequirePasscode(Boolean(link?.requirePasscode));
+    setPasscode("");
+  }
+
+  return (
+    <Modal open={Boolean(link)} onClose={onClose} title="Editar link de download">
+      {link && (
+        <form
+          className="space-y-3 text-sm"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSave(link.id, {
+              title: title.trim(),
+              message: message.trim() || null,
+              expiresAtUtc: expires ? new Date(expires).toISOString() : undefined,
+              maxDownloads: maxDownloads ? Number(maxDownloads) : null,
+              requirePasscode,
+              // Só envia senha quando o usuário digitou uma nova.
+              ...(passcode.trim() ? { passcode: passcode.trim() } : {}),
+            });
+          }}
+        >
+          <label className="block">
+            <span className="text-xs text-slate-500 dark:text-slate-400">Título</span>
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+              required
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs text-slate-500 dark:text-slate-400">Mensagem</span>
+            <textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              rows={3}
+              className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+            />
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Expira em</span>
+              <input
+                type="datetime-local"
+                value={expires}
+                onChange={(e) => setExpires(e.target.value)}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Máx. downloads</span>
+              <input
+                type="number"
+                min={1}
+                value={maxDownloads}
+                onChange={(e) => setMaxDownloads(e.target.value)}
+                placeholder="Ilimitado"
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+              />
+            </label>
+          </div>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={requirePasscode} onChange={(e) => setRequirePasscode(e.target.checked)} />
+            <span>Exigir senha</span>
+          </label>
+          {requirePasscode && (
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Nova senha (deixe vazio para manter)</span>
+              <input
+                type="password"
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+              />
+            </label>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={onClose} className={FILE_ACTION_BTN}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className={FILE_ACTION_BTN_PRIMARY}>
+              {saving ? "Salvando..." : "Salvar"}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
+/** Modal de EDIÇÃO de um link de upload — mesmos princípios do de share. */
+function UploadLinkEditModal({
+  link,
+  saving,
+  onClose,
+  onSave,
+}: {
+  link: FileUploadLinkDto | null;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (id: string, body: UpdateUploadLinkBody) => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [expires, setExpires] = useState("");
+  const [allowMultiple, setAllowMultiple] = useState(true);
+  const [maxFiles, setMaxFiles] = useState("10");
+  const [maxFileMb, setMaxFileMb] = useState("100");
+  const [maxTotalMb, setMaxTotalMb] = useState("500");
+  const [extensions, setExtensions] = useState("");
+  const [retentionDays, setRetentionDays] = useState("");
+  const [notifyOnUpload, setNotifyOnUpload] = useState(true);
+  const [requirePasscode, setRequirePasscode] = useState(false);
+  const [passcode, setPasscode] = useState("");
+
+  const key = link?.id ?? null;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  if (key !== loadedKey) {
+    setLoadedKey(key);
+    setTitle(link?.title ?? "");
+    setDescription(link?.description ?? "");
+    setExpires(isoToLocalInput(link?.expiresAtUtc));
+    setAllowMultiple(link?.allowMultiple ?? true);
+    setMaxFiles(String(link?.maxFiles ?? 10));
+    setMaxFileMb(String(Math.round((link?.maxFileSizeBytes ?? 104857600) / 1048576)));
+    setMaxTotalMb(String(Math.round((link?.maxTotalSizeBytes ?? 524288000) / 1048576)));
+    setExtensions((link?.allowedExtensions || []).join(", "));
+    setRetentionDays(link?.fileRetentionDays ? String(link.fileRetentionDays) : "");
+    setNotifyOnUpload(link?.notifyOnUpload ?? true);
+    setRequirePasscode(Boolean(link?.requirePasscode));
+    setPasscode("");
+  }
+
+  return (
+    <Modal open={Boolean(link)} onClose={onClose} title="Editar link de upload" maxWidth="max-w-2xl">
+      {link && (
+        <form
+          className="space-y-3 text-sm"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSave(link.id, {
+              title: title.trim(),
+              description: description.trim() || null,
+              expiresAtUtc: expires ? new Date(expires).toISOString() : undefined,
+              allowMultiple,
+              maxFiles: Number(maxFiles) || 1,
+              maxFileSizeBytes: (Number(maxFileMb) || 100) * 1024 * 1024,
+              maxTotalSizeBytes: (Number(maxTotalMb) || 500) * 1024 * 1024,
+              allowedExtensions: extensions.split(",").map((s) => s.trim()).filter(Boolean),
+              fileRetentionDays: retentionDays ? Number(retentionDays) : null,
+              notifyOnUpload,
+              requirePasscode,
+              ...(passcode.trim() ? { passcode: passcode.trim() } : {}),
+            });
+          }}
+        >
+          <label className="block">
+            <span className="text-xs text-slate-500 dark:text-slate-400">Título</span>
+            <input value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" required />
+          </label>
+          <label className="block">
+            <span className="text-xs text-slate-500 dark:text-slate-400">Descrição</span>
+            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Expira em</span>
+              <input type="datetime-local" value={expires} onChange={(e) => setExpires(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            </label>
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Máx. arquivos</span>
+              <input type="number" min={1} value={maxFiles} onChange={(e) => setMaxFiles(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            </label>
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Máx. por arquivo (MB)</span>
+              <input type="number" min={1} value={maxFileMb} onChange={(e) => setMaxFileMb(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            </label>
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Máx. total (MB)</span>
+              <input type="number" min={1} value={maxTotalMb} onChange={(e) => setMaxTotalMb(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            </label>
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Extensões permitidas</span>
+              <input value={extensions} onChange={(e) => setExtensions(e.target.value)} placeholder=".pdf, .zip" className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            </label>
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Retenção (dias)</span>
+              <input type="number" min={1} value={retentionDays} onChange={(e) => setRetentionDays(e.target.value)} placeholder="Sem expurgo" className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            </label>
+          </div>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={allowMultiple} onChange={(e) => setAllowMultiple(e.target.checked)} />
+            <span>Permitir múltiplos arquivos</span>
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={notifyOnUpload} onChange={(e) => setNotifyOnUpload(e.target.checked)} />
+            <span>Notificar a cada upload</span>
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={requirePasscode} onChange={(e) => setRequirePasscode(e.target.checked)} />
+            <span>Exigir senha</span>
+          </label>
+          {requirePasscode && (
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Nova senha (deixe vazio para manter)</span>
+              <input type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            </label>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={onClose} className={FILE_ACTION_BTN}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className={FILE_ACTION_BTN_PRIMARY}>
+              {saving ? "Salvando..." : "Salvar"}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
 export default function FilesHubPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<HubTab>("files");
+  /**
+   * A ABA É DERIVADA DA URL — não existe useState para ela.
+   *
+   * Fonte única da verdade: ?tab=files|shares|uploads|logs. Com isto, F5 preserva a
+   * aba e voltar/avançar do navegador troca de aba sem recarregar a página, de graça.
+   * Manter um useState espelhado exigiria sincronizar nos dois sentidos (URL->estado
+   * e estado->URL) e criaria estados divergentes — ex.: o botão "voltar" mudando a URL
+   * sem que o estado acompanhasse.
+   */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = normalizeHubTab(searchParams.get(TAB_PARAM));
+
+  /**
+   * Troca de aba ESCREVENDO NA URL, com replace: false para o navegador criar uma
+   * entrada de histórico — é isso que faz voltar/avançar funcionarem. Os demais
+   * parâmetros (folder, busca...) são preservados a partir do estado atual.
+   */
+  const setTab = useCallback(
+    (next: HubTab) => {
+      setSearchParams((prev) => writeTabToParams(prev, next), { replace: false });
+    },
+    [setSearchParams],
+  );
   const [currentFolder, setCurrentFolder] = useState("/");
   const [search, setSearch] = useState("");
   const [scopeFilter, setScopeFilter] = useState<string>("");
@@ -326,6 +735,27 @@ export default function FilesHubPage() {
   const [editFolderName, setEditFolderName] = useState("");
   const [editFolderDesc, setEditFolderDesc] = useState("");
   const [editFolderVisibility, setEditFolderVisibility] = useState<FileVisibility>(2);
+
+  /* ---- LINKS (shares / uploads): filtros, menus, modais (task-32) ---- */
+  // Filtro de status + busca das abas de links. Estado local (não vai para a URL):
+  // a URL já carrega a ABA; um filtro efêmero de leitura não precisa de histórico,
+  // e poluiria o ?tab= com parâmetros que o usuário não pediu para compartilhar.
+  const [shareStatusFilter, setShareStatusFilter] = useState<LinkStatusFilter>("all");
+  const [uploadStatusFilter, setUploadStatusFilter] = useState<LinkStatusFilter>("all");
+  const [shareLinkSearch, setShareLinkSearch] = useState("");
+  const [uploadLinkSearch, setUploadLinkSearch] = useState("");
+  // Item cujo modal de DETALHES + auditoria está aberto.
+  const [linkDetailsTarget, setLinkDetailsTarget] = useState<
+    { kind: "share"; link: FileShareLinkDto } | { kind: "upload"; link: FileUploadLinkDto } | null
+  >(null);
+  // Item cujo modal de EDIÇÃO está aberto.
+  const [editingShareLink, setEditingShareLink] = useState<FileShareLinkDto | null>(null);
+  const [editingUploadLink, setEditingUploadLink] = useState<FileUploadLinkDto | null>(null);
+  // Confirmação de revogação (destrutiva): guarda o alvo até o usuário confirmar.
+  const [revokeTarget, setRevokeTarget] = useState<
+    { kind: "share"; link: FileShareLinkDto } | { kind: "upload"; link: FileUploadLinkDto } | null
+  >(null);
+  const [linkSaving, setLinkSaving] = useState(false);
 
   // Edit/move file modal state
   const [editingFile, setEditingFile] = useState<ManagedFileDto | null>(null);
@@ -948,6 +1378,261 @@ export default function FilesHubPage() {
     ];
   };
 
+  /* ------------------------------------------------------------------------ */
+  /* LINKS: ir para os arquivos, menus, edição, detalhes e desativar (task-32)  */
+  /* ------------------------------------------------------------------------ */
+
+  /**
+   * Levar o operador aos ARQUIVOS de um link de compartilhamento.
+   *
+   * Um share tem DOIS formatos (ver FileShareLinkDto):
+   *  - POR PASTA: `folderPath` preenchido -> a lista é dinâmica (tudo da pasta).
+   *  - POR ARQUIVOS ESTÁTICOS: `files[]` -> não existe uma única pasta.
+   *
+   * Escolha: com folderPath, navegamos para a pasta na aba Arquivos (o caminho mais
+   * direto e o que o usuário espera de "ir para os arquivos"). Sem folderPath, se
+   * TODOS os arquivos do link estiverem na mesma pasta usamos essa pasta; se estiverem
+   * espalhados, abrimos a aba Arquivos SEM filtro de pasta (não há pasta única que os
+   * represente e filtrar por uma delas esconderia o resto) e avisamos o operador.
+   * Filtrar arquivos por share link exigiria endpoint novo — não existe hoje.
+   */
+  const openShareFiles = (link: FileShareLinkDto) => {
+    const folders = new Set(
+      (link.files || [])
+        .map((f) => f.folderPath)
+        .filter((p): p is string => Boolean(p)),
+    );
+    const targetFolder =
+      link.folderPath || (folders.size === 1 ? [...folders][0] : "/");
+
+    setSearch("");
+    setScopeFilter("");
+    setVisFilter("");
+    setLinkFilter(null);
+    setCurrentFolder(targetFolder || "/");
+    setTab("files");
+
+    if (!link.folderPath && folders.size > 1) {
+      toast(
+        "Este link reúne arquivos de pastas diferentes: mostrando a raiz da aba Arquivos.",
+        { icon: "ℹ️" },
+      );
+    }
+  };
+
+  /** Ações de um LINK DE COMPARTILHAMENTO — única fonte (kebab + botão direito). */
+  const shareLinkActions = (link: FileShareLinkDto): ContextMenuItem[] => {
+    const items: ContextMenuItem[] = [
+      {
+        key: "copy",
+        label: "Copiar link",
+        icon: <Icon name="link" size={16} />,
+        onClick: () => void copyLink(`/download/share/${link.shortCode}`),
+      },
+    ];
+
+    if (link.folderPath || (link.files || []).length > 0) {
+      items.push({
+        key: "open-files",
+        label: "Ver arquivos",
+        icon: <Icon name="folder" size={16} />,
+        onClick: () => openShareFiles(link),
+      });
+    }
+
+    items.push(
+      {
+        key: "details",
+        label: "Detalhes e auditoria",
+        icon: <Icon name="info" size={16} />,
+        onClick: () => setLinkDetailsTarget({ kind: "share", link }),
+      },
+      {
+        key: "edit",
+        label: "Editar",
+        icon: <Icon name="edit" size={16} />,
+        separatorBefore: true,
+        onClick: () => setEditingShareLink(link),
+      },
+    );
+
+    if (!link.isRevoked) {
+      items.push({
+        key: "deactivate",
+        // O rótulo é auto-suficiente ("Reativar"/"Desativar"). Sem `hint`: o
+        // ContextMenu concatena o hint ao texto do botão, e o nome acessível virava
+        // "Desativartemporário" para o leitor de tela.
+        label: link.isActive === false ? "Reativar" : "Desativar",
+        icon: <Icon name="block" size={16} />,
+        onClick: () => void toggleShareLinkActive(link),
+      });
+    }
+
+    if (!link.isRevoked) {
+      items.push({
+        key: "revoke",
+        label: "Revogar",
+        icon: <Icon name="delete" size={16} />,
+        danger: true,
+        separatorBefore: true,
+        onClick: () => setRevokeTarget({ kind: "share", link }),
+      });
+    }
+
+    return items;
+  };
+
+  /** Ações de um LINK DE UPLOAD — mesma estrutura, rótulos próprios. */
+  const uploadLinkActions = (link: FileUploadLinkDto): ContextMenuItem[] => {
+    const items: ContextMenuItem[] = [
+      {
+        key: "copy",
+        label: "Copiar link",
+        icon: <Icon name="link" size={16} />,
+        onClick: () => void copyLink(`/download/upload/${link.shortCode}`),
+      },
+    ];
+
+    if (link.uploadedFilesCount > 0) {
+      items.push({
+        key: "open-files",
+        label: `Ver arquivos recebidos (${link.uploadedFilesCount})`,
+        icon: <Icon name="folder" size={16} />,
+        onClick: () => openUploadedFiles(link),
+      });
+    }
+
+    items.push(
+      {
+        key: "details",
+        label: "Detalhes e auditoria",
+        icon: <Icon name="info" size={16} />,
+        onClick: () => setLinkDetailsTarget({ kind: "upload", link }),
+      },
+      {
+        key: "edit",
+        label: "Editar",
+        icon: <Icon name="edit" size={16} />,
+        separatorBefore: true,
+        onClick: () => setEditingUploadLink(link),
+      },
+    );
+
+    if (!link.isRevoked) {
+      items.push({
+        key: "deactivate",
+        // Ver a nota em shareLinkActions: sem `hint` para não poluir o nome acessível.
+        label: link.isActive === false ? "Reativar" : "Desativar",
+        icon: <Icon name="block" size={16} />,
+        onClick: () => void toggleUploadLinkActive(link),
+      });
+    }
+
+    if (!link.isRevoked) {
+      items.push({
+        key: "revoke",
+        label: "Revogar",
+        icon: <Icon name="delete" size={16} />,
+        danger: true,
+        separatorBefore: true,
+        onClick: () => setRevokeTarget({ kind: "upload", link }),
+      });
+    }
+
+    return items;
+  };
+
+  /**
+   * Desativar / REATIVAR (temporário, diferente de revogar/excluir).
+   * O endpoint é da task-31; se ainda não existir, o erro chega tratado pela camada
+   * de API (mensagem clara) e o toast mostra — a tela segue funcionando.
+   */
+  const toggleShareLinkActive = async (link: FileShareLinkDto) => {
+    const nextActive = link.isActive === false;
+    try {
+      await updateShareLink(link.id, { isActive: nextActive });
+      qc.invalidateQueries({ queryKey: ["file-share-links"] });
+      toast.success(nextActive ? "Link reativado." : "Link desativado. Você pode reativá-lo depois.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao alterar o link.");
+    }
+  };
+
+  const toggleUploadLinkActive = async (link: FileUploadLinkDto) => {
+    const nextActive = link.isActive === false;
+    try {
+      await updateUploadLink(link.id, { isActive: nextActive });
+      qc.invalidateQueries({ queryKey: ["file-upload-links"] });
+      toast.success(nextActive ? "Link reativado." : "Link desativado. Você pode reativá-lo depois.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao alterar o link.");
+    }
+  };
+
+  /**
+   * Salva a edição de um link de compartilhamento. O endpoint é da task-31: se ainda
+   * não existir, a camada de API traduz o 404/405 numa mensagem acionável e o toast
+   * mostra — a tela continua funcionando.
+   */
+  const handleSaveShareLink = async (id: string, body: UpdateShareLinkBody) => {
+    setLinkSaving(true);
+    try {
+      await updateShareLink(id, body);
+      qc.invalidateQueries({ queryKey: ["file-share-links"] });
+      setEditingShareLink(null);
+      toast.success("Link atualizado.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao salvar o link.");
+    } finally {
+      setLinkSaving(false);
+    }
+  };
+
+  /** Salva a edição de um link de upload (mesmo tratamento de erro). */
+  const handleSaveUploadLink = async (id: string, body: UpdateUploadLinkBody) => {
+    setLinkSaving(true);
+    try {
+      await updateUploadLink(id, body);
+      qc.invalidateQueries({ queryKey: ["file-upload-links"] });
+      setEditingUploadLink(null);
+      toast.success("Link atualizado.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao salvar o link.");
+    } finally {
+      setLinkSaving(false);
+    }
+  };
+
+  /** Confirmação de revogação (destrutiva e sem volta). */
+  const confirmRevokeLink = async () => {
+    if (!revokeTarget) return;
+    try {
+      if (revokeTarget.kind === "share") {
+        await revokeShareLink(revokeTarget.link.id);
+        qc.invalidateQueries({ queryKey: ["file-share-links"] });
+      } else {
+        await revokeUploadLink(revokeTarget.link.id);
+        qc.invalidateQueries({ queryKey: ["file-upload-links"] });
+      }
+      toast.success("Link revogado.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao revogar o link.");
+    } finally {
+      setRevokeTarget(null);
+    }
+  };
+
+  /** Clique na LINHA/CARD de um link -> ir para os arquivos. */
+  const openLinkItem = (target: { kind: "share"; link: FileShareLinkDto } | { kind: "upload"; link: FileUploadLinkDto }) => {
+    if (target.kind === "share") {
+      openShareFiles(target.link);
+      return;
+    }
+    // Upload sem arquivos recebidos: não há para onde ir (a linha nem parece clicável).
+    if (target.link.uploadedFilesCount === 0) return;
+    openUploadedFiles(target.link);
+  };
+
   /**
    * Abrir um item = o que o clique na linha/card faz. É a MESMA fonte usada pela
    * tabela (modo lista) e pelos cards (modo grade): pasta entra nela, arquivo baixa.
@@ -1042,6 +1727,160 @@ export default function FilesHubPage() {
     ? (auditQuery.data || []).filter((log) => log.managedFileId === auditTargetFileId)
     : []
   ).slice(0, AUDIT_VISIBLE_LIMIT);
+
+  /**
+   * Auditoria do LINK aberto no modal de detalhes.
+   *
+   * Mesmo princípio do modal de arquivo: pedimos o filtro ao servidor (task-31 está
+   * adicionando ?shareLinkId=/?uploadLinkId=) E filtramos no cliente — enquanto o
+   * backend não aceitar o parâmetro, o filtro do cliente é o que impede um evento de
+   * OUTRO link de vazar para este modal. O limite alto reduz o truncamento silencioso
+   * (o servidor corta .Take(limit) sobre TODOS os logs, não por link).
+   */
+  const linkAuditTarget = linkDetailsTarget
+    ? linkDetailsTarget.kind === "share"
+      ? { shareLinkId: linkDetailsTarget.link.id }
+      : { uploadLinkId: linkDetailsTarget.link.id }
+    : null;
+
+  const linkAuditQuery = useQuery({
+    queryKey: [
+      "file-access-logs",
+      "link-details",
+      linkAuditTarget ? Object.values(linkAuditTarget)[0] : null,
+    ],
+    queryFn: () =>
+      listFileAccessLogs({ ...linkAuditTarget!, limit: AUDIT_FETCH_LIMIT }),
+    enabled: Boolean(linkAuditTarget),
+  });
+
+  const linkAuditLogsReturned = linkAuditQuery.data?.length ?? 0;
+  /** Mesma regra de honestidade do modal de arquivo: lista cheia == pode estar cortada. */
+  const linkAuditMayBeTruncated =
+    !linkAuditQuery.isLoading && !linkAuditQuery.isError && linkAuditLogsReturned >= AUDIT_FETCH_LIMIT;
+
+  const linkAuditLogs = (linkAuditTarget
+    ? (linkAuditQuery.data || []).filter((log) =>
+        linkAuditTarget.shareLinkId
+          ? log.shareLinkId === linkAuditTarget.shareLinkId
+          : log.uploadLinkId === linkAuditTarget.uploadLinkId,
+      )
+    : []
+  ).slice(0, AUDIT_VISIBLE_LIMIT);
+
+  /* ---- LINKS: listas filtradas + clique/menu (task-32) ---- */
+  const visibleShareLinks = filterLinks(shareLinksQuery.data || [], shareStatusFilter, shareLinkSearch);
+  const visibleUploadLinks = filterLinks(uploadLinksQuery.data || [], uploadStatusFilter, uploadLinkSearch);
+  const shareEmptyMessage =
+    LINK_STATUS_FILTERS.find((f) => f.value === shareStatusFilter)?.emptyMessage ?? "Nenhum link.";
+  const uploadEmptyMessage =
+    LINK_STATUS_FILTERS.find((f) => f.value === uploadStatusFilter)?.emptyMessage ?? "Nenhum link.";
+
+  /** Linha/card de LINK clicável: mesma blindagem dos arquivos. */
+  const handleLinkClick = (
+    event: React.MouseEvent,
+    target: { kind: "share"; link: FileShareLinkDto } | { kind: "upload"; link: FileUploadLinkDto },
+  ) => {
+    if (isInteractiveTarget(event.target)) return;
+    const selection = window.getSelection?.();
+    if (selection && selection.toString().trim().length > 0) return;
+    openLinkItem(target);
+  };
+
+  const handleLinkKeyDown = (
+    event: React.KeyboardEvent,
+    target: { kind: "share"; link: FileShareLinkDto } | { kind: "upload"; link: FileUploadLinkDto },
+  ) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openLinkItem(target);
+  };
+
+  const handleLinkContextMenu = (
+    event: React.MouseEvent,
+    items: ContextMenuItem[],
+    trigger?: HTMLElement | null,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu({ x: event.clientX, y: event.clientY, items });
+    if (trigger) setMenuAnchor(null);
+  };
+
+  /** Barra de filtros das abas de LINKS: busca + segmentado de status. */
+  const renderLinkFilters = (
+    status: LinkStatusFilter,
+    onStatus: (s: LinkStatusFilter) => void,
+    search: string,
+    onSearch: (s: string) => void,
+    searchLabel: string,
+  ) => (
+    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+      <div className="relative flex-1">
+        <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => onSearch(e.target.value)}
+          placeholder={searchLabel}
+          aria-label={searchLabel}
+          className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+      </div>
+      <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Filtrar por status">
+        {LINK_STATUS_FILTERS.map((f) => (
+          <button
+            key={f.value}
+            type="button"
+            aria-pressed={status === f.value}
+            onClick={() => onStatus(f.value)}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+              status === f.value
+                ? "border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300"
+                : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  /**
+   * Kebab de um LINK. Mesmo desenho do kebab de arquivo/pasta: guarda a âncora para
+   * devolver o foco ao fechar e marca aria-expanded só no item dono do menu.
+   */
+  const renderLinkKebab = (id: string, label: string, items: ContextMenuItem[]) => (
+    <button
+      type="button"
+      data-row-action=""
+      aria-haspopup="menu"
+      aria-expanded={menuAnchor?.ownerId === id}
+      aria-label={`Ações de ${label}`}
+      title="Ações"
+      onClick={(e) => {
+        e.stopPropagation();
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        setMenuAnchor({
+          x: rect.right,
+          y: rect.bottom + 4,
+          items,
+          trigger: e.currentTarget as HTMLElement,
+          ownerId: id,
+        });
+      }}
+      className="inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+    >
+      <Icon name="more_vert" size={18} />
+    </button>
+  );
+
+  /** Um link é "navegável"? Upload sem arquivos recebidos não é. */
+  const isLinkNavigable = (
+    target: { kind: "share"; link: FileShareLinkDto } | { kind: "upload"; link: FileUploadLinkDto },
+  ) => (target.kind === "share" ? true : target.link.uploadedFilesCount > 0);
 
   const stats = statsQuery.data;
 
@@ -1153,6 +1992,9 @@ export default function FilesHubPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
+            // A aba ativa agora é navegável de verdade (vai para a URL), então
+            // anunciamos o estado ao leitor de tela.
+            aria-current={tab === key ? "page" : undefined}
             className={`pb-2.5 border-b-2 font-medium transition-colors ${
               tab === key
                 ? "border-blue-600 text-blue-600 dark:text-blue-400"
@@ -1720,7 +2562,141 @@ export default function FilesHubPage() {
         )}
       </Modal>
 
+      {/* Modal: Detalhes + auditoria de um LINK (share/upload) — task-32 */}
+      <Modal
+        open={Boolean(linkDetailsTarget)}
+        onClose={() => setLinkDetailsTarget(null)}
+        title={linkDetailsTarget?.kind === "upload" ? "Detalhes do link de upload" : "Detalhes do link de download"}
+        maxWidth="max-w-2xl"
+      >
+        {linkDetailsTarget && (
+          <div className="space-y-4 text-sm">
+            {linkDetailsTarget.kind === "share" ? (
+              <LinkDetailsFields
+                rows={[
+                  ["Título", linkDetailsTarget.link.title],
+                  ["Código", linkDetailsTarget.link.shortCode, true],
+                  ["Caminho /download", `/download/share/${linkDetailsTarget.link.shortCode}`, true],
+                  ["Pasta alvo", linkDetailsTarget.link.folderPath || "—", true],
+                  ["Arquivos no link", String((linkDetailsTarget.link.files || []).length)],
+                  ["Validade", new Date(linkDetailsTarget.link.expiresAtUtc).toLocaleString("pt-BR")],
+                  ["Downloads", `${linkDetailsTarget.link.downloadCount}${linkDetailsTarget.link.maxDownloads ? ` / ${linkDetailsTarget.link.maxDownloads}` : ""}`],
+                  ["Status", linkStatusLabel(linkStatus(linkDetailsTarget.link))],
+                  ["Exige senha", linkDetailsTarget.link.requirePasscode ? "Sim" : "Não"],
+                  ["Criado por", linkDetailsTarget.link.createdBy || "—"],
+                  ["Criado em", new Date(linkDetailsTarget.link.createdAt).toLocaleString("pt-BR")],
+                  ["ID", linkDetailsTarget.link.id, true],
+                ]}
+              />
+            ) : (
+              <LinkDetailsFields
+                rows={[
+                  ["Título", linkDetailsTarget.link.title],
+                  ["Código", linkDetailsTarget.link.shortCode, true],
+                  ["Caminho /download", `/download/upload/${linkDetailsTarget.link.shortCode}`, true],
+                  ["Pasta de destino", linkDetailsTarget.link.targetFolderPath || "—", true],
+                  ["Limite por arquivo", formatBytes(linkDetailsTarget.link.maxFileSizeBytes)],
+                  ["Limite total", formatBytes(linkDetailsTarget.link.maxTotalSizeBytes)],
+                  ["Múltiplos arquivos", linkDetailsTarget.link.allowMultiple ? `Sim (até ${linkDetailsTarget.link.maxFiles})` : "Não (único)"],
+                  ["Recebidos", `${linkDetailsTarget.link.uploadedFilesCount} (${formatBytes(linkDetailsTarget.link.uploadedTotalBytes)})`],
+                  ["Validade", new Date(linkDetailsTarget.link.expiresAtUtc).toLocaleString("pt-BR")],
+                  ["Status", linkStatusLabel(linkStatus(linkDetailsTarget.link))],
+                  ["Extensões", (linkDetailsTarget.link.allowedExtensions || []).join(", ") || "—", true],
+                  ["Retenção (dias)", linkDetailsTarget.link.fileRetentionDays ? String(linkDetailsTarget.link.fileRetentionDays) : "—"],
+                  ["Notificar no upload", linkDetailsTarget.link.notifyOnUpload ? "Sim" : "Não"],
+                  ["Exige senha", linkDetailsTarget.link.requirePasscode ? "Sim" : "Não"],
+                  ["Criado por", linkDetailsTarget.link.createdBy || "—"],
+                  ["Criado em", new Date(linkDetailsTarget.link.createdAt).toLocaleString("pt-BR")],
+                  ["ID", linkDetailsTarget.link.id, true],
+                ]}
+              />
+            )}
+
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
+              <h3 className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400 mb-2">Histórico de auditoria</h3>
+              {linkAuditQuery.isLoading && <p className="text-xs text-slate-500">Carregando auditoria…</p>}
+              {linkAuditQuery.isError && (
+                <p className="text-xs text-red-600 dark:text-red-400">
+                  Não foi possível carregar a auditoria. Os dados do link continuam disponíveis acima.
+                </p>
+              )}
+              {!linkAuditQuery.isLoading && !linkAuditQuery.isError && linkAuditLogs.length === 0 && (
+                linkAuditMayBeTruncated ? (
+                  <p className="text-xs text-slate-500">
+                    Não há eventos deste link entre os {AUDIT_FETCH_LIMIT} eventos mais recentes do sistema.
+                    A auditoria pode estar incompleta — eventos mais antigos não foram consultados.
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-500">Nenhum evento registrado para este link.</p>
+                )
+              )}
+              {linkAuditLogs.length > 0 && (
+                <>
+                  <ul className="space-y-1.5">
+                    {linkAuditLogs.map((log) => (
+                      <li key={log.id} className="flex items-start gap-2 text-xs">
+                        <span className="font-mono text-slate-500 shrink-0">
+                          {new Date(log.createdAt).toLocaleString("pt-BR")}
+                        </span>
+                        <span className="font-medium">{accessLogEventLabel(log.eventType)}</span>
+                        {log.clientIp && <span className="text-slate-500 font-mono">{log.clientIp}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                  {linkAuditMayBeTruncated && (
+                    <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      Mostrando os {linkAuditLogs.length} eventos mais recentes deste link. A consulta foi
+                      limitada aos {AUDIT_FETCH_LIMIT} eventos mais recentes do sistema.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal: Editar link de DOWNLOAD (share) — task-32 */}
+      <ShareLinkEditModal
+        link={editingShareLink}
+        saving={linkSaving}
+        onClose={() => setEditingShareLink(null)}
+        onSave={handleSaveShareLink}
+      />
+
+      {/* Modal: Editar link de UPLOAD — task-32 */}
+      <UploadLinkEditModal
+        link={editingUploadLink}
+        saving={linkSaving}
+        onClose={() => setEditingUploadLink(null)}
+        onSave={handleSaveUploadLink}
+      />
+
+      {/* Confirmação de revogação (destrutiva) — task-32 */}
+      <ConfirmDialog
+        open={Boolean(revokeTarget)}
+        title="Revogar link"
+        confirmLabel="Revogar"
+        tone="danger"
+        message={
+          revokeTarget
+            ? `O link "${revokeTarget.link.title}" será revogado e deixará de funcionar imediatamente. ` +
+              "Esta ação não pode ser desfeita — para uma pausa temporária, use Desativar."
+            : ""
+        }
+        onClose={() => setRevokeTarget(null)}
+        onConfirm={() => void confirmRevokeLink()}
+      />
+
       {tab === "shares" && (
+        <div className="space-y-3">
+        {renderLinkFilters(
+          shareStatusFilter,
+          setShareStatusFilter,
+          shareLinkSearch,
+          setShareLinkSearch,
+          "Buscar link de download por título ou código...",
+        )}
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 dark:bg-slate-800/50 text-left text-xs text-slate-500 uppercase">
@@ -1734,8 +2710,19 @@ export default function FilesHubPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {(shareLinksQuery.data || []).map((l) => (
-                <tr key={l.id}>
+              {visibleShareLinks.map((l) => (
+                <tr
+                  key={l.id}
+                  // SEM data-row-action aqui: esse atributo marca controles internos e
+                  // isInteractiveTarget() faria a própria linha ser ignorada no clique.
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`Abrir arquivos do link ${l.title}`}
+                  onClick={(e) => handleLinkClick(e, { kind: "share", link: l })}
+                  onKeyDown={(e) => handleLinkKeyDown(e, { kind: "share", link: l })}
+                  onContextMenu={(e) => handleLinkContextMenu(e, shareLinkActions(l))}
+                  className="cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium">{l.title}</span>
@@ -1753,37 +2740,43 @@ export default function FilesHubPage() {
                   <td className="px-4 py-3 text-xs">{l.files.length}</td>
                   <td className="px-4 py-3 text-xs">{new Date(l.expiresAtUtc).toLocaleString("pt-BR")}</td>
                   <td className="px-4 py-3 text-xs">{l.downloadCount}{l.maxDownloads ? ` / ${l.maxDownloads}` : ""}</td>
-                  <td className="px-4 py-3 text-xs">
-                    {l.isRevoked ? "Revogado" : l.isExpired ? "Expirado" : "Ativo"}
-                  </td>
+                  <td className="px-4 py-3 text-xs">{linkStatusLabel(linkStatus(l))}</td>
                   <td className="px-4 py-3 text-right">
-                    <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                      <button type="button" onClick={() => copyLink(`/download/share/${l.shortCode}`)} className={FILE_ACTION_BTN_PRIMARY}>
-                        Copiar Link
-                      </button>
-                      {!l.isRevoked && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await revokeShareLink(l.id);
-                            qc.invalidateQueries({ queryKey: ["file-share-links"] });
-                            toast.success("Link revogado.");
-                          }}
-                          className={FILE_ACTION_BTN_DANGER}
-                        >
-                          Revogar
-                        </button>
-                      )}
-                    </div>
+                    {renderLinkKebab(l.id, l.title, shareLinkActions(l))}
                   </td>
                 </tr>
               ))}
+              {visibleShareLinks.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">
+                    {shareEmptyMessage}
+                    {shareStatusFilter !== "all" && (
+                      <button
+                        type="button"
+                        onClick={() => setShareStatusFilter("all")}
+                        className="ml-2 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                      >
+                        Limpar filtro
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
+        </div>
         </div>
       )}
 
       {tab === "uploads" && (
+        <div className="space-y-3">
+        {renderLinkFilters(
+          uploadStatusFilter,
+          setUploadStatusFilter,
+          uploadLinkSearch,
+          setUploadLinkSearch,
+          "Buscar link de upload por título ou código...",
+        )}
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 dark:bg-slate-800/50 text-left text-xs text-slate-500 uppercase">
@@ -1797,8 +2790,23 @@ export default function FilesHubPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {(uploadLinksQuery.data || []).map((l) => (
-                <tr key={l.id}>
+              {visibleUploadLinks.map((l) => (
+                <tr
+                  key={l.id}
+                  // Ver a nota na tabela de shares: a linha não leva data-row-action.
+                  tabIndex={isLinkNavigable({ kind: "upload", link: l }) ? 0 : -1}
+                  role={isLinkNavigable({ kind: "upload", link: l }) ? "button" : undefined}
+                  aria-label={`Ver arquivos recebidos pelo link ${l.title}`}
+                  onClick={(e) => handleLinkClick(e, { kind: "upload", link: l })}
+                  onKeyDown={(e) => handleLinkKeyDown(e, { kind: "upload", link: l })}
+                  onContextMenu={(e) => handleLinkContextMenu(e, uploadLinkActions(l))}
+                  // Sem arquivos recebidos não há destino: a linha não finge ser clicável.
+                  className={
+                    isLinkNavigable({ kind: "upload", link: l })
+                      ? "cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                      : "hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                  }
+                >
                   <td className="px-4 py-3">
                     <div className="font-medium">{l.title}</div>
                     <div className="text-xs text-slate-500 font-mono">
@@ -1812,7 +2820,11 @@ export default function FilesHubPage() {
                     {l.uploadedFilesCount > 0 ? (
                       <button
                         type="button"
-                        onClick={() => openUploadedFiles(l)}
+                        data-row-action=""
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openUploadedFiles(l);
+                        }}
                         className="hover:underline font-medium text-blue-600 dark:text-blue-400"
                         title="Ver os arquivos recebidos por este link"
                       >
@@ -1823,36 +2835,31 @@ export default function FilesHubPage() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-xs">{new Date(l.expiresAtUtc).toLocaleString("pt-BR")}</td>
-                  <td className="px-4 py-3 text-xs">{l.isRevoked ? "Revogado" : l.isExpired ? "Expirado" : "Ativo"}</td>
+                  <td className="px-4 py-3 text-xs">{linkStatusLabel(linkStatus(l))}</td>
                   <td className="px-4 py-3 text-right">
-                    <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                      {l.uploadedFilesCount > 0 && (
-                        <button type="button" onClick={() => openUploadedFiles(l)} className={FILE_ACTION_BTN}>
-                          Ver arquivos ({l.uploadedFilesCount})
-                        </button>
-                      )}
-                      <button type="button" onClick={() => copyLink(`/download/upload/${l.shortCode}`)} className={FILE_ACTION_BTN_PRIMARY}>
-                        Copiar Link
-                      </button>
-                      {!l.isRevoked && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await revokeUploadLink(l.id);
-                            qc.invalidateQueries({ queryKey: ["file-upload-links"] });
-                            toast.success("Link revogado.");
-                          }}
-                          className={FILE_ACTION_BTN_DANGER}
-                        >
-                          Revogar
-                        </button>
-                      )}
-                    </div>
+                    {renderLinkKebab(l.id, l.title, uploadLinkActions(l))}
                   </td>
                 </tr>
               ))}
+              {visibleUploadLinks.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">
+                    {uploadEmptyMessage}
+                    {uploadStatusFilter !== "all" && (
+                      <button
+                        type="button"
+                        onClick={() => setUploadStatusFilter("all")}
+                        className="ml-2 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                      >
+                        Limpar filtro
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
+        </div>
         </div>
       )}
 

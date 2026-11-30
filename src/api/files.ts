@@ -171,6 +171,12 @@ export interface FileShareLinkDto {
   downloadCount: number;
   isRevoked: boolean;
   isExpired: boolean;
+  /**
+   * Desativado temporariamente (task-31). Opcional de propósito: o backend que ainda
+   * não expõe o campo devolve undefined, e o frontend trata como ativo — é o
+   * comportamento anterior. Nunca confundir com isRevoked (esse é permanente).
+   */
+  isActive?: boolean;
   files: ManagedFileSummaryDto[];
   createdBy?: string | null;
   createdAt: string;
@@ -199,6 +205,8 @@ export interface FileUploadLinkDto {
   notifyOnUpload: boolean;
   isRevoked: boolean;
   isExpired: boolean;
+  /** Desativado temporariamente (task-31); ausente = ativo. Ver FileShareLinkDto. */
+  isActive?: boolean;
   createdBy?: string | null;
   createdAt: string;
   ticketId?: string | null;
@@ -547,6 +555,83 @@ export function revokeShareLink(id: string): Promise<void> {
   return apiRequest<void>(`/files/share-links/${id}`, { method: "DELETE" });
 }
 
+/**
+ * Campos editáveis de um link de compartilhamento (PATCH /files/share-links/{id}).
+ * Só o que a entidade realmente tem — a senha NUNCA é lida de volta, apenas
+ * redefinida quando `passcode` vem preenchido.
+ */
+export interface UpdateShareLinkBody {
+  title?: string;
+  message?: string | null;
+  expiresAtUtc?: string;
+  maxDownloads?: number | null;
+  requirePasscode?: boolean;
+  passcode?: string | null;
+  isActive?: boolean;
+}
+
+/** Campos editáveis de um link de upload (PATCH /files/upload-links/{id}). */
+export interface UpdateUploadLinkBody {
+  title?: string;
+  description?: string | null;
+  expiresAtUtc?: string;
+  allowMultiple?: boolean;
+  maxFiles?: number;
+  maxFileSizeBytes?: number;
+  maxTotalSizeBytes?: number;
+  allowedExtensions?: string[];
+  allowedMimeTypes?: string[];
+  fileRetentionDays?: number | null;
+  notifyOnUpload?: boolean;
+  requirePasscode?: boolean;
+  passcode?: string | null;
+  isActive?: boolean;
+}
+
+/**
+ * Erro com mensagem amigável para endpoints que a task-31 ainda não entregou.
+ *
+ * O backend está sendo ampliado EM PARALELO. Quando o PATCH não existe, o servidor
+ * responde 404/405 — em vez de mostrar "Erro HTTP 404" ao operador, traduzimos para
+ * algo acionável. Qualquer outro erro mantém a mensagem original (não mascaramos
+ * falha de validação, permissão etc.).
+ */
+function linkEndpointError(err: unknown, action: string): Error {
+  const original = err instanceof Error ? err.message : String(err);
+  if (/\b(404|405)\b|not found|method not allowed/i.test(original)) {
+    return new Error(
+      `Não foi possível ${action}: o recurso ainda não está disponível no servidor. ` +
+        "Atualize o backend e tente novamente.",
+    );
+  }
+  return err instanceof Error ? err : new Error(original);
+}
+
+/** Edita um link de compartilhamento. `isActive` serve para desativar/reativar. */
+export async function updateShareLink(id: string, body: UpdateShareLinkBody): Promise<FileShareLinkDto> {
+  try {
+    const updated = await apiRequest<FileShareLinkDto>(`/files/share-links/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    return normalizeShareLink(updated);
+  } catch (err) {
+    throw linkEndpointError(err, "salvar o link de compartilhamento");
+  }
+}
+
+/** Edita um link de upload. `isActive` serve para desativar/reativar. */
+export async function updateUploadLink(id: string, body: UpdateUploadLinkBody): Promise<FileUploadLinkDto> {
+  try {
+    return await apiRequest<FileUploadLinkDto>(`/files/upload-links/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw linkEndpointError(err, "salvar o link de upload");
+  }
+}
+
 export function listUploadLinks(params?: {
   clientId?: string;
   siteId?: string;
@@ -628,6 +713,14 @@ export interface ListFileAccessLogsParams {
    */
   managedFileId?: string;
   /**
+   * Filtra os eventos de UM link de compartilhamento (task-31). Enquanto o servidor
+   * não aceitar o parâmetro ele é ignorado em silêncio — o consumidor DEVE continuar
+   * filtrando no cliente por `shareLinkId`.
+   */
+  shareLinkId?: string;
+  /** Idem para link de upload (task-31); filtrar no cliente por `uploadLinkId`. */
+  uploadLinkId?: string;
+  /**
    * Teto de eventos devolvidos. O backend aplica .Take(limit) sobre TODOS os logs
    * (ordenados por data), NÃO por arquivo — por isso este valor é enviado junto com
    * managedFileId: quanto maior o limite, menor a chance de o corte esconder eventos
@@ -653,6 +746,8 @@ export function listFileAccessLogs(
   const qs = new URLSearchParams();
   if (normalized.eventType) qs.set("eventType", normalized.eventType);
   if (normalized.managedFileId) qs.set("managedFileId", normalized.managedFileId);
+  if (normalized.shareLinkId) qs.set("shareLinkId", normalized.shareLinkId);
+  if (normalized.uploadLinkId) qs.set("uploadLinkId", normalized.uploadLinkId);
   // Number.isFinite evita enviar "?limit=NaN" (ou 0/negativo) por engano.
   if (typeof normalized.limit === "number" && Number.isFinite(normalized.limit) && normalized.limit > 0) {
     qs.set("limit", String(Math.floor(normalized.limit)));

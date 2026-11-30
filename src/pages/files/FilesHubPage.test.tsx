@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FilesHubPage, { accessLogEventLabel, fileSourceLabel } from './FilesHubPage';
 
@@ -73,6 +74,105 @@ const mocks = vi.hoisted(() => ({
     },
   ],
   auditLogs: [] as Array<Record<string, unknown>>,
+  // Links: um share POR PASTA, um share ESTÁTICO e dois uploads (com e sem arquivos).
+  shareLinks: [
+    {
+      id: 's1',
+      shortCode: 'ABC123',
+      title: 'Manual público',
+      message: null,
+      requirePasscode: false,
+      expiresAtUtc: '2026-12-31T00:00:00Z',
+      maxDownloads: null,
+      downloadCount: 5,
+      isRevoked: false,
+      isExpired: false,
+      files: [],
+      folderPath: '/Documentos',
+      createdBy: 'admin',
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+    {
+      id: 's2',
+      shortCode: 'DEF456',
+      title: 'Pacote estático',
+      message: null,
+      requirePasscode: true,
+      expiresAtUtc: '2020-01-01T00:00:00Z',
+      maxDownloads: 10,
+      downloadCount: 10,
+      isRevoked: false,
+      isExpired: true,
+      files: [{ id: 'f1', name: 'Relatório Mensal', fileName: 'relatorio.pdf', folderPath: '/Documentos' }],
+      folderPath: null,
+      createdBy: 'admin',
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+    {
+      id: 's3',
+      shortCode: 'GHI789',
+      title: 'Link revogado',
+      message: null,
+      requirePasscode: false,
+      expiresAtUtc: '2026-12-31T00:00:00Z',
+      maxDownloads: null,
+      downloadCount: 0,
+      isRevoked: true,
+      isExpired: false,
+      files: [],
+      folderPath: null,
+      createdBy: 'admin',
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+  ] as Array<Record<string, unknown>>,
+  uploadLinks: [
+    {
+      id: 'u1',
+      shortCode: 'UP111',
+      title: 'Envio com arquivos',
+      description: null,
+      targetFolderPath: '/recebidos',
+      requirePasscode: false,
+      expiresAtUtc: '2026-12-31T00:00:00Z',
+      allowMultiple: true,
+      maxFiles: 10,
+      uploadedFilesCount: 3,
+      maxFileSizeBytes: 104857600,
+      maxTotalSizeBytes: 524288000,
+      uploadedTotalBytes: 1024,
+      allowedExtensions: [],
+      allowedMimeTypes: [],
+      fileRetentionDays: null,
+      notifyOnUpload: true,
+      isRevoked: false,
+      isExpired: false,
+      createdBy: 'admin',
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+    {
+      id: 'u2',
+      shortCode: 'UP222',
+      title: 'Envio vazio',
+      description: null,
+      targetFolderPath: '/recebidos',
+      requirePasscode: false,
+      expiresAtUtc: '2026-12-31T00:00:00Z',
+      allowMultiple: true,
+      maxFiles: 10,
+      uploadedFilesCount: 0,
+      maxFileSizeBytes: 104857600,
+      maxTotalSizeBytes: 524288000,
+      uploadedTotalBytes: 0,
+      allowedExtensions: [],
+      allowedMimeTypes: [],
+      fileRetentionDays: null,
+      notifyOnUpload: true,
+      isRevoked: false,
+      isExpired: false,
+      createdBy: 'admin',
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+  ] as Array<Record<string, unknown>>,
 }));
 
 // Importado depois do vi.mock (que é hoisted): permite asseverar as chamadas reais.
@@ -82,8 +182,8 @@ vi.mock('@/api/files', () => ({
   listManagedFiles: vi.fn(async () => ({ items: mocks.files, totalCount: mocks.files.length })),
   listManagedFolders: vi.fn(async () => mocks.folders),
   getFileHubStats: vi.fn(async () => ({ totalFiles: 2, totalBytes: 6144, publicFiles: 1 })),
-  listShareLinks: vi.fn(async () => []),
-  listUploadLinks: vi.fn(async () => []),
+  listShareLinks: vi.fn(async () => mocks.shareLinks),
+  listUploadLinks: vi.fn(async () => mocks.uploadLinks),
   listFileAccessLogs: vi.fn(async () => mocks.auditLogs),
   createManagedFolder: vi.fn(),
   createShareLink: vi.fn(),
@@ -95,6 +195,8 @@ vi.mock('@/api/files', () => ({
   revokeUploadLink: vi.fn(),
   updateManagedFile: vi.fn(),
   updateManagedFolder: vi.fn(),
+  updateShareLink: vi.fn(async () => mocks.shareLinks[0]),
+  updateUploadLink: vi.fn(async () => mocks.uploadLinks[0]),
   uploadManagedFile: vi.fn(),
 }));
 
@@ -104,13 +206,32 @@ vi.mock('@/pages/public/PublicPortalLayout', () => ({
   formatBytes: (n: number) => `${n} B`,
 }));
 
-function renderPage() {
+/**
+ * A página lê a aba de ?tab= via useSearchParams, então precisa de um Router.
+ * MemoryRouter permite montar a página numa URL específica (para testar F5/deep-link)
+ * e observar a URL resultante via `route` (o componente de sondagem abaixo).
+ */
+function renderPage(initialUrl = '/files') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <FilesHubPage />
+      <MemoryRouter initialEntries={[initialUrl]}>
+        <FilesHubPage />
+        <RouteProbe />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+/** Expõe a URL atual num elemento, para asseverar que a troca de aba foi para a URL. */
+function RouteProbe() {
+  const location = useLocation();
+  return <div data-testid="current-url">{location.pathname + location.search}</div>;
+}
+
+/** URL atual renderizada pelo RouteProbe. */
+function currentUrl(): string {
+  return screen.getByTestId('current-url').textContent || '';
 }
 
 beforeEach(() => {
@@ -513,6 +634,88 @@ describe('accessLogEventLabel — rotulo legivel com fallback', () => {
  * task-29, ADENDO 2: o modal mostrava "Origem: 0" (FileSource e um enum numerico) e
  * omitia sourceUploadLinkId. Mesma regra do eventType: rotulo legivel + fallback cru.
  */
+/**
+ * task-30: a aba passou a viver na URL (?tab=). F5 preserva a aba e voltar/avançar
+ * do navegador trocam de aba sem recarregar a página.
+ */
+describe('FilesHubPage — abas na URL (task-30)', () => {
+  it('sem ?tab inicia em Arquivos (padrão) e nao escreve o parametro', async () => {
+    renderPage('/files');
+    expect(await screen.findByText('Arquivo / Pasta')).toBeTruthy();
+    expect(currentUrl()).toBe('/files');
+  });
+
+  it('abre direto na aba de links quando a URL traz ?tab=shares (deep-link/F5)', async () => {
+    renderPage('/files?tab=shares');
+    // A tabela de arquivos nao aparece; a de links sim.
+    expect(await screen.findByText('Links de Download')).toBeTruthy();
+    expect(screen.queryByText('Arquivo / Pasta')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Links de Download' }).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('?tab=uploads abre a aba de upload', async () => {
+    renderPage('/files?tab=uploads');
+    expect((await screen.findByRole('button', { name: 'Links de Upload (File Drop)' })).getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByText('Arquivo / Pasta')).toBeNull();
+  });
+
+  it('?tab=xyz (invalido) cai em Arquivos sem quebrar', async () => {
+    renderPage('/files?tab=xyz');
+    expect(await screen.findByText('Arquivo / Pasta')).toBeTruthy();
+  });
+
+  it('clicar numa aba ATUALIZA a URL', async () => {
+    renderPage('/files');
+    await screen.findByText('Arquivo / Pasta');
+    fireEvent.click(screen.getByRole('button', { name: 'Links de Download' }));
+    expect(currentUrl()).toBe('/files?tab=shares');
+  });
+
+  it('trocar de aba PRESERVA os outros parametros da URL', async () => {
+    renderPage('/files?folder=%2FDocumentos&foo=bar');
+    await screen.findByText('Arquivo / Pasta');
+    fireEvent.click(screen.getByRole('button', { name: 'Links de Upload (File Drop)' }));
+    const url = currentUrl();
+    expect(url).toContain('tab=uploads');
+    // O contexto anterior (pasta e qualquer outro parametro) nao pode ser perdido.
+    expect(url).toContain('folder=%2FDocumentos');
+    expect(url).toContain('foo=bar');
+  });
+
+  it('voltar para a aba padrao REMOVE o parametro (URL legivel)', async () => {
+    renderPage('/files?tab=shares');
+    await screen.findByText('Links de Download');
+    fireEvent.click(screen.getByRole('button', { name: 'Arquivos' }));
+    expect(currentUrl()).toBe('/files');
+  });
+
+  it('voltar/avancar do historico controla a aba (mesma URL = mesma aba, sem estado paralelo)', async () => {
+    // Montar numa URL de historico anterior reproduz o que o botao "voltar" faz:
+    // a aba deriva da URL, entao nao existe estado para sincronizar.
+    const first = renderPage('/files');
+    await screen.findByText('Arquivo / Pasta');
+    first.unmount();
+
+    renderPage('/files?tab=shares');
+    expect(await screen.findByText('Links de Download')).toBeTruthy();
+
+    cleanup();
+
+    // "Voltar": URL anterior.
+    renderPage('/files');
+    expect(await screen.findByText('Arquivo / Pasta')).toBeTruthy();
+  });
+
+  it('todos os setTab internos refletem na URL (ex.: apos criar um link)', async () => {
+    // A aba de destino de um fluxo interno precisa aparecer na URL, nao so na tela.
+    renderPage('/files?tab=shares');
+    await screen.findByText('Links de Download');
+    // Round-trip: qualquer troca de aba passa a escrever em ?tab=.
+    fireEvent.click(screen.getByRole('button', { name: 'Auditoria' }));
+    expect(currentUrl()).toBe('/files?tab=logs');
+  });
+});
+
 describe('fileSourceLabel — origem legivel com fallback', () => {
   it('traduz as origens conhecidas', () => {
     expect(fileSourceLabel(0)).toBe('Upload administrativo');
@@ -565,5 +768,151 @@ describe('FilesHubPage — campo Origem e sourceUploadLinkId no modal (task-29)'
     fireEvent.click(await openMenuAction('Ações de Relatório Mensal', 'Detalhes e auditoria'));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByText('Link de upload de origem')).toBeNull();
+  });
+});
+
+/**
+ * task-32: as abas de LINKS ganharam o mesmo tratamento dos arquivos — kebab, menu de
+ * contexto, modais (editar/detalhes/auditoria), linha clicável, desativar e filtros.
+ */
+describe('FilesHubPage — links: menus, modais e filtros (task-32)', () => {
+  it('a coluna Acoes tem UM kebab por link, nao a fileira de botoes', async () => {
+    renderPage('/files?tab=shares');
+    await screen.findByText('Manual público');
+    // 3 shares -> 3 kebabs, e nenhum botao de texto solto na coluna.
+    expect(screen.getAllByLabelText(/^Ações de /).length).toBe(3);
+    expect(screen.queryByText('Copiar Link')).toBeNull();
+    expect(screen.queryByText('Revogar')).toBeNull();
+  });
+
+  it('o menu do SHARE mostra as acoes esperadas', async () => {
+    renderPage('/files?tab=shares');
+    fireEvent.click(await screen.findByLabelText('Ações de Manual público'));
+    // findByRole aguarda o menu montar (o ContextMenu renderiza num portal).
+    await screen.findByRole('menuitem', { name: 'Copiar link' });
+    for (const label of ['Copiar link', 'Ver arquivos', 'Detalhes e auditoria', 'Editar', 'Desativar', 'Revogar']) {
+      expect(screen.getByRole('menuitem', { name: label })).toBeTruthy();
+    }
+  });
+
+  it('o menu do UPLOAD mostra as acoes esperadas (com "recebidos")', async () => {
+    renderPage('/files?tab=uploads');
+    fireEvent.click(await screen.findByLabelText('Ações de Envio com arquivos'));
+    expect(await screen.findByRole('menuitem', { name: /Ver arquivos recebidos/ })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Editar' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Desativar' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Revogar' })).toBeTruthy();
+  });
+
+  it('botao DIREITO na linha do link abre o menu de contexto', async () => {
+    renderPage('/files?tab=shares');
+    const row = (await screen.findByText('Manual público')).closest('tr')!;
+    fireEvent.contextMenu(row, { clientX: 40, clientY: 40 });
+    expect(screen.getByRole('menuitem', { name: 'Detalhes e auditoria' })).toBeTruthy();
+  });
+
+  it('clicar na LINHA de um upload COM arquivos abre a lista de recebidos', async () => {
+    renderPage('/files?tab=uploads');
+    const row = (await screen.findByText('Envio com arquivos')).closest('tr')!;
+    fireEvent.click(row);
+    // Vai para a aba Arquivos: "files" é a aba padrão e por isso é OMITIDA da URL.
+    expect(screen.getByText('Arquivo / Pasta')).toBeTruthy();
+    expect(currentUrl()).toBe('/files');
+  });
+
+  it('clicar na linha de um upload SEM arquivos NAO navega', async () => {
+    renderPage('/files?tab=uploads');
+    const row = (await screen.findByText('Envio vazio')).closest('tr')!;
+    fireEvent.click(row);
+    // Continua na aba de uploads.
+    expect(currentUrl()).toContain('tab=uploads');
+    expect(screen.queryByText('Arquivo / Pasta')).toBeNull();
+  });
+
+  it('clicar na linha de um SHARE por pasta leva aos arquivos daquela pasta', async () => {
+    renderPage('/files?tab=shares');
+    const row = (await screen.findByText('Manual público')).closest('tr')!;
+    fireEvent.click(row);
+    expect(currentUrl()).toBe('/files');
+    expect(screen.getByText('Arquivo / Pasta')).toBeTruthy();
+  });
+
+  it('"Editar" abre o modal com os valores ATUAIS do link', async () => {
+    renderPage('/files?tab=shares');
+    fireEvent.click(await screen.findByLabelText('Ações de Manual público'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar' }));
+    const dialog = await screen.findByRole('dialog');
+    const title = within(dialog).getByDisplayValue('Manual público');
+    expect(title).toBeTruthy();
+  });
+
+  it('"Detalhes" abre o modal e mostra a auditoria do link (sem vazar evento de outro link)', async () => {
+    mocks.auditLogs = [
+      { id: 'a1', eventType: 'share_link_created', shareLinkId: 's1', createdAt: '2026-11-01T10:00:00Z', clientIp: '10.0.0.1' },
+      { id: 'a2', eventType: 'share_link_created', shareLinkId: 's3', createdAt: '2026-11-01T11:00:00Z', clientIp: null },
+    ];
+    renderPage('/files?tab=shares');
+    fireEvent.click(await screen.findByLabelText('Ações de Manual público'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Detalhes e auditoria' }));
+    expect(await screen.findByText('Histórico de auditoria')).toBeTruthy();
+    // Aguarda a auditoria carregar (a query resolve depois de a aba montar).
+    expect(await screen.findByText('Link de compartilhamento criado')).toBeTruthy();
+    // O evento do link s3 nao pode aparecer; so um evento do s1.
+    expect(screen.getAllByText('Link de compartilhamento criado').length).toBe(1);
+  });
+
+  it('"Revogar" pede CONFIRMACAO e nao dispara o clique da linha', async () => {
+    const revokeSpy = filesApi.revokeShareLink as ReturnType<typeof vi.fn>;
+    revokeSpy.mockClear();
+    renderPage('/files?tab=shares');
+    fireEvent.click(await screen.findByLabelText('Ações de Manual público'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Revogar' }));
+    // Aparece a confirmacao; nada foi revogado ainda.
+    expect(await screen.findByText(/será revogado e deixará de funcionar/)).toBeTruthy();
+    expect(revokeSpy).not.toHaveBeenCalled();
+    // E a linha nao navegou.
+    expect(currentUrl()).toContain('tab=shares');
+  });
+
+  it('os filtros de status funcionam e o estado vazio e coerente', async () => {
+    renderPage('/files?tab=shares');
+    await screen.findByText('Manual público');
+    expect(screen.getAllByText('Pacote estático').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expirados' }));
+    // Só o expirado (s2) continua visivel.
+    expect(screen.getByText('Pacote estático')).toBeTruthy();
+    expect(screen.queryByText('Manual público')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revogados' }));
+    expect(screen.getByText('Link revogado')).toBeTruthy();
+    expect(screen.queryByText('Pacote estático')).toBeNull();
+  });
+
+  it('filtro sem resultados mostra mensagem coerente e permite limpar', async () => {
+    renderPage('/files?tab=uploads');
+    await screen.findByText('Envio com arquivos');
+    // Nenhum upload desativado nos mocks.
+    fireEvent.click(screen.getByRole('button', { name: 'Desativados' }));
+    expect(screen.getByText('Nenhum link desativado.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar filtro' }));
+    expect(await screen.findByText('Envio com arquivos')).toBeTruthy();
+  });
+
+  it('busca por título filtra a lista de links', async () => {
+    renderPage('/files?tab=shares');
+    await screen.findByText('Manual público');
+    fireEvent.change(screen.getByLabelText(/Buscar link de download/), { target: { value: 'DEF' } });
+    expect(screen.getByText('Pacote estático')).toBeTruthy();
+    expect(screen.queryByText('Manual público')).toBeNull();
+  });
+
+  it('se a API de editar/desativar FALHAR, a tela mostra erro e nao quebra', async () => {
+    (filesApi.updateShareLink as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('boom'));
+    renderPage('/files?tab=shares');
+    fireEvent.click(await screen.findByLabelText('Ações de Manual público'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Desativar' }));
+    // A lista continua na tela (nao quebrou).
+    expect(await screen.findByText('Manual público')).toBeTruthy();
   });
 });

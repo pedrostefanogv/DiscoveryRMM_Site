@@ -141,6 +141,12 @@ export default [
             // rotulo legivel de evento de auditoria e de origem do arquivo.
             "accessLogEventLabel",
             "fileSourceLabel",
+            // Status dos links (compartilhado com src/components/files/linkStatusStyles.ts):
+            // filtros, classificacao e busca usados pela UI das abas de links.
+            "LINK_STATUS_FILTERS",
+            "linkStatus",
+            "linkStatusLabel",
+            "filterLinks",
           ],
         },
       ],
