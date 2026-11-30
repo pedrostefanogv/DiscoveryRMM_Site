@@ -288,6 +288,19 @@ export default function AnnotationCanvas({
 
     const onKeyDown = (e: KeyboardEvent) => {
       const currentSettings = settingsRef.current;
+
+      // Este listener está em WINDOW com capture=true, então ele roda ANTES de
+      // qualquer handler no elemento focado — o stopPropagation da alça de
+      // arraste não tem como impedi-lo. Sem esta guarda, com a ALÇA focada:
+      //   · digitar "3" trocava a ferramenta para retângulo (roubo de atalho);
+      //   · Escape saía do modo anotação e desmontava a barra no meio do uso;
+      //   · as setas chegavam ao viewer remoto antes de moverem a barra.
+      // Com a alça focada, os atalhos globais do canvas não devem valer.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.dataset.testid === 'annotation-toolbar-drag-handle') {
+        return;
+      }
+
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();

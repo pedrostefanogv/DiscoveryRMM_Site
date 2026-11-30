@@ -102,6 +102,8 @@ export function readStoredToolbarPosition(): ToolbarPosition | null {
     const raw = window.localStorage.getItem(ANNOTATION_TOOLBAR_POSITION_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
+    // 'null' é o marcador gravado por clearStoredToolbarPosition quando o
+    // removeItem falha: significa explicitamente "sem preferência".
     if (!isUsablePosition(parsed)) return null;
     return { x: parsed.x, y: parsed.y };
   } catch {
@@ -122,11 +124,29 @@ export function storeToolbarPosition(pos: ToolbarPosition): void {
   }
 }
 
-/** Remove a preferência: a barra volta ao layout padrão (bottom-center). */
+/**
+ * Remove a preferência: a barra volta ao layout padrão (bottom-center).
+ *
+ * Se o `removeItem` falhar (storage bloqueado), GRAVAMOS um marcador explícito
+ * de "sem preferência" em vez de só engolir o erro. Sem isso a chave antiga
+ * sobrevivia: o operador resetava, via o layout padrão na sessão atual e, ao
+ * recarregar a página, a posição velha RESSUSCITAVA — o reset parecia não ter
+ * funcionado. O marcador é lido por readStoredToolbarPosition como null.
+ */
 export function clearStoredToolbarPosition(): void {
   try {
     window.localStorage.removeItem(ANNOTATION_TOOLBAR_POSITION_KEY);
   } catch {
-    /* storage indisponível */
+    /* storage indisponível para remover — tentamos anular o valor abaixo */
+  }
+
+  // Confirma que a chave realmente saiu; se não saiu, sobrescreve com um
+  // marcador que a leitura interpreta como ausência de preferência.
+  try {
+    if (window.localStorage.getItem(ANNOTATION_TOOLBAR_POSITION_KEY) !== null) {
+      window.localStorage.setItem(ANNOTATION_TOOLBAR_POSITION_KEY, 'null');
+    }
+  } catch {
+    /* storage totalmente indisponível: nada a fazer, a sessão segue no padrão */
   }
 }

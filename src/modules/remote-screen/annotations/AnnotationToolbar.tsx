@@ -171,6 +171,12 @@ export default function AnnotationToolbar({
   // Estado do arraste em refs (e não em state) porque o pointermove precisa do
   // valor imediatamente, sem esperar o próximo render.
   const dragBaseRef = useRef<ToolbarPosition | null>(null);
+  /**
+   * Posição em que o gesto COMEÇOU. `dragBaseRef` é rebaseada a cada movimento
+   * (para não perder o delta do clamp), então ela não serve para reverter um
+   * gesto abortado — esta aqui é preservada do pointerdown até o fim.
+   */
+  const dragOriginRef = useRef<ToolbarPosition | null>(null);
   const startPointerRef = useRef<ToolbarPosition | null>(null);
   const pendingPosRef = useRef<ToolbarPosition | null>(null);
   // Soma os passos de teclado que chegam ANTES do próximo frame: o componente é
@@ -251,6 +257,10 @@ export default function AnnotationToolbar({
     frameRef.current = null;
     const next = pendingPosRef.current;
     pendingPosRef.current = null;
+    // Zera o acumulador de teclado JUNTO com a entrega: o passo já foi aplicado à
+    // posição, então o próximo keydown deve medir a partir dela (e não somar o
+    // histórico de novo). Sem isto a barra acelerava a cada seta pressionada.
+    keyStepRef.current = { x: 0, y: 0 };
     if (next) onPositionChange?.(next);
   }, [onPositionChange]);
 
@@ -278,19 +288,62 @@ export default function AnnotationToolbar({
   // operador sai do modo anotação).
   useEffect(() => cancelPendingFrame, [cancelPendingFrame]);
 
-  /** Fim do gesto (pointerup/cancel): aplica o pendente e para de arrastar. */
-  const stopDragging = useCallback(() => {
-    dragBaseRef.current = null;
-    startPointerRef.current = null;
-    keyStepRef.current = { x: 0, y: 0 };
-    setDragging(false);
-    cancelPendingFrame();
-    const pending = pendingPosRef.current;
-    pendingPosRef.current = null;
-    // O pai só persiste a posição aqui, no fim do gesto: gravar no meio do
-    // arraste encheria o localStorage dezenas de vezes por segundo.
-    if (pending) onPositionChange?.(pending);
-  }, [cancelPendingFrame, onPositionChange]);
+  /**
+   * Fim do gesto. `commit = true` (pointerup) aplica o movimento pendente;
+   * `commit = false` (pointercancel / captura perdida / blur) DESCARTA o
+   * pendente e volta para a base do gesto.
+   *
+   * Por quê: um gesto ABORTADO não é uma escolha do operador. Se o SO roubar o
+   * ponteiro (scroll no touch, troca de app) ou a captura cair, gravar a posição
+   * como se fosse intencional é errado — e no touch acontece com frequência.
+   */
+  const stopDragging = useCallback(
+    (commit = true) => {
+      const origin = dragOriginRef.current;
+      dragOriginRef.current = null;
+      dragBaseRef.current = null;
+      startPointerRef.current = null;
+      keyStepRef.current = { x: 0, y: 0 };
+      setDragging(false);
+      cancelPendingFrame();
+      const pending = pendingPosRef.current;
+      pendingPosRef.current = null;
+      if (!commit) {
+        // Reverte para onde o gesto COMEÇOU (não para a última base rebaseada):
+        // o pai é controlado e pode já ter recebido movimentos via rAF antes do
+        // cancel chegar, então é preciso devolvê-lo explicitamente à origem.
+        if (origin) onPositionChange?.(origin);
+        return;
+      }
+      // O pai só persiste a posição aqui, no fim do gesto: gravar no meio do
+      // arraste encheria o localStorage dezenas de vezes por segundo.
+      if (pending) onPositionChange?.(pending);
+    },
+    [cancelPendingFrame, onPositionChange],
+  );
+
+  /**
+   * Rede de segurança: o pointerup pode NUNCA chegar à alça (captura não
+   * suportada, elemento removido, alt-tab, gesto do SO). Sem estes listeners o
+   * estado `dragging` ficava preso em true e a barra passava a seguir o mouse
+   * sozinha em qualquer hover, sem botão pressionado.
+   */
+  useEffect(() => {
+    if (!dragging) return;
+
+    const onWindowUp = () => stopDragging(true);
+    const onWindowCancel = () => stopDragging(false);
+    const onWindowBlur = () => stopDragging(false);
+
+    window.addEventListener('pointerup', onWindowUp);
+    window.addEventListener('pointercancel', onWindowCancel);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('pointerup', onWindowUp);
+      window.removeEventListener('pointercancel', onWindowCancel);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [dragging, stopDragging]);
 
   const handleDragPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!onPositionChange || e.button !== 0) return;
@@ -302,6 +355,7 @@ export default function AnnotationToolbar({
     const base = resolveBasePosition();
     if (!base) return;
     dragBaseRef.current = base;
+    dragOriginRef.current = base;
     startPointerRef.current = { x: e.clientX, y: e.clientY };
     setDragging(true);
     // Captura o ponteiro: os moves continuam chegando mesmo se o cursor sair da
@@ -318,15 +372,22 @@ export default function AnnotationToolbar({
     if (!base || !start) return;
     e.preventDefault();
 
-    // Delta SOMADO à base fixa do gesto (e não acumulado a cada evento): como o
-    // state do React só atualiza no próximo frame, acumular deltas perderia
-    // movimento quando dois pointermove chegassem antes do re-render.
     const candidate = {
       x: base.x + (e.clientX - start.x),
       y: base.y + (e.clientY - start.y),
     };
     const clamped = computeClamped(candidate);
     if (!clamped) return;
+
+    // REBASE a cada movimento — é o que evita a "histerese de clamp".
+    //
+    // Sem isto, a base ficava congelada no ponto do pointerdown e o excedente
+    // jogado fora pelo clamp era perdido para sempre: arrastar até o canto e
+    // depois voltar o mouse 200px NÃO movia a barra (parecia travada). Com o
+    // rebase, a base acompanha o limite e o delta passa a contar de onde a barra
+    // realmente está, então ela volta na hora.
+    dragBaseRef.current = clamped;
+    startPointerRef.current = { x: e.clientX, y: e.clientY };
     // Clamp em tempo real: a barra nunca sai do container do viewer.
     schedulePosition(clamped);
   };
@@ -334,7 +395,24 @@ export default function AnnotationToolbar({
   const handleDragPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     releasePointer(e.currentTarget, e.pointerId);
-    stopDragging();
+    stopDragging(true);
+  };
+
+  /** pointercancel = gesto abortado: reverte, NÃO commita (ver stopDragging). */
+  const handleDragPointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    releasePointer(e.currentTarget, e.pointerId);
+    stopDragging(false);
+  };
+
+  /**
+   * O navegador pode liberar a captura sem pointerup (elemento removido, gesto
+   * do SO). Sem tratar, o arraste ficava "grudado" no cursor. Só encerramos se
+   * ainda estivermos arrastando — este evento também chega no release normal.
+   */
+  const handleLostPointerCapture = () => {
+    if (!dragBaseRef.current) return;
+    stopDragging(false);
   };
 
   const resetToDefaultLayout = useCallback(() => {
@@ -378,18 +456,27 @@ export default function AnnotationToolbar({
     // barra; se não houver como medir, não movemos (em vez de "teleportar").
     const base = resolveBasePosition();
     if (!base) return;
+    // O acumulador existe só para COALESCER vários keydowns dentro do MESMO frame
+    // (o pai é controlado e só re-renderiza no frame). Ele precisa ser zerado
+    // quando o frame é aplicado: sem isso, cada nova seta somava TODO o histórico
+    // em cima de uma base já atualizada, e a barra acelerava (4 setas moviam 80px
+    // em vez de 32px). flushPending cuida do zeramento ao notificar o pai.
     keyStepRef.current = { x: keyStepRef.current.x + dx, y: keyStepRef.current.y + dy };
     const clamped = computeClamped({
       x: base.x + keyStepRef.current.x,
       y: base.y + keyStepRef.current.y,
     });
     if (!clamped) return;
+
+    // O guard de epsilon tem de vir ANTES de schedulePosition: depois, a
+    // notificação já estava agendada e o pai era chamado mesmo sem movimento
+    // efetivo (barra travada no limite), contradizendo o próprio comentário.
+    // Compara com a posição ATUAL: se o clamp não mudou nada, não notifica.
+    const current = position ?? base;
+    if (Math.hypot(clamped.x - current.x, clamped.y - current.y) < MOVE_EPSILON_PX) return;
+
+    // schedulePosition já cuida do caso sem requestAnimationFrame (aplica na hora).
     schedulePosition(clamped);
-    // schedulePosition já cuida do caso sem requestAnimationFrame (aplica na
-    // hora); chamar rAF direto aqui quebrava em ambiente sem rAF.
-    // Diferença imperceptível (1px de teclado repetido) não vira preferência:
-    // evita gravar no storage a cada keydown de uma barra travada no limite.
-    if (Math.hypot(clamped.x - base.x, clamped.y - base.y) < MOVE_EPSILON_PX) return;
   };
 
   return (
@@ -419,7 +506,8 @@ export default function AnnotationToolbar({
         onPointerDown={handleDragPointerDown}
         onPointerMove={handleDragPointerMove}
         onPointerUp={handleDragPointerUp}
-        onPointerCancel={handleDragPointerUp}
+        onPointerCancel={handleDragPointerCancel}
+        onLostPointerCapture={handleLostPointerCapture}
         onKeyDown={handleHandleKeyDown}
         onDoubleClick={handleHandleDoubleClick}
       >

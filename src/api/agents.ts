@@ -363,7 +363,25 @@ export const agentsApi = {
   wakeOnLan: (id: string, data?: WakeOnLanRequest) =>
     api.post<WakeOnLanResponse>(`${BASE}/${id}/wake-on-lan`, data ?? {}),
 
-  // On-demand data refresh (ports, connections, software, printers, hardware)
+  // On-demand data refresh (ports, connections, software, printers, hardware,
+  // startup items, scheduled tasks, Windows Updates).
+  //
+  // ATENÇÃO ao contrato: a coleta é ASSÍNCRONA — o comando é persistido pelo
+  // dispatcher e executado pelo agente; os dados chegam depois, pelo upload do
+  // próprio agente. `success` confirma o DESPACHO, não a conclusão da coleta.
+  //
+  // `queued = true` significa que o agente estava offline (ou o transporte caiu)
+  // e o comando só será entregue na reentrega — a UI deve avisar o operador em
+  // vez de prometer uma coleta que ainda não começou.
+  //
+  // O tipo já declarou `{ success, commandId, status, flags }` no formato
+  // anterior à migração para CQRS (commit 9a6689e), quando `flags` era um eco
+  // dos flags enviados. `flags` nunca voltou à resposta.
+  //
+  // Envie as flags SEMPRE explícitas: o agente trata "nenhuma flag true" como
+  // default "Ports + Connections" apenas (coleta parcial silenciosa), e o
+  // servidor rejeita (400) um pedido sem nenhuma flag.
+  // Use `requestFullInventory` (@/utils/agentInventoryRefresh) para "tudo".
   refreshData: (
     id: string,
     flags: {
@@ -374,13 +392,18 @@ export const agentsApi = {
       hardware?: boolean;
       startupItems?: boolean;
       scheduledTasks?: boolean;
+      windowsUpdates?: boolean;
     },
   ) =>
     api.post<{
       success: boolean;
+      /** Id do AgentCommand persistido (para acompanhar o desfecho). */
       commandId: string;
+      /** true = publicado no transporte E o agente estava online. */
+      sent: boolean;
+      /** true = persistido como Pending; entrega na reentrega do agente. */
+      queued: boolean;
       status: string;
-      flags: Record<string, boolean>;
     }>(`${BASE}/${id}/refresh-data`, flags),
 
   // Software — dispara a atualização de um app instalado (winget/choco).

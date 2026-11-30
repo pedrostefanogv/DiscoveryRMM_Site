@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -11,10 +11,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
  * clique e o deep-link por ?tab= para as novas abas.
  */
 
+const { refreshDataMock } = vi.hoisted(() => ({ refreshDataMock: vi.fn() }));
+
 vi.mock('@/api', () => ({
   ApiError: class ApiError extends Error {},
   agentUpdatesApi: {},
-  agentsApi: {},
+  agentsApi: { refreshData: refreshDataMock },
   // Usado pelo resumo de campos customizados (customFieldSchemaValue).
   formatCustomFieldValue: (value: unknown) =>
     value === null || value === undefined ? '' : String(value),
@@ -283,7 +285,10 @@ async function renderPage(search = '') {
   return result;
 }
 
-afterEach(() => cleanup());
+afterEach(() => {
+  refreshDataMock.mockReset();
+  cleanup();
+});
 
 describe('AgentDetail — abas do agente', () => {
   it('abre na aba principal Info com os dados do host e as anotações fixadas', async () => {
@@ -489,5 +494,71 @@ describe('AgentDetail — abas do agente', () => {
     await renderPage('?tab=historico-de-labels');
 
     expect(screen.getByText(/Labels ativas/)).toBeTruthy();
+  });
+});
+
+describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
+  function openActionsMenu() {
+    fireEvent.click(screen.getByRole('button', { name: /Ações/ }));
+  }
+
+  it('oferece "Recoletar inventário" no menu de ações', async () => {
+    await renderPage();
+
+    openActionsMenu();
+
+    const item = screen.getByRole('button', { name: /Recoletar inventário/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(false);
+  });
+
+  it('abre a confirmação em vez de disparar direto', async () => {
+    await renderPage();
+
+    openActionsMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Recoletar inventário/ }));
+
+    // O diálogo existe sobretudo para permitir desmarcar o Windows Update.
+    expect(refreshDataMock).not.toHaveBeenCalled();
+    expect(screen.getByText('Serão coletados e enviados ao servidor:')).toBeTruthy();
+  });
+
+  it('envia as OITO flags true ao confirmar (recoleta completa)', async () => {
+    refreshDataMock.mockResolvedValue({ success: true, commandId: 'c1', sent: true, queued: false, status: 'Sent' });
+    await renderPage();
+
+    openActionsMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Recoletar inventário/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recoletar' }));
+
+    await waitFor(() => expect(refreshDataMock).toHaveBeenCalledTimes(1));
+    const [agentId, flags] = refreshDataMock.mock.calls[0] as [string, Record<string, boolean>];
+
+    expect(agentId).toBe('a1');
+    expect(flags).toEqual({
+      listeningPorts: true,
+      openConnections: true,
+      software: true,
+      printers: true,
+      hardware: true,
+      startupItems: true,
+      scheduledTasks: true,
+      windowsUpdates: true,
+    });
+  });
+
+  it('permite desmarcar a varredura de Windows Update', async () => {
+    refreshDataMock.mockResolvedValue({ success: true, commandId: 'c1', sent: true, queued: false, status: 'Sent' });
+    await renderPage();
+
+    openActionsMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Recoletar inventário/ }));
+    fireEvent.click(screen.getByLabelText(/Incluir varredura de Windows Update/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Recoletar' }));
+
+    await waitFor(() => expect(refreshDataMock).toHaveBeenCalledTimes(1));
+    const [, flags] = refreshDataMock.mock.calls[0] as [string, Record<string, boolean>];
+
+    expect(flags.windowsUpdates).toBe(false);
+    expect(flags.hardware).toBe(true);
   });
 });

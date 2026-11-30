@@ -28,6 +28,8 @@ import { POWER_ACTION_VERBS, powerVerbIcon, type PowerActionVerb } from '@/compo
 import type { Agent } from '@/api';
 import { getAgentLastSeen, isAgentOnlineNow, isAgentPossiblyOnline } from '@/utils/agentStatus';
 import { hasPendingWindowsUpdatePowerOption } from '@/utils/agentReboot';
+import { requestFullInventory } from '@/utils/agentInventoryRefresh';
+import InventoryRefreshModal from '@/components/agents/InventoryRefreshModal';
 import { useNowTick } from '@/hooks/useNowTick';
 import { useRealtimeStatus } from '@/hooks/useRealtimeStatus';
 import { isHeartbeatTimestampFresh, useAllAgentHeartbeats } from '@/stores/heartbeatStore';
@@ -216,6 +218,11 @@ export default function AgentList() {
     deleted: null,
   });
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
+  // Recoleta completa de inventário em andamento (um agente por vez): trava o
+  // item do menu enquanto o POST está em voo e permite o rótulo "Solicitando...".
+  const [refreshingInventoryAgentId, setRefreshingInventoryAgentId] = useState<string | null>(null);
+  // Agente cujo diálogo de recoleta de inventário está aberto.
+  const [inventoryRefreshAgent, setInventoryRefreshAgent] = useState<AgentWithClient | null>(null);
   const [remoteDebugAgentId, setRemoteDebugAgentId] = useState<string | null>(null);
   const [approvingAgentId, setApprovingAgentId] = useState<string | null>(null);
   const [zeroTouchConfirmAgent, setZeroTouchConfirmAgent] = useState<AgentWithClient | null>(null);
@@ -586,6 +593,49 @@ export default function AgentList() {
       toast.error(message);
     } finally {
       setUpdatingAgentId(null);
+    }
+  };
+
+  // Recoleta COMPLETA do inventário (hardware, software, impressoras, portas,
+  // conexões, inicialização, tarefas agendadas e Windows Update). Passa pelo
+  // dispatcher persistente: offline NÃO bloqueia, o comando entra na fila e é
+  // entregue quando o agente reconectar — por isso só a PERMISSÃO desabilita.
+  //
+  // Abre o diálogo de confirmação (e não dispara direto) porque a varredura de
+  // Windows Update é pesada e o operador precisa poder desmarcá-la.
+  const handleRefreshInventory = (agent: AgentWithClient) => {
+    setContextMenu(null);
+    if (refreshingInventoryAgentId) return;
+
+    setInventoryRefreshAgent(agent);
+  };
+
+  const handleConfirmRefreshInventory = async (
+    options: { includeWindowsUpdates: boolean },
+  ) => {
+    const agent = inventoryRefreshAgent;
+    if (!agent || refreshingInventoryAgentId) return;
+
+    setRefreshingInventoryAgentId(agent.id);
+    try {
+      // O desfecho real vem do SERVIDOR (`queued`): o status do agente na UI pode
+      // estar defasado, e o dispatcher sabe se o comando saiu ou só ficou na fila.
+      const response = await requestFullInventory(agent.id, options);
+      toast.success(
+        response.queued
+          ? `Agente ${agent.displayName ?? agent.hostname} offline — a recoleta entrou na fila e será executada quando ele reconectar.`
+          : `Recoleta de inventário solicitada para ${agent.displayName ?? agent.hostname}.`,
+      );
+      setInventoryRefreshAgent(null);
+    } catch (error) {
+      const message = error instanceof ApiError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : 'Falha ao solicitar a recoleta de inventário.';
+      toast.error(message);
+    } finally {
+      setRefreshingInventoryAgentId(null);
     }
   };
 
@@ -1761,6 +1811,28 @@ export default function AgentList() {
               {updatingAgentId === contextMenu.agent.id ? 'Disparando update...' : 'Atualizar agente'}
               {!contextAgentOnline && <MenuTag label="na fila" />}
             </button>
+            {/* Recoleta COMPLETA do inventário — hardware, software, impressoras,
+                portas, conexões, inicialização, tarefas agendadas e Windows Update.
+                Mesma semântica de "Atualizar agente": o dispatcher persiste o
+                comando, então offline NÃO desabilita (só entra na fila).
+                Ícone "history" e não "inventory_2": este último já é o glifo do
+                gatilho do submenu Patches logo abaixo, e repetir deixaria as duas
+                ações visualmente ambíguas no mesmo menu. */}
+            <button
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+              onClick={() => {
+                void handleRefreshInventory(contextMenu.agent);
+              }}
+              disabled={!canExecuteAgent || refreshingInventoryAgentId === contextMenu.agent.id}
+              title={!canExecuteAgent
+                ? 'Sem permissão para executar ações no agente'
+                : contextAgentOnline ? undefined : offlineQueueHint}
+            >
+              <Icon name="history" className="h-4 w-4" />
+              {refreshingInventoryAgentId === contextMenu.agent.id ? 'Solicitando...' : 'Recoletar inventário'}
+              {!canExecuteAgent && <Badge>sem permissão</Badge>}
+              {canExecuteAgent && !contextAgentOnline && <MenuTag label="na fila" />}
+            </button>
             <button
               className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
               onClick={() => openNotificationModal(contextMenu.agent)}
@@ -1995,6 +2067,18 @@ export default function AgentList() {
             )}
           </div>
         </>
+      )}
+
+      {/* Recoleta completa do inventário: confirmação com opt-out da varredura
+          de Windows Update (a coleta mais pesada do conjunto). */}
+      {inventoryRefreshAgent && (
+        <InventoryRefreshModal
+          agent={inventoryRefreshAgent}
+          online={isAgentPossiblyOnline(inventoryRefreshAgent, now)}
+          onClose={() => { if (!refreshingInventoryAgentId) setInventoryRefreshAgent(null); }}
+          onConfirm={handleConfirmRefreshInventory}
+          isLoading={refreshingInventoryAgentId === inventoryRefreshAgent.id}
+        />
       )}
 
       {/* Soft delete: mover para a lixeira (restaurável). Agente online também

@@ -209,3 +209,76 @@ describe('clampToolbarPosition — posição salva em tela maior reaplicada em t
   });
 });
 
+/**
+ * REGRESSÃO (achado na auditoria adversarial): o clamp é NÃO-DESTRUTIVO.
+ *
+ * A posição DESEJADA pelo operador tem de sobreviver a um redimensionamento. Se
+ * o viewer clampar o valor JÁ clampeado, encolher a janela e voltar a aumentar
+ * deixa a barra presa no canto da janela pequena — a escolha original é perdida
+ * para sempre. Estes casos travam a regra que o viewer implementa partindo da
+ * INTENÇÃO (annotationToolbarDesiredRef), não do último valor renderizado.
+ */
+describe('clampToolbarPosition — clamp não-destrutivo (a intenção sobrevive ao resize)', () => {
+  const GRANDE = { width: 1000, height: 600, toolbarWidth: 300, toolbarHeight: 48 };
+  const PEQUENO = { width: 400, height: 300, toolbarWidth: 300, toolbarHeight: 48 };
+
+  it('encolher e voltar a janela devolve a posição original, não o canto', () => {
+    const desejada = { x: 700, y: 500 };
+
+    // Ao encolher, a barra é trazida para dentro (limites 88 / 240).
+    expect(clampToolbarPosition(desejada, PEQUENO)).toEqual({ x: 88, y: 240 });
+
+    // Ao voltar, partimos da INTENÇÃO (não do valor encolhido): a barra retorna
+    // ao lugar escolhido (re-clampada ao limite do container grande: 688 / 540).
+    expect(clampToolbarPosition(desejada, GRANDE)).toEqual({ x: 688, y: 500 });
+
+    // O caminho ERRADO (clampar o já clampado) deixaria a barra presa no canto:
+    const preso = clampToolbarPosition(clampToolbarPosition(desejada, PEQUENO), GRANDE);
+    expect(preso).toEqual({ x: 88, y: 240 });
+    expect(preso).not.toEqual(clampToolbarPosition(desejada, GRANDE));
+  });
+
+  it('é idempotente: clampar duas vezes o mesmo alvo não muda o resultado', () => {
+    const desejada = { x: 700, y: 500 };
+    const uma = clampToolbarPosition(desejada, PEQUENO);
+    expect(clampToolbarPosition(uma, PEQUENO)).toEqual(uma);
+  });
+});
+
+/**
+ * REGRESSÃO (achado na auditoria): reset com o storage bloqueado.
+ *
+ * Se o removeItem lançar, a chave antiga sobrevivia: o operador resetava, via o
+ * layout padrão na sessão e, ao RECARREGAR, a posição velha ressuscitava — o
+ * reset parecia não ter funcionado. clearStoredToolbarPosition agora confirma a
+ * remoção e, se a chave resistir, grava um marcador que a leitura trata como
+ * "sem preferência".
+ */
+describe('clearStoredToolbarPosition — reset sobrevive a storage bloqueado', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
+
+  it('não deixa a posição antiga ressuscitar quando removeItem falha', () => {
+    window.localStorage.setItem(ANNOTATION_TOOLBAR_POSITION_KEY, JSON.stringify({ x: 100, y: 100 }));
+    expect(readStoredToolbarPosition()).toEqual({ x: 100, y: 100 });
+
+    vi.spyOn(window.localStorage, 'removeItem').mockImplementation(() => {
+      throw new Error('storage bloqueado');
+    });
+    expect(() => clearStoredToolbarPosition()).not.toThrow();
+
+    // A leitura seguinte (o que o F5 faria) NÃO pode devolver a posição antiga.
+    expect(readStoredToolbarPosition()).toBeNull();
+  });
+
+  it('continua removendo a chave quando o storage funciona normalmente', () => {
+    storeToolbarPosition({ x: 10, y: 20 });
+    expect(readStoredToolbarPosition()).toEqual({ x: 10, y: 20 });
+    clearStoredToolbarPosition();
+    expect(window.localStorage.getItem(ANNOTATION_TOOLBAR_POSITION_KEY)).toBeNull();
+    expect(readStoredToolbarPosition()).toBeNull();
+  });
+});
+

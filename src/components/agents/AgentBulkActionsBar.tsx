@@ -8,6 +8,7 @@ import { useRestartAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgen
 import { useAuthorization } from '@/auth/authorization';
 import { isAgentOnlineNow } from '@/utils/agentStatus';
 import { formatBulkResult, runBulkAgentAction } from '@/utils/bulkAgentActions';
+import { buildFullInventoryFlags } from '@/utils/agentInventoryRefresh';
 import NotificationComposerModal, {
   type NotificationPayload,
 } from '@/components/notifications/NotificationComposerModal';
@@ -170,17 +171,15 @@ export function AgentBulkActionsBar({
       agentUpdatesApi.forceAgentCheck(agent.id),
     );
 
+  // As flags vêm do helper compartilhado (@/utils/agentInventoryRefresh) para
+  // não divergirem dos menus de contexto/detalhe. `includeWindowsUpdates: false`
+  // preserva o comportamento ATUAL desta barra: o scan de WUA é pesado e, num
+  // lote de N agentes, multiplicaria o custo na rede do cliente. Ligar aqui é
+  // uma decisão à parte (precisa do mesmo diálogo de confirmação da ação
+  // individual).
   const handleRefreshInventory = () =>
     runAction('refresh', 'Releitura de inventário', (agent) =>
-      agentsApi.refreshData(agent.id, {
-        hardware: true,
-        software: true,
-        listeningPorts: true,
-        openConnections: true,
-        printers: true,
-        startupItems: true,
-        scheduledTasks: true,
-      }),
+      agentsApi.refreshData(agent.id, buildFullInventoryFlags({ includeWindowsUpdates: false })),
     );
 
   const powerPending = restartAgent.isPending || shutdownAgent.isPending;
@@ -275,7 +274,7 @@ export function AgentBulkActionsBar({
           variant="ghost"
           onClick={() => { void handleRefreshInventory(); }}
           disabled={!canExecute || busyAction !== null}
-          title={noPermissionHint ?? 'Pedir re-coleta de hardware, software, portas e conexões'}
+          title={noPermissionHint ?? 'Pedir re-coleta de hardware, software, portas e conexões (sem varredura de Windows Update)'}
         >
           <Icon name="inventory_2" className="h-4 w-4" /> Atualizar inventário
         </Button>

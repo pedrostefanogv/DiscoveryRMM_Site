@@ -50,6 +50,8 @@ import { useAgentCustomFieldSchema } from '@/hooks/useCustomFields';
 import { DetailTabs, type DetailTab } from '@/components/entity/DetailTabs';
 import type { LogEntry, ScheduledTaskInfo, SensorUpsertRequest, StartupItemInfo } from '@/api';
 import { ApiError, agentUpdatesApi, agentsApi, describeSensorsError } from '@/api';
+import { requestFullInventory } from '@/utils/agentInventoryRefresh';
+import InventoryRefreshModal from '@/components/agents/InventoryRefreshModal';
 import { getLogLevelMeta, getTicketPriorityMeta } from '@/utils/labels';
 import { isAgentOnlineNow, isAgentPossiblyOnline } from '@/utils/agentStatus';
 import { useNowTick } from '@/hooks/useNowTick';
@@ -153,6 +155,10 @@ export default function AgentDetail() {
   const [isApprovingZeroTouch, setIsApprovingZeroTouch] = useState(false);
   const [zeroTouchConfirmOpen, setZeroTouchConfirmOpen] = useState(false);
   const [isRefreshingPrinters, setIsRefreshingPrinters] = useState(false);
+  // Recoleta COMPLETA do inventário pelo menu "Ações" (não confundir com os
+  // refreshes por aba: impressoras, rede, software, autoruns).
+  const [isRefreshingInventory, setIsRefreshingInventory] = useState(false);
+  const [inventoryRefreshOpen, setInventoryRefreshOpen] = useState(false);
   const [printerSearch, setPrinterSearch] = useState('');
   const [logLevelFilter, setLogLevelFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
   const [logSearch, setLogSearch] = useState('');
@@ -983,7 +989,56 @@ export default function AgentDetail() {
 
   // -- On-demand data refresh handlers ----------------------------------
 
-    const handleRefreshPrinters = async () => {
+  /**
+   * Recoleta COMPLETA do inventário: hardware, software, impressoras, portas,
+   * conexões, inicialização, tarefas agendadas e Windows Update.
+   *
+   * Diferente dos refreshes por aba (que pedem só a fatia daquela tela), aqui
+   * vão TODAS as flags. Enviar as flags explicitamente é obrigatório: o agente
+   * trata "nenhuma flag" como default "Ports + Connections" apenas.
+   *
+   * O comando é persistido pelo dispatcher — offline NÃO bloqueia, só entra na
+   * fila. Por isso só a permissão desabilita o item do menu.
+   */
+  const handleRefreshInventory = () => {
+    if (!id || isRefreshingInventory) return;
+    setInventoryRefreshOpen(true);
+  };
+
+  const handleConfirmRefreshInventory = async (
+    options: { includeWindowsUpdates: boolean },
+  ) => {
+    if (!id || isRefreshingInventory) return;
+
+    setIsRefreshingInventory(true);
+    try {
+      // Desfecho real do SERVIDOR: `queued` = agente offline, entrega na reentrega.
+      const response = await requestFullInventory(id, options);
+      toast.success(
+        response.queued
+          ? 'Agente offline — a recoleta entrou na fila e será executada quando ele reconectar.'
+          : 'Recoleta completa de inventário solicitada ao agente.',
+      );
+      setInventoryRefreshOpen(false);
+      // O agente faz o upload de forma BLOQUEANTE antes de responder o comando
+      // (SyncInventoryOnStartup), então o dado não está no servidor no instante
+      // do POST. Uma releitura imediata devolveria o inventário antigo — mesmo
+      // intervalo curto já usado pelo refresh de impressoras.
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await hwComponents.refetch();
+    } catch (error) {
+      const msg = error instanceof ApiError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : 'Falha ao solicitar a recoleta de inventário.';
+      toast.error(msg);
+    } finally {
+      setIsRefreshingInventory(false);
+    }
+  };
+
+  const handleRefreshPrinters = async () => {
     if (!id || isRefreshingPrinters) return;
     setIsRefreshingPrinters(true);
     try {
@@ -1117,6 +1172,30 @@ export default function AgentDetail() {
               >
                 <Icon name="refresh" className="h-4 w-4" />
                 {isTriggeringAgentUpdate ? 'Atualizando...' : 'Atualizar agente'}
+                {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
+              </button>
+              {/* Recoleta COMPLETA do inventário (todas as fatias de uma vez).
+                  Comando persistido pelo dispatcher: offline NÃO desabilita, só
+                  entra na fila. Ícone "history" evita colidir com o "refresh" de
+                  "Atualizar agente" logo acima (que é auto-update do BINÁRIO). */}
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => {
+                  setIsPowerMenuOpen(false);
+                  void handleRefreshInventory();
+                }}
+                disabled={isRefreshingInventory || !canExecuteAgent}
+                title={
+                  !canExecuteAgent
+                    ? 'Sem permissão para executar ações no agente'
+                    : canReachAgent
+                      ? undefined
+                      : offlineQueueHint
+                }
+              >
+                <Icon name="history" className="h-4 w-4" />
+                {isRefreshingInventory ? 'Solicitando...' : 'Recoletar inventário'}
                 {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
               </button>
               <button
@@ -2312,6 +2391,18 @@ export default function AgentDetail() {
           onClose={() => setNotificationModalOpen(false)}
           onConfirm={handleNotificationConfirm}
           isLoading={sendAgentNotification.isPending}
+        />
+      )}
+
+      {/* Recoleta completa do inventário: confirmação com opt-out da varredura
+          de Windows Update (a coleta mais pesada do conjunto). */}
+      {inventoryRefreshOpen && (
+        <InventoryRefreshModal
+          agent={a}
+          online={canReachAgent}
+          onClose={() => { if (!isRefreshingInventory) setInventoryRefreshOpen(false); }}
+          onConfirm={handleConfirmRefreshInventory}
+          isLoading={isRefreshingInventory}
         />
       )}
 

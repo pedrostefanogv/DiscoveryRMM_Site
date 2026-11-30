@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { useRef } from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useRef, useState } from 'react';
 import AnnotationCanvas from './AnnotationCanvas';
 import AnnotationToolbar from './AnnotationToolbar';
 import {
@@ -13,6 +13,7 @@ import {
   buildUndoAnnotationCommand,
   constrainShapePoint,
   DEFAULT_ANNOTATION_SETTINGS,
+  drawPreviewShape,
   normalizePoint,
   simplifyFreehandPoints,
 } from './types';
@@ -649,7 +650,7 @@ describe('AnnotationToolbar arraste', () => {
   });
 
   it('setas movem 8px, Shift move 32px e Home restaura o padrão', () => {
-    const { onPositionChange, handle, toolbar } = renderComPosicao();
+    const { onPositionChange, handle } = renderComPosicao();
 
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
     fireEvent.keyDown(handle, { key: 'ArrowDown' });
@@ -657,28 +658,148 @@ describe('AnnotationToolbar arraste', () => {
     vi.advanceTimersByTime(20);
     expect(onPositionChange).toHaveBeenCalledWith({ x: 48, y: 38 });
 
-    // O componente é controlado: reaplicamos o resultado do passo anterior
-    // (medida do rect muda junto com a posição) antes do próximo teste.
-    vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(rect(48, 38, 300, 48));
-
+    // Este harness é ESTÁTICO: o `position` continua {40,30} porque o teste não
+    // re-renderiza com o valor devolvido. O acumulador de teclado zera junto com
+    // a entrega do frame, então o Shift+seta conta a partir de {40,30} -> 72.
+    // (Antes o acumulador persistia e somava o histórico: o valor 80 aqui era o
+    // próprio bug de aceleração, não o comportamento desejado.)
     onPositionChange.mockClear();
     fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true });
     vi.advanceTimersByTime(20);
-    expect(onPositionChange).toHaveBeenCalledWith({ x: 80, y: 38 });
+    expect(onPositionChange).toHaveBeenCalledWith({ x: 72, y: 30 });
 
     onPositionChange.mockClear();
     fireEvent.keyDown(handle, { key: 'Home' });
     expect(onPositionChange).toHaveBeenCalledWith(null);
   });
 
-  it('aplica o clamp também no movimento por teclado', () => {
-    // Já no limite direito/inferior: mais um passo não pode sair do container.
+  it('cada seta soma exatamente 8px — o acumulador de teclado não pode persistir', () => {
+    // Regressão (achado na auditoria): o acumulador keyStepRef só era zerado por
+    // gestos de PONTEIRO. Como o componente é controlado e a base é remedida a
+    // cada render, somar o histórico sobre a base nova fazia a barra ACELERAR:
+    // 4 setas moviam 80px em vez de 32px. Este teste trava o passo constante.
+    vi.useFakeTimers();
+    const onPositionChange = vi.fn();
+
+    const Wrapper = () => {
+      const cref = useRef<HTMLDivElement | null>(null);
+      const [pos, setPos] = useState<{ x: number; y: number } | null>({ x: 100, y: 100 });
+      return (
+        <div data-testid="kb-container" ref={cref}>
+          <AnnotationToolbar
+            settings={DEFAULT_ANNOTATION_SETTINGS}
+            onChange={vi.fn()}
+            onUndo={vi.fn()}
+            onClear={vi.fn()}
+            onExit={vi.fn()}
+            position={pos}
+            onPositionChange={(p) => {
+              onPositionChange(p);
+              setPos(p);
+            }}
+            boundsRef={cref}
+          />
+        </div>
+      );
+    };
+
+    render(<Wrapper />);
+    const container = screen.getByTestId('kb-container');
+    const toolbar = screen.getByRole('toolbar');
+    const handle = screen.getByTestId('annotation-toolbar-drag-handle');
+
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 1000, 600));
+    let x = 100;
+    vi.spyOn(toolbar, 'getBoundingClientRect').mockImplementation(() => rect(x, 100, 300, 48));
+    vi.spyOn(handle, 'getBoundingClientRect').mockReturnValue(rect(100, 100, 24, 32));
+
+    const xs: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      fireEvent.keyDown(handle, { key: 'ArrowRight' });
+      act(() => {
+        vi.advanceTimersByTime(20);
+      });
+      const m = toolbar.style.transform.match(/translate3d\((-?[\d.]+)px/);
+      x = m ? Number(m[1]) : x;
+      xs.push(x);
+      vi.spyOn(toolbar, 'getBoundingClientRect').mockImplementation(() => rect(x, 100, 300, 48));
+    }
+
+    // Passo CONSTANTE de 8px (e não 8, 16, 24, 32 acumulados).
+    expect(xs).toEqual([108, 116, 124, 132]);
+    vi.useRealTimers();
+  });
+
+  it('aplica o clamp no teclado sem notificar quando já está no limite', () => {
+    // Já no limite direito/inferior: mais um passo não pode sair do container —
+    // e também NÃO deve notificar o pai, porque não houve movimento efetivo
+    // (antes o epsilon era checado depois do agendamento e o pai era chamado
+    // à toa, gravando a mesma posição no storage a cada seta).
     const { onPositionChange, handle } = renderComPosicao({ position: { x: 688, y: 540 } });
 
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
     fireEvent.keyDown(handle, { key: 'ArrowDown' });
     vi.advanceTimersByTime(20);
-    expect(onPositionChange).toHaveBeenCalledWith({ x: 688, y: 540 });
+    expect(onPositionChange).not.toHaveBeenCalled();
+  });
+
+  it('não fica presa no limite: depois de clampar, volta a mover na direção oposta', () => {
+    // Histerese de clamp: a base do gesto PRECISA acompanhar o limite. Sem o
+    // rebase, o excedente jogado fora era perdido e a barra não voltava.
+    const { onPositionChange, handle } = renderComPosicao({ position: { x: 688, y: 540 } });
+
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).toHaveBeenCalledWith({ x: 680, y: 540 });
+  });
+
+  it('ao arrastar até o limite e voltar o ponteiro, a barra acompanha de volta', () => {
+    const { onPositionChange, handle } = renderComPosicao();
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 9, clientX: 100, clientY: 100 });
+    // Vai MUITO além do limite: clampa em 688/540.
+    fireEvent.pointerMove(handle, { pointerId: 9, clientX: 9000, clientY: 9000 });
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).toHaveBeenLastCalledWith({ x: 688, y: 540 });
+
+    // Volta o ponteiro 200px: a barra tem de voltar 200px (antes ficava parada).
+    fireEvent.pointerMove(handle, { pointerId: 9, clientX: 8800, clientY: 8800 });
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).toHaveBeenLastCalledWith({ x: 488, y: 340 });
+
+    fireEvent.pointerUp(handle, { pointerId: 9, clientX: 8800, clientY: 8800 });
+  });
+
+  it('pointercancel REVERTE a posição em vez de gravar o movimento abortado', () => {
+    const { onPositionChange, handle } = renderComPosicao();
+    onPositionChange.mockClear();
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 11, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(handle, { pointerId: 11, clientX: 300, clientY: 220 });
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).toHaveBeenLastCalledWith({ x: 240, y: 150 });
+
+    // Gesto abortado pelo SO (scroll no touch, troca de app): volta para a base.
+    fireEvent.pointerCancel(handle, { pointerId: 11 });
+    expect(onPositionChange).toHaveBeenLastCalledWith({ x: 40, y: 30 });
+    // E não grava o movimento intermediário como se fosse escolha do operador.
+    expect(onPositionChange.mock.calls.at(-1)?.[0]).toEqual({ x: 40, y: 30 });
+  });
+
+  it('não fica "grudada" no cursor se o pointerup não chegar à alça', () => {
+    const { onPositionChange, handle } = renderComPosicao();
+    onPositionChange.mockClear();
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 13, clientX: 100, clientY: 100 });
+    // O up acontece FORA da alça (só o window recebe) — antes o estado dragging
+    // ficava preso e a barra seguia o mouse em qualquer hover, sem botão.
+    fireEvent.pointerUp(window, { pointerId: 13, clientX: 300, clientY: 220 });
+
+    onPositionChange.mockClear();
+    // Um hover posterior NÃO pode mover a barra.
+    fireEvent.pointerMove(handle, { pointerId: 13, clientX: 500, clientY: 400 });
+    vi.advanceTimersByTime(20);
+    expect(onPositionChange).not.toHaveBeenCalled();
   });
 
   it('degrada com segurança quando não há container/rect válido', () => {
@@ -704,5 +825,208 @@ describe('AnnotationToolbar arraste', () => {
     }).not.toThrow();
     // Sem medida confiável não há movimento: a barra fica onde está.
     expect(onPositionChange).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * REGRESSÃO (achado na auditoria adversarial): a alça de arraste focada "roubava"
+ * os atalhos globais do canvas de anotação.
+ *
+ * O AnnotationCanvas registra keydown em WINDOW com capture=true, então ele roda
+ * ANTES de qualquer handler do elemento focado — o stopPropagation da alça não
+ * tem como impedi-lo. Sem a guarda, com a alça focada:
+ *   · digitar "3" trocava a ferramenta para retângulo;
+ *   · Escape saía do modo anotação e desmontava a barra no meio do uso.
+ * A guarda ignora os atalhos globais quando o foco está na alça.
+ */
+describe('AnnotationCanvas — atalhos não são roubados com a alça focada', () => {
+  function renderComAlca() {
+    const onExit = vi.fn();
+    const onChangeSettings = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    render(
+      <>
+        <AnnotationCanvas
+          active
+          settings={DEFAULT_ANNOTATION_SETTINGS}
+          onCommit={vi.fn()}
+          onUndo={vi.fn()}
+          onExit={onExit}
+          onChangeSettings={onChangeSettings}
+        />
+        <AnnotationToolbar
+          settings={DEFAULT_ANNOTATION_SETTINGS}
+          onChange={onChangeSettings}
+          onUndo={vi.fn()}
+          onClear={vi.fn()}
+          onExit={onExit}
+          position={{ x: 40, y: 30 }}
+          onPositionChange={vi.fn()}
+        />
+      </>,
+    );
+
+    const handle = screen.getByTestId('annotation-toolbar-drag-handle');
+    handle.focus();
+    return { handle, onExit, onChangeSettings };
+  }
+
+  it('não troca de ferramenta quando a tecla numérica é digitada com a alça focada', () => {
+    const { handle, onChangeSettings } = renderComAlca();
+    expect(document.activeElement).toBe(handle);
+
+    fireEvent.keyDown(handle, { key: '3' });
+    expect(onChangeSettings).not.toHaveBeenCalled();
+  });
+
+  it('não sai do modo anotação com Escape quando a alça está focada', () => {
+    const { handle, onExit } = renderComAlca();
+
+    fireEvent.keyDown(handle, { key: 'Escape' });
+    expect(onExit).not.toHaveBeenCalled();
+  });
+
+  it('continua funcionando normalmente quando o foco NÃO está na alça', () => {
+    // Garante que a guarda não desativou os atalhos de forma geral.
+    const onExit = vi.fn();
+    const onChangeSettings = vi.fn();
+    render(
+      <AnnotationCanvas
+        active
+        settings={DEFAULT_ANNOTATION_SETTINGS}
+        onCommit={vi.fn()}
+        onUndo={vi.fn()}
+        onExit={onExit}
+        onChangeSettings={onChangeSettings}
+      />,
+    );
+
+    fireEvent.keyDown(window, { key: '3' });
+    expect(onChangeSettings).toHaveBeenCalledWith({
+      ...DEFAULT_ANNOTATION_SETTINGS,
+      tool: 'rect',
+    });
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+/**
+ * REGRESSÃO — geometria da ponta da SETA (reclamação do operador: "a sombra da
+ * seta está estranha, muito grande e desproporcional").
+ *
+ * A causa era dupla, e as duas estão travadas aqui:
+ *  1) headHalfW tinha piso fixo de 9px -> em traço fino a cabeça saía mais LARGA
+ *     (18px) que LONGA (16px), ou seja, achatada;
+ *  2) o triângulo era preenchido E contornado com o mesmo passWidth — e como a
+ *     passada do halo usa strokeWidth+3, o contorno inflava a cabeça em ~33-38%
+ *     e o lineJoin 'round' arredondava as pontas. Era essa a "sombra" grande.
+ *
+ * O agente desenha a seta no frame remoto; aqui garantimos que o PREVIEW local
+ * (drawPreviewShape) tem proporção sadia e não contorna a cabeça.
+ */
+describe('drawPreviewShape — ponta da seta', () => {
+  /** Contexto 2D falso que registra as operações de desenho. */
+  function fakeCtx() {
+    const ops: { op: string; args: number[] }[] = [];
+    const state = { strokeStyle: '', fillStyle: '', lineWidth: 0, globalAlpha: 1, lineCap: '', lineJoin: '' };
+    const ctx = {
+      save: () => ops.push({ op: 'save', args: [] }),
+      restore: () => ops.push({ op: 'restore', args: [] }),
+      beginPath: () => ops.push({ op: 'beginPath', args: [] }),
+      closePath: () => ops.push({ op: 'closePath', args: [] }),
+      moveTo: (...a: number[]) => ops.push({ op: 'moveTo', args: a }),
+      lineTo: (...a: number[]) => ops.push({ op: 'lineTo', args: a }),
+      stroke: () => ops.push({ op: 'stroke', args: [state.lineWidth] }),
+      fill: () => ops.push({ op: 'fill', args: [state.lineWidth] }),
+      strokeRect: (...a: number[]) => ops.push({ op: 'strokeRect', args: a }),
+      ellipse: (...a: number[]) => ops.push({ op: 'ellipse', args: a }),
+    } as unknown as CanvasRenderingContext2D;
+    return { ctx, ops, state };
+  }
+
+  /**
+   * Reconstrói a geometria da cabeça a partir das chamadas registradas.
+   *
+   * IMPORTANTE: drawPreviewShape desenha DUAS passadas (halo e cor), então
+   * existem DOIS triângulos nos ops. A geometria de verdade é a da ÚLTIMA
+   * passada (a colorida) — usar a primeira mediria o halo, que é
+   * propositalmente maior (strokeWidth+3).
+   */
+  function headPoints(ops: { op: string; args: number[] }[]) {
+    let idx = -1;
+    for (let i = ops.length - 1; i >= 0; i--) {
+      if (ops[i].op === 'closePath') { idx = i; break; }
+    }
+    if (idx < 0) return null;
+    let start = idx;
+    while (start >= 0 && ops[start].op !== 'beginPath') start--;
+    const pts = ops.slice(start + 1, idx).filter((o) => o.op === 'moveTo' || o.op === 'lineTo');
+    return pts.map((o) => ({ x: o.args[0], y: o.args[1] }));
+  }
+
+  it('mantém a cabeça mais LONGA que larga e proporcional em todas as espessuras', () => {
+    for (const width of [3, 5, 8]) {
+      const { ctx, ops } = fakeCtx();
+      // Seta horizontal de 400px (o comprimento não deve achatar a cabeça).
+      drawPreviewShape(ctx, 800, 400, 'arrow', '#FF3B30', width, [
+        { x: 0.1, y: 0.5 },
+        { x: 0.6, y: 0.5 },
+      ]);
+
+      const pts = headPoints(ops);
+      expect(pts, `esperava um triangulo preenchido para width=${width}`).not.toBeNull();
+      const [tip, a, b] = pts as { x: number; y: number }[];
+      const headLen = Math.hypot(tip.x - (a.x + b.x) / 2, tip.y - (a.y + b.y) / 2);
+      const headW = Math.hypot(a.x - b.x, a.y - b.y);
+
+      // Comprimento > largura: a cabeça não pode ser "achatada".
+      expect(headLen).toBeGreaterThan(headW);
+      // Proporção estável (~1.6:1), sem deformar com a espessura.
+      expect(headLen / headW).toBeCloseTo(1.6, 1);
+      // Escala com a espessura: traço grosso -> cabeça maior (mas proporcional).
+      expect(headLen).toBeGreaterThanOrEqual(width * 4.5);
+    }
+  });
+
+  it('não contorna o triângulo da cabeça (o contorno do halo inflava a ponta)', () => {
+    const { ctx, ops } = fakeCtx();
+    drawPreviewShape(ctx, 800, 400, 'arrow', '#FF3B30', 5, [
+      { x: 0.1, y: 0.5 },
+      { x: 0.6, y: 0.5 },
+    ]);
+
+    // Na ÚLTIMA passada (a colorida), a cabeça termina em fill e nenhum stroke
+    // acontece depois do triângulo — era o contorno do triângulo que inflava a
+    // ponta em ~33-38% (o halo da passada anterior é esperado, não conta).
+    let closeIdx = -1;
+    for (let i = ops.length - 1; i >= 0; i--) {
+      if (ops[i].op === 'closePath') { closeIdx = i; break; }
+    }
+    expect(closeIdx).toBeGreaterThan(-1);
+    const fillIdx = ops.findIndex((o, i) => i > closeIdx && o.op === 'fill');
+    expect(fillIdx).toBeGreaterThan(closeIdx);
+    const afterHead = ops.slice(closeIdx + 1);
+    expect(afterHead.some((o) => o.op === 'stroke')).toBe(false);
+  });
+
+  it('num traço curto a cabeça encolhe junto em vez de dominar a seta', () => {
+    const { ctx, ops } = fakeCtx();
+    // Seta de 24px: a cabeça não pode ocupar o traço inteiro de forma achatada.
+    drawPreviewShape(ctx, 800, 400, 'arrow', '#FF3B30', 5, [
+      { x: 0.5, y: 0.5 },
+      { x: 0.53, y: 0.5 },
+    ]);
+
+    const pts = headPoints(ops);
+    expect(pts).not.toBeNull();
+    const [tip, a, b] = pts as { x: number; y: number }[];
+    const headLen = Math.hypot(tip.x - (a.x + b.x) / 2, tip.y - (a.y + b.y) / 2);
+    // O comprimento da seta é 0.03*800 = 24px; a cabeça não pode passar disso.
+    expect(headLen).toBeLessThanOrEqual(24);
   });
 });

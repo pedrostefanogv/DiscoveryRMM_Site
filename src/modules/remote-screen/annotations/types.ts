@@ -360,11 +360,36 @@ export function drawPreviewShape(
         const uy = dy / dist;
         const px = -uy;
         const py = ux;
-        const headLen = Math.min(dist * 0.75, Math.max(16, passWidth * 4.2));
-        const headHalfW = Math.max(9, passWidth * 2.1);
+
+        // Geometria da ponta — antes gerava uma cabeça "achatada" e um halo
+        // desproporcional:
+        //
+        //  1) headHalfW tinha piso FIXO de 9px, que dominava em traço fino
+        //     (w=3 -> base 18px para um comprimento de 16px): a cabeça ficava
+        //     mais larga do que longa;
+        //  2) o triângulo era PREENCHIDO **e contornado** pelo mesmo passWidth;
+        //     como a passada do halo é strokeWidth+3, o contorno engordava a
+        //     cabeça em ~33-38% e, com lineJoin 'round', arredondava as pontas
+        //     — era essa a "sombra estranha" e maior que o traço.
+        //
+        // Agora a cabeça tem proporção fixa comprimento:largura = 1.6:1 e é
+        // desenhada só com fill (sem contorno).
+        //
+        // A geometria usa passWidth (e NÃO strokeWidth): cada passada precisa da
+        // SUA própria cabeça para o halo ficar POR FORA da cor. Com o strokeWidth
+        // externo, halo e cor calculariam o MESMO triângulo e o halo ficaria
+        // escondido sob a cor — numa tela remota clara (Explorer branco) uma seta
+        // branca/amarela ficaria sem contraste nenhum na ponta.
+        const grow = Math.max(0, passWidth - strokeWidth) / 2;
+        const headLen = Math.min(dist * 0.45, Math.max(12, strokeWidth * 5)) + grow;
+        // Largura TOTAL = headLen / 1.6 (proporção 1.6:1), logo a metade é /2.
+        // (Dividir a METADE por 1.6 — como estava — deixava a cabeça mais larga
+        // que longa, reproduzindo o defeito original.)
+        const headHalfW = headLen / 1.6 / 2;
         const baseX = pLast.x - ux * headLen;
         const baseY = pLast.y - uy * headLen;
 
+        // O traço para na base da cabeça (não invade o triângulo, que é opaco).
         ctx.beginPath();
         ctx.moveTo(p0.x, p0.y);
         ctx.lineTo(baseX, baseY);

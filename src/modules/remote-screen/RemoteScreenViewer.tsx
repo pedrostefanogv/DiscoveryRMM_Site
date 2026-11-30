@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import toast from 'react-hot-toast';
 import { fullscreenApi } from '@/utils/fullscreen';
 import type { RemoteSessionResponse } from '@/api/remote-sessions';
@@ -233,6 +233,19 @@ export default function RemoteScreenViewer({
   // Leitura no inicializador do useState: acontece uma única vez, na montagem.
   const [annotationToolbarPosition, setAnnotationToolbarPosition] =
     useState<ToolbarPosition | null>(() => readStoredToolbarPosition());
+  /**
+   * Posição DESEJADA pelo operador, sem clamp. O clamp é aplicado só para
+   * renderizar; guardar a intenção original é o que torna o clamp
+   * NÃO-DESTRUTIVO (encolher a janela e voltar devolve a barra ao lugar).
+   */
+  const annotationToolbarDesiredRef = useRef<ToolbarPosition | null>(null);
+  // Espelho do state para o observer não precisar dele nas dependências.
+  const annotationToolbarPositionRef = useRef<ToolbarPosition | null>(annotationToolbarPosition);
+  annotationToolbarPositionRef.current = annotationToolbarPosition;
+  // Inicializa a intenção com o que veio do storage (primeiro valor conhecido).
+  if (annotationToolbarDesiredRef.current === null && annotationToolbarPosition) {
+    annotationToolbarDesiredRef.current = annotationToolbarPosition;
+  }
   // Combinação aguardando confirmação do agent (evento special_key em .event).
   const specialKeyPendingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frameCountRef = useRef(0);
@@ -1582,46 +1595,95 @@ export default function RemoteScreenViewer({
    */
   const handleAnnotationToolbarPositionChange = useCallback(
     (pos: ToolbarPosition | null) => {
-      setAnnotationToolbarPosition(() => {
-        if (!pos) {
-          // Preferência é opcional: se o storage falhar, o reset continua valendo
-          // apenas na sessão atual.
-          clearStoredToolbarPosition();
-          return null;
-        }
-        const clamped = clampToolbarPositionToCurrentView(pos);
-        storeToolbarPosition(clamped);
-        return clamped;
-      });
+      // Efeito colateral FORA do updater do useState: o React pode invocar o
+      // updater mais de uma vez (StrictMode / render duplo), o que escreveria no
+      // localStorage repetidas vezes — e updater deve ser função pura.
+      if (!pos) {
+        // Preferência é opcional: se o storage falhar, o reset continua valendo
+        // apenas na sessão atual.
+        clearStoredToolbarPosition();
+        annotationToolbarDesiredRef.current = null;
+        setAnnotationToolbarPosition(null);
+        return;
+      }
+
+      // Guarda a posição DESEJADA (sem clamp) antes de clampar: é ela que
+      // preserva a intenção do operador quando a janela encolhe.
+      annotationToolbarDesiredRef.current = pos;
+
+      const clamped = clampToolbarPositionToCurrentView(pos);
+      storeToolbarPosition(clamped);
+      setAnnotationToolbarPosition(clamped);
     },
     [clampToolbarPositionToCurrentView],
   );
 
   /**
-   * Reclampa a posição restaurada do storage sempre que o container muda de
-   * tamanho (montagem, resize da janela, fullscreen, troca de escala).
+   * Reclampa a posição sempre que o container muda de tamanho (montagem, resize
+   * da janela, fullscreen, troca de escala).
    *
    * PORQUÊ: a posição salva vale para o container em que foi escolhida. Numa
    * janela/resolução menor o canto salvo pode cair FORA da área visível — a
-   * barra ficaria inacessível e o operador não conseguiria nem pegar a alça
-   * para trazê-la de volta. O clamp na leitura devolve a barra para dentro.
+   * barra ficaria inacessível e o operador não conseguiria nem pegar a alça para
+   * trazê-la de volta.
+   *
+   * O clamp é NÃO-DESTRUTIVO: partimos da posição DESEJADA (não da já clampada),
+   * então encolher a janela e voltar a aumentar devolve a barra ao lugar
+   * original em vez de perdê-lo para sempre no canto. Isso também cobra o
+   * "des-clamp" no crescimento — o clamp roda nos dois sentidos.
    */
   useEffect(() => {
     const container = containerRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return;
 
     const reclamp = () => {
+      const desired =
+        annotationToolbarDesiredRef.current ?? annotationToolbarPositionRef.current;
+      if (!desired) return;
+
+      const clamped = clampToolbarPositionToCurrentView(desired);
       setAnnotationToolbarPosition((current) =>
-        current ? clampToolbarPositionToCurrentView(current) : current,
+        current && current.x === clamped.x && current.y === clamped.y ? current : clamped,
       );
     };
 
     // A barra só é medida depois de renderizada (modo anotação): o observer
     // cobre justamente a entrada no modo, quando o container ganha o toolbar.
+    //
+    // Observamos TAMBÉM a própria barra: ela MUDA DE TAMANHO conforme a
+    // ferramenta (o modo lupa acrescenta zoom/tamanho e a barra fica bem mais
+    // larga). Sem observar a barra, escolher a lupa num container estreito
+    // deixava a barra transbordar sem nenhum evento de resize para corrigir.
     const observer = new ResizeObserver(reclamp);
     observer.observe(container);
+
+    // A barra pode ainda não existir neste instante (mount antes de entrar no
+    // modo anotação); nesse caso o efeito roda de novo quando o modo entra,
+    // porque a variável annotating está nas dependências.
+    const toolbar = container.querySelector<HTMLElement>('[role="toolbar"]');
+    if (toolbar) observer.observe(toolbar);
+
     reclamp();
     return () => observer.disconnect();
+  }, [annotating, clampToolbarPositionToCurrentView]);
+
+  /**
+   * Clamp ANTES DO PRIMEIRO PAINT quando o modo anotação entra.
+   *
+   * O ResizeObserver sozinho não basta: ele é assíncrono e notifica DEPOIS do
+   * paint, então uma posição absurda vinda do storage (ex.: gravada numa
+   * resolução maior) renderizava a barra FORA DA TELA por pelo menos um frame —
+   * e com ela a alça, que é o único jeito de trazê-la de volta.
+   * useLayoutEffect roda após o DOM existir e antes do navegador pintar.
+   */
+  useLayoutEffect(() => {
+    if (!annotating) return;
+    const desired = annotationToolbarDesiredRef.current;
+    if (!desired) return;
+    const clamped = clampToolbarPositionToCurrentView(desired);
+    setAnnotationToolbarPosition((current) =>
+      current && current.x === clamped.x && current.y === clamped.y ? current : clamped,
+    );
   }, [annotating, clampToolbarPositionToCurrentView]);
 
   const handleExitAnnotating = useCallback(() => {

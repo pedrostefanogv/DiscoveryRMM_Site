@@ -7,14 +7,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * confirmação por digitação e coerência da contagem de labels com a lista.
  */
 
-const { restoreMock, purgeMock, deleteMock, deletedParamsMock, heartbeatsMock, statusFlag, customFieldMapMock } = vi.hoisted(() => ({
+const { restoreMock, purgeMock, deleteMock, deletedParamsMock, heartbeatsMock, statusFlag, permissionFlag, customFieldMapMock, refreshDataMock, toastSuccessMock, toastErrorMock } = vi.hoisted(() => ({
   restoreMock: vi.fn(),
   purgeMock: vi.fn(),
   deleteMock: vi.fn(),
+  // Recoleta de inventário pelo menu de contexto (POST refresh-data).
+  refreshDataMock: vi.fn(),
+  toastSuccessMock: vi.fn(),
+  toastErrorMock: vi.fn(),
   deletedParamsMock: vi.fn(),
   heartbeatsMock: new Map<string, unknown>(),
   // Controla o status online dos cards/menu em cada teste.
   statusFlag: { online: true },
+  // Controla a permissão devolvida por useAuthorization em cada teste.
+  permissionFlag: { allowed: true },
   // Mapa de campos customizados real: permite exercitar o filtro avançado.
   customFieldMapMock: {
     definitions: [
@@ -84,8 +90,12 @@ vi.mock('@/api', () => ({
       this.name = 'ApiError';
     }
   },
-  agentsApi: { listByClient: vi.fn() },
+  agentsApi: { listByClient: vi.fn(), refreshData: refreshDataMock },
   agentUpdatesApi: { forceAgentCheck: vi.fn() },
+}));
+
+vi.mock('react-hot-toast', () => ({
+  default: { success: toastSuccessMock, error: toastErrorMock },
 }));
 
 vi.mock('@/hooks/useAgents', () => ({
@@ -148,7 +158,9 @@ vi.mock('@/utils/agentStatus', async (importOriginal) => {
     isAgentPossiblyOnline: () => statusFlag.online,
   };
 });
-vi.mock('@/auth/authorization', () => ({ useAuthorization: () => ({ hasAnyPermission: () => true }) }));
+vi.mock('@/auth/authorization', () => ({
+  useAuthorization: () => ({ hasAnyPermission: () => permissionFlag.allowed }),
+}));
 vi.mock('@/hooks/useAgentAlerts', () => ({ useSendAgentNotification: () => ({ mutateAsync: vi.fn(), isPending: false }) }));
 vi.mock('./remoteDebugLauncher', () => ({ openRemoteDebugPopup: vi.fn() }));
 vi.mock('./remoteSessionLauncher', () => ({ openRemoteSessionPopup: vi.fn() }));
@@ -435,6 +447,10 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
 
   afterEach(() => {
     statusFlag.online = true;
+    permissionFlag.allowed = true;
+    refreshDataMock.mockReset();
+    toastSuccessMock.mockReset();
+    toastErrorMock.mockReset();
     cleanup();
   });
 
@@ -587,13 +603,17 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
 
     // Comandos persistidos pelo dispatcher continuam disponíveis, com aviso de fila.
     const update = screen.getByRole('button', { name: 'Atualizar agente' }) as HTMLButtonElement;
+    const inventory = screen.getByRole('button', { name: 'Recoletar inventário' }) as HTMLButtonElement;
     const notify = screen.getByRole('button', { name: 'Enviar notificação' }) as HTMLButtonElement;
     expect(update.disabled).toBe(false);
+    expect(inventory.disabled).toBe(false);
     expect(notify.disabled).toBe(false);
     expect(update.getAttribute('title')).toMatch(/entra na fila/i);
+    expect(inventory.getAttribute('title')).toMatch(/entra na fila/i);
     expect(notify.getAttribute('title')).toMatch(/entra na fila/i);
     // Os itens habilitados mostram o selo "na fila" (não dependem de tooltip).
-    expect(screen.getAllByText('na fila')).toHaveLength(2);
+    // Três hoje: Atualizar agente, Recoletar inventário e Enviar notificação.
+    expect(screen.getAllByText('na fila')).toHaveLength(3);
 
     // Cabeçalho explica o estado ao usuário.
     expect(screen.getByText('Agente offline')).toBeTruthy();
@@ -753,6 +773,126 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     fireEvent.click(screen.getByText('Patches'));
 
     expect(screen.getByText('Verificar atualizações')).toBeTruthy();
+  });
+
+  // ── Recoleta de inventário ─────────────────────────────────────────────────
+  // Mesmo motivo do bloco Patches acima: a listagem /agents tem menu de contexto
+  // PRÓPRIO (inline), então a ação precisa de teste aqui — cobrir só o
+  // componente compartilhado AgentContextMenu não protegeria esta tela.
+
+  function openInventoryModal() {
+    openContextMenuFor('ATIVO-01', 40, 40);
+    fireEvent.click(screen.getByText('Recoletar inventário'));
+  }
+
+  it('oferece "Recoletar inventário" no menu de contexto', () => {
+    renderPage();
+
+    const menu = openContextMenuFor('ATIVO-01', 40, 40);
+
+    const item = within(menu).getByRole('button', { name: /Recoletar inventário/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(false);
+  });
+
+  it('abre a confirmação em vez de disparar direto', () => {
+    renderPage();
+    refreshDataMock.mockResolvedValue({ success: true, commandId: 'c1', sent: true, queued: false, status: 'Sent' });
+
+    openInventoryModal();
+
+    // Nada foi enviado ainda: o operador precisa poder desmarcar o Windows Update.
+    expect(refreshDataMock).not.toHaveBeenCalled();
+    expect(screen.getByText('Serão coletados e enviados ao servidor:')).toBeTruthy();
+  });
+
+  it('envia as OITO flags true ao confirmar (recoleta completa)', async () => {
+    renderPage();
+    refreshDataMock.mockResolvedValue({ success: true, commandId: 'c1', sent: true, queued: false, status: 'Sent' });
+
+    openInventoryModal();
+    fireEvent.click(screen.getByRole('button', { name: 'Recoletar' }));
+
+    await waitFor(() => expect(refreshDataMock).toHaveBeenCalledTimes(1));
+    const [agentId, flags] = refreshDataMock.mock.calls[0] as [string, Record<string, boolean>];
+
+    expect(agentId).toBe('a1');
+    // Uma flag faltando degradaria a coleta em silêncio: o agente faria default
+    // apenas para portas + conexões.
+    expect(flags).toEqual({
+      listeningPorts: true,
+      openConnections: true,
+      software: true,
+      printers: true,
+      hardware: true,
+      startupItems: true,
+      scheduledTasks: true,
+      windowsUpdates: true,
+    });
+  });
+
+  it('permite desmarcar a varredura de Windows Update na confirmação', async () => {
+    renderPage();
+    refreshDataMock.mockResolvedValue({ success: true, commandId: 'c1', sent: true, queued: false, status: 'Sent' });
+
+    openInventoryModal();
+    fireEvent.click(screen.getByLabelText(/Incluir varredura de Windows Update/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Recoletar' }));
+
+    await waitFor(() => expect(refreshDataMock).toHaveBeenCalledTimes(1));
+    const [, flags] = refreshDataMock.mock.calls[0] as [string, Record<string, boolean>];
+
+    expect(flags.windowsUpdates).toBe(false);
+    // As demais continuam ligadas.
+    expect(flags.hardware).toBe(true);
+    expect(flags.startupItems).toBe(true);
+  });
+
+  it('avisa "na fila" quando o servidor responde queued (agente offline)', async () => {
+    statusFlag.online = false;
+    renderPage();
+    refreshDataMock.mockResolvedValue({ success: true, commandId: 'c1', sent: false, queued: true, status: 'Pending' });
+
+    openInventoryModal();
+    fireEvent.click(screen.getByRole('button', { name: 'Recoletar' }));
+
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalledTimes(1));
+    expect(String(toastSuccessMock.mock.calls[0][0])).toMatch(/fila/i);
+  });
+
+  it('reporta sucesso normal quando o comando foi realmente enviado', async () => {
+    renderPage();
+    refreshDataMock.mockResolvedValue({ success: true, commandId: 'c1', sent: true, queued: false, status: 'Sent' });
+
+    openInventoryModal();
+    fireEvent.click(screen.getByRole('button', { name: 'Recoletar' }));
+
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalledTimes(1));
+    expect(String(toastSuccessMock.mock.calls[0][0])).toMatch(/solicitada/i);
+    expect(String(toastSuccessMock.mock.calls[0][0])).not.toMatch(/fila/i);
+  });
+
+  it('mostra erro e mantém o diálogo aberto quando a API falha', async () => {
+    renderPage();
+    refreshDataMock.mockRejectedValue(new Error('403 Sem permissão'));
+
+    openInventoryModal();
+    fireEvent.click(screen.getByRole('button', { name: 'Recoletar' }));
+
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledTimes(1));
+    expect(String(toastErrorMock.mock.calls[0][0])).toMatch(/403/);
+    // O diálogo permanece para o operador tentar de novo.
+    expect(screen.getByText('Serão coletados e enviados ao servidor:')).toBeTruthy();
+  });
+
+  it('desabilita a ação sem permissão de execução (Agents.Execute)', () => {
+    permissionFlag.allowed = false;
+    renderPage();
+
+    openContextMenuFor('ATIVO-01', 40, 40);
+
+    const item = screen.getByRole('button', { name: /Recoletar inventário/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(true);
+    expect(item.getAttribute('title')).toMatch(/sem permissão/i);
   });
 });
 
