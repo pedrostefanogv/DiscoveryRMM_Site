@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * confirmação por digitação e coerência da contagem de labels com a lista.
  */
 
-const { restoreMock, purgeMock, deleteMock, deletedParamsMock, heartbeatsMock, statusFlag, permissionFlag, customFieldMapMock, refreshDataMock, toastSuccessMock, toastErrorMock } = vi.hoisted(() => ({
+const { restoreMock, purgeMock, deleteMock, deletedParamsMock, heartbeatsMock, statusFlag, permissionFlag, customFieldMapMock, refreshDataMock, recoverMock, toastSuccessMock, toastErrorMock } = vi.hoisted(() => ({
   restoreMock: vi.fn(),
   purgeMock: vi.fn(),
   deleteMock: vi.fn(),
+  // Recuperação de fábrica pelo menu de contexto (POST /recovery).
+  recoverMock: vi.fn(),
   // Recoleta de inventário pelo menu de contexto (POST refresh-data).
   refreshDataMock: vi.fn(),
   toastSuccessMock: vi.fn(),
@@ -117,6 +119,7 @@ vi.mock('@/hooks/useAgents', () => ({
   useShutdownAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
   usePowerAction: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useWakeOnLan: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRecoverAgent: () => ({ mutateAsync: recoverMock, isPending: false }),
   getDeleteAgentErrorMessage: (error: unknown) => (error instanceof Error ? error.message : 'erro'),
   getPurgeAgentErrorMessage: (error: unknown) => (error instanceof Error ? error.message : 'erro'),
 }));
@@ -442,6 +445,7 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     restoreMock.mockReset().mockResolvedValue(undefined);
     purgeMock.mockReset().mockResolvedValue(undefined);
     deleteMock.mockReset().mockResolvedValue(undefined);
+    recoverMock.mockReset().mockResolvedValue({ sent: true, queued: false, message: 'enviado' });
     deletedParamsMock.mockReset();
   });
 
@@ -449,6 +453,7 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     statusFlag.online = true;
     permissionFlag.allowed = true;
     refreshDataMock.mockReset();
+    recoverMock.mockReset();
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
     cleanup();
@@ -612,8 +617,9 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     expect(inventory.getAttribute('title')).toMatch(/entra na fila/i);
     expect(notify.getAttribute('title')).toMatch(/entra na fila/i);
     // Os itens habilitados mostram o selo "na fila" (não dependem de tooltip).
-    // Três hoje: Atualizar agente, Recoletar inventário e Enviar notificação.
-    expect(screen.getAllByText('na fila')).toHaveLength(3);
+    // Quatro hoje: Atualizar agente, Recoletar inventário, Enviar notificação e
+    // Recovery (comando persistido; o dispatcher entrega ao reconectar).
+    expect(screen.getAllByText('na fila')).toHaveLength(4);
 
     // Cabeçalho explica o estado ao usuário.
     expect(screen.getByText('Agente offline')).toBeTruthy();
@@ -894,7 +900,117 @@ describe('AgentList — menu de contexto e submenu de energia', () => {
     expect(item.disabled).toBe(true);
     expect(item.getAttribute('title')).toMatch(/sem permissão/i);
   });
+
+  // ── Recovery ───────────────────────────────────────────────────────────────
+  // A listagem /agents tem menu de contexto PRÓPRIO (inline): cobrir só o
+  // componente compartilhado AgentContextMenu não protegeria esta tela — foi
+  // exatamente essa a regressão histórica do submenu de Patches.
+
+  function openRecoveryModal() {
+    openContextMenuFor('ATIVO-01', 40, 40);
+    fireEvent.click(screen.getByRole('button', { name: /^Recovery$/ }));
+  }
+
+  /**
+   * Campo de digitação do diálogo de confirmação. A página tem outros textboxes
+   * (busca, filtros), então a busca precisa ficar restrita ao diálogo.
+   */
+  function confirmDialogTextbox(): HTMLInputElement {
+    const dialog = screen.getByRole('dialog');
+    return within(dialog).getByRole('textbox') as HTMLInputElement;
+  }
+
+  it('oferece "Recovery" no menu de contexto', () => {
+    renderPage();
+
+    const menu = openContextMenuFor('ATIVO-01', 40, 40);
+
+    const item = within(menu).getByRole('button', { name: /Recovery/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(false);
+  });
+
+  it('abre a confirmação em vez de disparar direto', () => {
+    renderPage();
+
+    openRecoveryModal();
+
+    // Nada foi enviado ainda: a ação é irreversível e exige confirmação.
+    expect(recoverMock).not.toHaveBeenCalled();
+    expect(screen.getByText(/Recovery: limpar configuração local do agente/i)).toBeTruthy();
+  });
+
+  it('exige digitar o nome do agente quando ele está online', () => {
+    renderPage();
+
+    openRecoveryModal();
+
+    const confirmar = screen.getByRole('button', { name: /Executar Recovery/ }) as HTMLButtonElement;
+    expect(confirmar.disabled).toBe(true);
+
+    fireEvent.change(confirmDialogTextbox(), { target: { value: 'OUTRO-NOME' } });
+    expect(confirmar.disabled).toBe(true);
+
+    fireEvent.change(confirmDialogTextbox(), { target: { value: 'ATIVO-01' } });
+    expect(confirmar.disabled).toBe(false);
+  });
+
+  it('confirmar dispara a recuperação para o agente do menu', async () => {
+    renderPage();
+    recoverMock.mockResolvedValue({ sent: true, queued: false, message: 'enviado' });
+
+    openRecoveryModal();
+    fireEvent.change(confirmDialogTextbox(), { target: { value: 'ATIVO-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Executar Recovery/ }));
+
+    await waitFor(() => expect(recoverMock).toHaveBeenCalledWith('a1'));
+    expect(toastSuccessMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('desfecho "queued" NÃO é anunciado como enviado', async () => {
+    renderPage();
+    recoverMock.mockResolvedValue({ sent: false, queued: true, message: 'na fila' });
+
+    openRecoveryModal();
+    fireEvent.change(confirmDialogTextbox(), { target: { value: 'ATIVO-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Executar Recovery/ }));
+
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalledTimes(1));
+    expect(String(toastSuccessMock.mock.calls[0][0])).toMatch(/na fila|sem conexão/i);
+  });
+
+  it('falha na recuperação mostra erro e mantém o diálogo aberto', async () => {
+    renderPage();
+    recoverMock.mockRejectedValue(new Error('403 Sem permissão'));
+
+    openRecoveryModal();
+    fireEvent.change(confirmDialogTextbox(), { target: { value: 'ATIVO-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Executar Recovery/ }));
+
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledTimes(1));
+    expect(String(toastErrorMock.mock.calls[0][0])).toMatch(/403/);
+    expect(screen.getByText(/Recovery: limpar configuração local do agente/i)).toBeTruthy();
+  });
+
+  it('sem permissão de execução a ação não é oferecida', () => {
+    permissionFlag.allowed = false;
+    renderPage();
+
+    openContextMenuFor('ATIVO-01', 40, 40);
+
+    expect(screen.queryByRole('button', { name: /^Recovery$/ })).toBeNull();
+  });
+
+  it('agente offline continua oferecendo a ação (o comando entra na fila)', () => {
+    statusFlag.online = false;
+    renderPage();
+
+    const menu = openContextMenuFor('ATIVO-01', 40, 40);
+
+    const item = within(menu).getByRole('button', { name: /Recovery/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(false);
+  });
 });
+
 
 describe('AgentList — abas Ativos/Lixeira e melhorias de filtros', () => {
   it('alterna entre as abas Ativos e Lixeira', async () => {

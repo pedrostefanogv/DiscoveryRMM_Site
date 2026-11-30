@@ -10,7 +10,7 @@ import AgentNotificationModal, { type AgentNotificationPayload } from '@/compone
 import WakeOnLanModal from '@/components/agents/WakeOnLanModal';
 import { PowerActionVerbDialog } from '@/components/agents/PowerActionVerbDialog';
 import { POWER_ACTION_VERBS, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
-import { useApproveZeroTouch, useDeleteAgent, usePowerAction, useRestartAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
+import { useApproveZeroTouch, useDeleteAgent, usePowerAction, useRecoverAgent, useRestartAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import { useSendAgentNotification } from '@/hooks/useAgentAlerts';
 import {
   useApproveAgentPendingWindowsUpdates,
@@ -43,6 +43,7 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const restartAgent = useRestartAgent();
   const shutdownAgent = useShutdownAgent();
   const powerAction = usePowerAction();
+  const recoverAgent = useRecoverAgent();
   const wakeOnLan = useWakeOnLan();
   const deleteAgent = useDeleteAgent();
   const sendAgentNotification = useSendAgentNotification();
@@ -89,6 +90,9 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const [wolAgent, setWolAgent] = useState<AgentCardAgent | null>(null);
   const [notificationAgent, setNotificationAgent] = useState<AgentCardAgent | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  // Recuperação de fábrica é destrutiva (apaga a config local do agente): exige
+  // confirmação explícita antes de despachar o comando.
+  const [recoveryConfirmOpen, setRecoveryConfirmOpen] = useState(false);
 
   const openRemoteControl = () => {
     openRemoteSessionPopup({ agentId: agent.id, kind: 'screen', transport: 'nats' });
@@ -167,6 +171,23 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
       setDeleteConfirmOpen(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Falha ao mover o agente para a lixeira.');
+    }
+  };
+
+  // Desfecho do SERVIDOR: "sent" = comando publicado agora; "queued" = o agente
+  // está offline e a recuperação só acontece quando ele reconectar. As duas
+  // mensagens precisam ser diferentes para não prometer uma limpeza imediata.
+  const handleRecoverAgent = async () => {
+    try {
+      const response = await recoverAgent.mutateAsync(agent.id);
+      toast.success(
+        response.queued
+          ? `Recuperação na fila para ${agent.displayName ?? agent.hostname}. O agente está sem conexão: a recuperação ocorrerá quando ele reconectar.`
+          : `Recuperação enviada para ${agent.displayName ?? agent.hostname}. O agente vai limpar a configuração local e reiniciar o serviço.`,
+      );
+      setRecoveryConfirmOpen(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Falha ao enviar a recuperação de fábrica do agente.');
     }
   };
 
@@ -425,6 +446,21 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
     });
   }
 
+  // Recuperação de fábrica: o agente apaga a configuração local (C:\ProgramData\Discovery),
+  // o cache de artefatos P2P (%WINDIR%\Temp\Discovery) e reinicia o serviço,
+  // preservando o token da API e o endereço do servidor. Passa pelo dispatcher
+  // persistente — offline NÃO bloqueia, só entra na fila (daí o hint).
+  items.push({
+    key: 'recovery',
+    label: recoverAgent.isPending ? 'Recuperando...' : 'Recovery',
+    icon: <Icon name="restore" className="h-4 w-4" />,
+    danger: true,
+    separatorBefore: true,
+    disabled: !canExecuteAgent || recoverAgent.isPending,
+    hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
+    onClick: () => setRecoveryConfirmOpen(true),
+  });
+
   if (canManageAgent) {
     items.push({
       key: 'transfer',
@@ -466,6 +502,22 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
         isLoading={deleteAgent.isPending}
         onClose={() => { if (!deleteAgent.isPending) setDeleteConfirmOpen(false); }}
         onConfirm={() => { void handleDeleteAgent(); }}
+      />
+
+      <ConfirmDialog
+        open={recoveryConfirmOpen}
+        title="Recovery: limpar configuração local do agente"
+        tone="danger"
+        confirmLabel="Executar Recovery"
+        requireText={canReachAgent ? (agent.displayName ?? agent.hostname) : undefined}
+        isLoading={recoverAgent.isPending}
+        onClose={() => { if (!recoverAgent.isPending) setRecoveryConfirmOpen(false); }}
+        onConfirm={() => { void handleRecoverAgent(); }}
+        message={
+          <>
+            O agente <span className="font-semibold">{agent.displayName ?? agent.hostname}</span> vai <span className="font-semibold">APAGAR a configuração local</span> em <span className="font-semibold">C:\ProgramData\Discovery</span> — config, banco, logs, caches e a identidade mTLS/P2P — além de limpar o cache de artefatos P2P em <span className="font-semibold">%WINDIR%\Temp\Discovery</span>, e em seguida <span className="font-semibold">reiniciar o serviço</span>. São preservados apenas o <span className="font-semibold">token de comunicação com a API</span> e o <span className="font-semibold">endereço do servidor</span>. Os <span className="font-semibold">logs e o histórico local serão perdidos</span>.
+          </>
+        }
       />
 
       <TransferAgentModal

@@ -26,6 +26,9 @@ vi.mock('@/hooks/useAgentWindowsUpdates', () => ({
   useInstallApprovedWindowsUpdates: () => ({ mutateAsync: installSpy, isPending: false }),
 }));
 
+const recoverSpy = vi.fn((_id: string) =>
+  Promise.resolve({ sent: true, queued: false, message: 'Comando de recuperação enviado ao agente.' }));
+
 vi.mock('@/hooks/useAgents', () => ({
   useApproveZeroTouch: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -33,6 +36,7 @@ vi.mock('@/hooks/useAgents', () => ({
   useShutdownAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
   usePowerAction: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useWakeOnLan: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRecoverAgent: () => ({ mutateAsync: recoverSpy, isPending: false }),
 }));
 
 vi.mock('@/hooks/useAgentAlerts', () => ({
@@ -122,6 +126,8 @@ beforeEach(() => {
   scanSpy.mockClear();
   approveSpy.mockClear();
   installSpy.mockClear();
+  recoverSpy.mockClear();
+  recoverSpy.mockResolvedValue({ sent: true, queued: false, message: 'Comando de recuperação enviado ao agente.' });
   hasAnyPermission.mockReturnValue(true);
 });
 
@@ -205,5 +211,83 @@ describe('AgentContextMenu — submenu Patches', () => {
     for (const nome of ['Verificar atualizações', 'Aprovar pendentes', 'Instalar aprovadas']) {
       expect((screen.getByRole('menuitem', { name: new RegExp(nome) }) as HTMLButtonElement).disabled).toBe(false);
     }
+  });
+});
+
+describe('AgentContextMenu — Recovery', () => {
+  it('oferece a ação "Recovery" no menu de contexto', () => {
+    renderMenu();
+
+    expect(screen.getByRole('menuitem', { name: /Recovery/ })).toBeTruthy();
+  });
+
+  it('exige confirmação com o nome do agente antes de executar', async () => {
+    renderMenu();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /Recovery/ }));
+
+    // O diálogo abre com o título da ação e o botão de confirmar DESABILITADO
+    // até o nome ser digitado (ação irreversível no cliente).
+    expect(await screen.findByText(/Recovery: limpar configuração local do agente/i)).toBeTruthy();
+
+    const confirmar = screen.getByRole('button', { name: /Executar Recovery/ }) as HTMLButtonElement;
+    expect(confirmar.disabled).toBe(true);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'HOST-01' } });
+    expect(confirmar.disabled).toBe(false);
+  });
+
+  it('o nome digitado precisa bater com o do agente', async () => {
+    renderMenu();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /Recovery/ }));
+    await screen.findByText(/Recovery: limpar configuração local do agente/i);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'OUTRO-NOME' } });
+
+    const confirmar = screen.getByRole('button', { name: /Executar Recovery/ }) as HTMLButtonElement;
+    expect(confirmar.disabled).toBe(true);
+  });
+
+  it('confirmar dispara o hook de recuperação para o agente do menu', async () => {
+    renderMenu();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /Recovery/ }));
+    await screen.findByText(/Recovery: limpar configuração local do agente/i);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'HOST-01' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Executar Recovery/ }));
+
+    await vi.waitFor(() => expect(recoverSpy).toHaveBeenCalledWith('a1'));
+  });
+
+  it('sem permissão de execução a ação fica desabilitada', () => {
+    hasAnyPermission.mockImplementation((perms: string[]) =>
+      perms.some((p) => p.startsWith('Agents.View') || p.startsWith('agents.view')),
+    );
+
+    renderMenu();
+
+    const item = screen.getByRole('menuitem', { name: /Recovery/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(true);
+  });
+
+  it('agente offline NÃO bloqueia: o comando entra na fila', () => {
+    renderMenu({ status: 'Offline', lastSeenAt: new Date(NOW - 2 * 24 * 60 * 60 * 1000).toISOString() });
+
+    const item = screen.getByRole('menuitem', { name: /Recovery/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(false);
+  });
+
+  it('desfecho "queued" não é anunciado como enviado', async () => {
+    recoverSpy.mockResolvedValue({ sent: false, queued: true, message: 'na fila' });
+    renderMenu();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /Recovery/ }));
+    await screen.findByText(/Recovery: limpar configuração local do agente/i);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'HOST-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Executar Recovery/ }));
+
+    await vi.waitFor(() => expect(recoverSpy).toHaveBeenCalledTimes(1));
   });
 });

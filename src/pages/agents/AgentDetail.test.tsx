@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -11,7 +11,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
  * clique e o deep-link por ?tab= para as novas abas.
  */
 
-const { refreshDataMock } = vi.hoisted(() => ({ refreshDataMock: vi.fn() }));
+const { refreshDataMock, recoverMock } = vi.hoisted(() => ({
+  refreshDataMock: vi.fn(),
+  // Recuperação de fábrica pelo menu "Ações" do detalhe.
+  recoverMock: vi.fn(),
+}));
 
 vi.mock('@/api', () => ({
   ApiError: class ApiError extends Error {},
@@ -86,6 +90,7 @@ vi.mock('@/hooks/useAgents', () => ({
   useShutdownAgent: () => ({ isPending: false, mutate: vi.fn() }),
   usePowerAction: () => ({ isPending: false, mutate: vi.fn() }),
   useWakeOnLan: () => ({ isPending: false, mutate: vi.fn() }),
+  useRecoverAgent: () => ({ isPending: false, mutateAsync: recoverMock }),
 }));
 
 // Aba "Atualizações": o painel/hook usam react-query. Stub para o teste de abas
@@ -287,6 +292,7 @@ async function renderPage(search = '') {
 
 afterEach(() => {
   refreshDataMock.mockReset();
+  recoverMock.mockReset();
   cleanup();
 });
 
@@ -560,5 +566,55 @@ describe('AgentDetail — menu "Ações" e recoleta de inventário', () => {
 
     expect(flags.windowsUpdates).toBe(false);
     expect(flags.hardware).toBe(true);
+  });
+
+  // ── Recovery ───────────────────────────────────────────────────────────────
+
+  it('oferece "Recovery" no menu de ações', async () => {
+    await renderPage();
+
+    openActionsMenu();
+
+    const item = screen.getByRole('button', { name: /Recovery/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(false);
+  });
+
+  it('abre a confirmação em vez de disparar direto', async () => {
+    await renderPage();
+
+    openActionsMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Recovery/ }));
+
+    // Ação irreversível no cliente: exige confirmação com o nome do agente.
+    expect(recoverMock).not.toHaveBeenCalled();
+    expect(screen.getByText(/Recovery: limpar configuração local do agente/i)).toBeTruthy();
+  });
+
+  it('exige digitar o nome do agente para confirmar', async () => {
+    await renderPage();
+
+    openActionsMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Recovery/ }));
+
+    const confirmar = screen.getByRole('button', { name: /Executar Recovery/ }) as HTMLButtonElement;
+    expect(confirmar.disabled).toBe(true);
+
+    // O diálogo é o único textbox do teste (a página não tem busca aqui).
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'AORUSAXV2' } });
+    expect(confirmar.disabled).toBe(false);
+  });
+
+  it('confirmar dispara a recuperação do agente aberto', async () => {
+    recoverMock.mockResolvedValue({ sent: true, queued: false, message: 'enviado' });
+    await renderPage();
+
+    openActionsMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Recovery/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'AORUSAXV2' } });
+    fireEvent.click(screen.getByRole('button', { name: /Executar Recovery/ }));
+
+    await waitFor(() => expect(recoverMock).toHaveBeenCalledWith('a1'));
   });
 });

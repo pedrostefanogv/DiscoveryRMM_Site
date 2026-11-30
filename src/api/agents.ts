@@ -62,6 +62,18 @@ export interface AgentDecommissionDispatchResponse {
   message: string;
 }
 
+/**
+ * Desfecho do pedido de recuperacao de fabrica (recovery). Mesmo contrato do
+ * decommission: "sent" = comando publicado agora, "queued" = ficou na fila
+ * esperando o agente reconectar — a UI precisa distinguir os dois para nao
+ * prometer uma limpeza que ainda nao vai acontecer.
+ */
+export interface AgentRecoveryDispatchResponse {
+  sent: boolean;
+  queued: boolean;
+  message: string;
+}
+
 export interface HardwareComponentsResponse {
   printers: PrinterInfo[];
   listeningPorts: ListeningPortInfo[];
@@ -362,6 +374,13 @@ export const agentsApi = {
 
   wakeOnLan: (id: string, data?: WakeOnLanRequest) =>
     api.post<WakeOnLanResponse>(`${BASE}/${id}/wake-on-lan`, data ?? {}),
+
+  // Recuperação de fábrica: o agente apaga a configuração local e reinicia o
+  // serviço. Corpo opcional (sem parâmetros) — o backend devolve o mesmo
+  // desfecho do decommission (sent/queued) porque o comando passa pelo
+  // dispatcher persistente e pode ficar na fila com o agente offline.
+  recovery: (id: string) =>
+    api.post<AgentRecoveryDispatchResponse>(`${BASE}/${id}/recovery`, {}),
 
   // On-demand data refresh (ports, connections, software, printers, hardware,
   // startup items, scheduled tasks, Windows Updates).

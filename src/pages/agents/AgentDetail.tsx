@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { getDeleteAgentErrorMessage, useAgent, useAgentHardware, useAgentHardwareComponents, useAgentSoftwareSnapshot, useApproveZeroTouch, useDeleteAgent, usePowerAction, useRestartAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
+import { getDeleteAgentErrorMessage, useAgent, useAgentHardware, useAgentHardwareComponents, useAgentSoftwareSnapshot, useApproveZeroTouch, useDeleteAgent, usePowerAction, useRecoverAgent, useRestartAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import {
   AGENT_DETAIL_DEFAULT_TAB,
   agentAutostartViewFromSlug,
@@ -163,6 +163,10 @@ export default function AgentDetail() {
   const [logLevelFilter, setLogLevelFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
   const [logSearch, setLogSearch] = useState('');
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  // Recuperação de fábrica (menu "Ações"): apaga a configuração local do agente
+  // e reinicia o serviço — ação destrutiva, sempre com confirmação.
+  const [recoveryConfirmOpen, setRecoveryConfirmOpen] = useState(false);
+  const [isRecoveringAgent, setIsRecoveringAgent] = useState(false);
   // A aba ativa é lida da querystring (?tab=aplicativos, ?tab=tarefas-agendadas...).
   // A troca de aba usa `replace` para NÃO empilhar entradas no histórico: a URL
   // continua compartilhável, mas o botão "Voltar" (e o voltar do navegador)
@@ -307,6 +311,7 @@ export default function AgentDetail() {
   const restartAgent = useRestartAgent();
   const shutdownAgent = useShutdownAgent();
   const powerActionMutation = usePowerAction();
+  const recoverAgent = useRecoverAgent();
   const wakeOnLan = useWakeOnLan();
   const sendAgentNotification = useSendAgentNotification();
   const agent = useAgent(id!);
@@ -860,6 +865,32 @@ export default function AgentDetail() {
     setDeleteConfirmOpen(true);
   };
 
+  // Despacha a recuperação de fábrica. O POST devolve o desfecho do
+  // dispatcher: "queued" = agente offline, a limpeza só ocorre na reconexão.
+  const handleRecoverAgent = async () => {
+    if (!id || isRecoveringAgent) return;
+
+    setIsRecoveringAgent(true);
+    try {
+      const response = await recoverAgent.mutateAsync(id);
+      toast.success(
+        response.queued
+          ? 'Agente offline — a recuperação entrou na fila e será executada quando ele reconectar.'
+          : 'Recuperação enviada ao agente. Ele vai limpar a configuração local e reiniciar o serviço.',
+      );
+      setRecoveryConfirmOpen(false);
+    } catch (error) {
+      const msg = error instanceof ApiError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : 'Falha ao enviar a recuperação de fábrica do agente.';
+      toast.error(msg);
+    } finally {
+      setIsRecoveringAgent(false);
+    }
+  };
+
   const confirmDeleteAgent = async () => {
     if (!id) return;
 
@@ -1196,6 +1227,30 @@ export default function AgentDetail() {
               >
                 <Icon name="history" className="h-4 w-4" />
                 {isRefreshingInventory ? 'Solicitando...' : 'Recoletar inventário'}
+                {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
+              </button>
+              {/* Recuperação de fábrica: apaga a config local do agente
+                  (C:\ProgramData\Discovery), o cache P2P em %WINDIR%\Temp\Discovery e
+                  reinicia o serviço. Comando persistido pelo dispatcher — offline
+                  NÃO desabilita, só entra na fila. */}
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => {
+                  setIsPowerMenuOpen(false);
+                  setRecoveryConfirmOpen(true);
+                }}
+                disabled={isRecoveringAgent || !canExecuteAgent}
+                title={
+                  !canExecuteAgent
+                    ? 'Sem permissão para executar ações no agente'
+                    : canReachAgent
+                      ? undefined
+                      : offlineQueueHint
+                }
+              >
+                <Icon name="restore" className="h-4 w-4" />
+                {isRecoveringAgent ? 'Recuperando...' : 'Recovery'}
                 {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
               </button>
               <button
@@ -2341,6 +2396,22 @@ export default function AgentDetail() {
         isLoading={deleteAgent.isPending}
         onClose={closeDeleteAgentModal}
         onConfirm={() => { void confirmDeleteAgent(); }}
+      />
+
+      <ConfirmDialog
+        open={recoveryConfirmOpen}
+        title="Recovery: limpar configuração local do agente"
+        tone="danger"
+        confirmLabel="Executar Recovery"
+        requireText={deleteConfirmOnline ? deleteConfirmName : undefined}
+        isLoading={isRecoveringAgent}
+        onClose={() => { if (!isRecoveringAgent) setRecoveryConfirmOpen(false); }}
+        onConfirm={() => { void handleRecoverAgent(); }}
+        message={
+          <>
+            O agente <span className="font-semibold">{deleteConfirmName}</span> vai <span className="font-semibold">APAGAR a configuração local</span> em <span className="font-semibold">C:\ProgramData\Discovery</span> — config, banco, logs, caches e a identidade mTLS/P2P — além de limpar o cache de artefatos P2P em <span className="font-semibold">%WINDIR%\Temp\Discovery</span>, e em seguida <span className="font-semibold">reiniciar o serviço</span>. São preservados apenas o <span className="font-semibold">token de comunicação com a API</span> e o <span className="font-semibold">endereço do servidor</span>. Os <span className="font-semibold">logs e o histórico local serão perdidos</span>.
+          </>
+        }
       />
 
       <PowerActionVerbDialog

@@ -768,6 +768,26 @@ export function usePowerAction() {
   });
 }
 
+/**
+ * Recuperação de fábrica do agente: o comando limpa a configuração local do
+ * agente (config, banco, logs, caches e identidade mTLS/P2P) e reinicia o
+ * serviço — preservando apenas o token da API e o endereço do servidor.
+ *
+ * Padrão *dispatch*: a variável da mutação é o próprio id (string), então o
+ * onSuccess invalida com o id direto — não com `vars.id` como nos hooks cujo
+ * payload é um objeto (ex.: usePowerAction).
+ */
+export function useRecoverAgent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => agentsApi.recovery(id),
+    onSuccess: (_d, id) => {
+      qc.invalidateQueries({ queryKey: KEYS.commands(id) });
+      qc.invalidateQueries({ queryKey: KEYS.detail(id) });
+    },
+  });
+}
+
 export function useWakeOnLan() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data?: WakeOnLanRequest }) =>

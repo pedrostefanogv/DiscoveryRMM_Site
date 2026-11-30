@@ -13,7 +13,7 @@ import {
 import toast from 'react-hot-toast';
 import { useClients } from '@/hooks/useClients';
 import { useAllSites } from '@/hooks/useSites';
-import { getDeleteAgentErrorMessage, getPurgeAgentErrorMessage, useApproveZeroTouch, useDeleteAgent, useDeletedAgents, usePowerAction, usePurgeAgent, useRequestDecommission, useRestartAgent, useRestoreAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
+import { getDeleteAgentErrorMessage, getPurgeAgentErrorMessage, useApproveZeroTouch, useDeleteAgent, useDeletedAgents, usePowerAction, usePurgeAgent, useRecoverAgent, useRequestDecommission, useRestartAgent, useRestoreAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import { ApiError, agentUpdatesApi, agentsApi } from '@/api';
 import { Icon, Badge, ErrorDisplay, Input, Select, StatCard, Modal, PageHeader, SkeletonCard, EmptyState, Button, ConfirmDialog, Pagination } from '@/components/ui';
 import { TransferAgentModal } from '@/components/agents/TransferAgentModal';
@@ -171,6 +171,9 @@ export default function AgentList() {
   const restartAgent = useRestartAgent();
   const shutdownAgent = useShutdownAgent();
   const powerAction = usePowerAction();
+  // Recuperação de fábrica: apaga a configuração local do agente (preservando
+  // token e endereço do servidor), limpa o cache P2P e reinicia o serviço.
+  const recoverAgent = useRecoverAgent();
   const wakeOnLan = useWakeOnLan();
   const sendAgentNotification = useSendAgentNotification();
   const { hasAnyPermission } = useAuthorization();
@@ -239,6 +242,14 @@ export default function AgentList() {
   // ~3min. Nessa janela a confirmação destrutiva não pode ser pulada.
   const deleteConfirmOnline = deleteConfirmAgent !== null && isAgentPossiblyOnline(deleteConfirmAgent, now);
   const deleteConfirmName = deleteConfirmAgent?.displayName ?? deleteConfirmAgent?.hostname ?? '';
+  // Recovery: limpeza irreversível da configuração local do agente. Exige
+  // confirmação forte (digitar o nome), como o delete destrutivo — o sinal
+  // conservador de online evita pular a confirmação numa janela de status
+  // defasado do servidor.
+  const [recoveryConfirmAgent, setRecoveryConfirmAgent] = useState<AgentWithClient | null>(null);
+  const [recoveringAgentId, setRecoveringAgentId] = useState<string | null>(null);
+  const recoveryConfirmOnline = recoveryConfirmAgent !== null && isAgentPossiblyOnline(recoveryConfirmAgent, now);
+  const recoveryConfirmName = recoveryConfirmAgent?.displayName ?? recoveryConfirmAgent?.hostname ?? '';
   // Menu de contexto de um agente. Só as AÇÕES DE SESSÃO AO VIVO (acesso
   // remoto, chat, debug) exigem a máquina acessível: elas falham na hora se o
   // agent estiver offline. Já update/notificação passam pelo dispatcher e são
@@ -476,6 +487,34 @@ export default function AgentList() {
     } finally {
       setDeletingAgentId(null);
     }
+  };
+
+  // ── Recovery: limpeza da configuração local + restart do serviço ─────────
+  const handleRecoverAgent = async () => {
+    if (!recoveryConfirmAgent) return;
+    const agent = recoveryConfirmAgent;
+    setRecoveringAgentId(agent.id);
+    try {
+      const response = await recoverAgent.mutateAsync(agent.id);
+      // O desfecho real do dispatch: "queued" significa que o agente está sem
+      // conexão e a recuperação só ocorrerá quando ele reconectar. Tratar os
+      // dois casos como sucesso prometeria uma limpeza que não começou.
+      toast.success(
+        response.queued
+          ? `Recuperação na fila para ${agent.displayName ?? agent.hostname}. O agente está sem conexão: a recuperação ocorrerá quando ele reconectar.`
+          : `Recuperação enviada para ${agent.displayName ?? agent.hostname}. O agente vai limpar a configuração local e reiniciar o serviço.`,
+      );
+      setRecoveryConfirmAgent(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Falha ao solicitar a recuperação do agente.");
+    } finally {
+      setRecoveringAgentId(null);
+    }
+  };
+
+  const closeRecoveryModal = () => {
+    if (recoveringAgentId) return;
+    setRecoveryConfirmAgent(null);
   };
 
   // ── Hard delete: exclusão definitiva (com digitação do nome) ─────────────
@@ -2053,6 +2092,25 @@ export default function AgentList() {
                 Transferir agente
               </button>
             )}
+            {/* Recuperação de fábrica: destrutiva no cliente (perde logs,
+                histórico local e caches). Comando persistido pelo dispatcher:
+                offline NÃO desabilita, só entra na fila. Fica imediatamente antes
+                de "Mover para a lixeira" — são as duas ações destrutivas do menu
+                e usam o mesmo tratamento visual de perigo. */}
+            {canExecuteAgent && (
+              <button
+                className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 dark:text-red-300 dark:hover:bg-red-500/10"
+                onClick={() => {
+                  setRecoveryConfirmAgent(contextMenu.agent);
+                }}
+                disabled={recoveringAgentId === contextMenu.agent.id}
+                title={contextAgentOnline ? undefined : offlineQueueHint}
+              >
+                <Icon name="restore" className="h-4 w-4" />
+                {recoveringAgentId === contextMenu.agent.id ? "Solicitando..." : "Recovery"}
+                {!contextAgentOnline && <MenuTag label="na fila" />}
+              </button>
+            )}
             {canManageAgent && (
               <button
                 className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 dark:text-red-300 dark:hover:bg-red-500/10"
@@ -2102,6 +2160,35 @@ export default function AgentList() {
         isLoading={deleteAgent.isPending}
         onClose={closeDeleteAgentModal}
         onConfirm={() => { void handleDeleteAgent(); }}
+      />
+
+      {/* Recovery: limpeza irreversível da configuração local do agente
+          (preserva apenas o token de comunicação e o endereço do servidor) e
+          reinício do serviço. Exige digitar o nome — mesma convenção do delete
+          destrutivo, porque o efeito no cliente é irreversível. */}
+      <ConfirmDialog
+        open={recoveryConfirmAgent !== null}
+        title="Recovery: limpar configuração local do agente"
+        message={
+          <>
+            O agente <span className="font-semibold">{recoveryConfirmName}</span> vai <span className="font-semibold">apagar toda a configuração local</span> (configuração, banco de dados, logs, caches e identidades mTLS/P2P) e <span className="font-semibold">limpar o cache de artefatos P2P</span>. Ao final o serviço é <span className="font-semibold">reiniciado</span> para recarregar tudo do zero.
+            <br />
+            <br />
+            O <span className="font-semibold">token de comunicação com a API</span> e o <span className="font-semibold">endereço do servidor</span> são preservados: o agente volta a se conectar sem novo provisionamento. Os <span className="font-semibold">logs e o histórico local da máquina serão perdidos</span>.
+            {!recoveryConfirmOnline && (
+              <>
+                <br />
+                <br />
+                O agente está <span className="font-semibold">offline</span>: o comando ficará <span className="font-semibold">agendado</span> e será executado quando ele voltar a se comunicar com o servidor.
+              </>
+            )}
+          </>
+        }
+        confirmLabel="Executar Recovery"
+        requireText={recoveryConfirmOnline ? recoveryConfirmName : undefined}
+        isLoading={recoveringAgentId !== null}
+        onClose={closeRecoveryModal}
+        onConfirm={() => { void handleRecoverAgent(); }}
       />
 
       {/* Hard delete: exclusão definitiva (exige digitar o nome) */}
