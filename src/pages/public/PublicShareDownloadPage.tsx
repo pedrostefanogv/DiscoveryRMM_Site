@@ -5,16 +5,16 @@ import toast from "react-hot-toast";
 import {
   downloadPublicShareFile,
   getPublicShareInfo,
+  requestPublicShareOtp,
   verifyPublicSharePasscode,
 } from "@/api/publicDownloads";
+import { PublicLinkUnlockCard } from "./PublicLinkUnlockCard";
 import { PublicPortalLayout, formatBytes } from "./PublicPortalLayout";
 import { Icon } from "@/components/ui/Icon";
 
 export default function PublicShareDownloadPage() {
   const { shortCode = "" } = useParams<{ shortCode: string }>();
   const [sessionToken, setSessionToken] = useState<string | null>(null);
-  const [passcode, setPasscode] = useState("");
-  const [verifying, setVerifying] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -23,25 +23,6 @@ export default function PublicShareDownloadPage() {
     enabled: Boolean(shortCode),
     retry: false,
   });
-
-  const handleVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!passcode.trim()) return;
-    setVerifying(true);
-    try {
-      const res = await verifyPublicSharePasscode(shortCode, passcode.trim());
-      if (res.valid && res.sessionToken) {
-        setSessionToken(res.sessionToken);
-        toast.success("Acesso liberado!");
-      } else {
-        toast.error(res.error || "Contra-senha inválida.");
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Contra-senha inválida.");
-    } finally {
-      setVerifying(false);
-    }
-  };
 
   const handleDownload = async (fileId: string) => {
     setDownloadingId(fileId);
@@ -78,13 +59,15 @@ export default function PublicShareDownloadPage() {
 
   const unavailableReason = data.isRevoked
     ? "Este link foi revogado pelo administrador."
-    : data.isExpired
-      ? "Este link expirou e não está mais disponível."
-      : data.isLimitReached
-        ? "O limite máximo de downloads deste link foi atingido."
-        : data.isLocked
-          ? "Link temporariamente bloqueado por excesso de tentativas incorretas."
-          : null;
+    : data.isDisabled
+      ? "Este link foi desativado temporariamente pelo administrador."
+      : data.isExpired
+        ? "Este link expirou e não está mais disponível."
+        : data.isLimitReached
+          ? "O limite máximo de downloads deste link foi atingido."
+          : data.isLocked
+            ? "Link temporariamente bloqueado por excesso de tentativas incorretas."
+            : null;
 
   return (
     <PublicPortalLayout subtitle={data.title}>
@@ -120,32 +103,17 @@ export default function PublicShareDownloadPage() {
             <p className="font-medium text-amber-900 dark:text-amber-200">{unavailableReason}</p>
           </div>
         ) : !data.unlocked ? (
-          <form
-            onSubmit={handleVerify}
-            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4"
-          >
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <Icon name="lock" size={18} className="text-blue-600" />
-              <span>Este link é protegido por contra-senha</span>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="password"
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                placeholder="Digite a contra-senha / código..."
-                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                autoFocus
-              />
-              <button
-                type="submit"
-                disabled={verifying || !passcode.trim()}
-                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium"
-              >
-                {verifying ? "Validando..." : "Desbloquear"}
-              </button>
-            </div>
-          </form>
+          <PublicLinkUnlockCard
+            passcodeMode={data.passcodeMode}
+            submitLabel="Desbloquear"
+            staticHeading="Este link é protegido por contra-senha"
+            onRequestOtp={(email) => requestPublicShareOtp(shortCode, email)}
+            onVerify={(code, email) => verifyPublicSharePasscode(shortCode, code, email)}
+            onUnlocked={(token) => {
+              setSessionToken(token);
+              toast.success("Acesso liberado!");
+            }}
+          />
         ) : (
           <div className="space-y-3">
             {data.files.map((file) => (

@@ -45,10 +45,21 @@ vi.mock("@/hooks/useClients", () => ({
   useClients: () => ({ data: [{ id: "c1", name: "Cliente A" }] }),
 }));
 
+vi.mock("@/hooks/useSites", () => ({
+  useSites: () => ({ data: [] }),
+}));
+
+vi.mock("@/hooks/useAgents", () => ({
+  useAgentsBySite: () => ({ data: [] }),
+}));
+
 vi.mock("@/hooks/useAutomation", () => ({
   useAutomationScript: () => ({ data: detail, isLoading: false, isError: false, refetch: vi.fn() }),
   useConsumeAutomationScript: () => ({ mutateAsync, isPending: false }),
   useAutomationScriptAudit: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
+  useAutomationScriptExecutions: () => ({ data: [], isLoading: false, isError: false }),
+  useTestAutomationScript: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useScriptTestResult: () => ({ data: undefined, isLoading: false }),
 }));
 
 import AutomationScriptViewPage from "./AutomationScriptViewPage";

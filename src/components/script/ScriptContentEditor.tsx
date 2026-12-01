@@ -1,6 +1,8 @@
 import {
   Fragment,
+  forwardRef,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -57,12 +59,16 @@ export interface ScriptContentEditorProps {
   readOnly?: boolean;
 }
 
+export interface ScriptContentEditorHandle {
+  insertAtCursor: (text: string) => void;
+}
+
 /**
  * Editor de conteúdo de script que se apresenta conforme o tipo selecionado:
  * realce de sintaxe, numeração de linhas, indentação (Tab/Shift+Tab/Enter) e
  * botão "Formatar" com reindentação por bloco quando é seguro.
  */
-export function ScriptContentEditor({
+export const ScriptContentEditor = forwardRef<ScriptContentEditorHandle, ScriptContentEditorProps>(function ScriptContentEditor({
   value,
   onChange,
   scriptType,
@@ -73,7 +79,7 @@ export function ScriptContentEditor({
   error,
   heightPx = 300,
   readOnly = false,
-}: ScriptContentEditorProps) {
+}, ref) {
   const editorId = useId();
   const language = languageOverride ?? languageForScriptType(scriptType);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -206,6 +212,22 @@ export function ScriptContentEditor({
     applyChange(language.template);
   };
 
+  useImperativeHandle(ref, () => ({
+    insertAtCursor(text: string) {
+      if (readOnly) return;
+      const clean = normalizeEol(text);
+      const textarea = textareaRef.current;
+      const start = textarea ? textarea.selectionStart : value.length;
+      const end = textarea ? textarea.selectionEnd : value.length;
+      const needsLeadingNewline = start > 0 && value[start - 1] !== '\n';
+      const insertion = (needsLeadingNewline ? '\n' : '') + clean;
+      const next = value.slice(0, start) + insertion + value.slice(end);
+      const caret = start + insertion.length;
+      applyChange(next, { start: caret, end: caret });
+      textarea?.focus();
+    },
+  }));
+
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -324,4 +346,4 @@ export function ScriptContentEditor({
       {!error && hint && <p className="text-xs text-muted">{hint}</p>}
     </div>
   );
-}
+});

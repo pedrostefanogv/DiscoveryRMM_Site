@@ -132,6 +132,22 @@ vi.mock("@/components/configuration", async (importOriginal) => {
   };
 });
 
+// O card de e-mail tem ToggleSwitch próprios (habilitar envio / modo de teste) e
+// entraria na contagem global de role="switch", que aqui serve apenas para medir
+// os toggles do grupo "features". É anulado pelo mesmo motivo dos demais cards
+// pesados; a cobertura do card vive em EmailSettingsCard.test.tsx.
+vi.mock("@/components/configuration/EmailSettingsCard", () => ({
+  EmailSettingsCard: () => null,
+  EMPTY_EMAIL_SCALARS: {
+    enabled: null,
+    testModeEnabled: null,
+    testRecipients: null,
+    defaultFromAddress: null,
+    rateLimitPerMinute: null,
+    allowInsecureTransport: null,
+  },
+}));
+
 import ServerConfigurationPage from "./ServerConfigurationPage";
 
 function renderPage() {

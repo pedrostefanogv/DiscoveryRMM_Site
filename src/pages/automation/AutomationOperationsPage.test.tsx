@@ -158,6 +158,7 @@ vi.mock("react-hot-toast", () => {
 });
 
 vi.mock("@/hooks/useAutomation", () => ({
+  useAutomationScript: () => ({ data: undefined, isLoading: false }),
   useAutomationScripts: () => ({
     data: { items: [{ id: "s1", name: "Limpar Temp" }] },
     isLoading: false,

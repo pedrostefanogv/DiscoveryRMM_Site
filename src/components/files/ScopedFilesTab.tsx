@@ -17,6 +17,7 @@ import {
   updateManagedFile,
   updateManagedFolder,
   uploadManagedFile,
+  type FileLinkPasscodeMode,
   type FileScope,
   type FileVisibility,
   type ManagedFileDto,
@@ -30,6 +31,7 @@ import {
   FILE_ACTION_BTN_DANGER,
   FILE_ACTION_BTN_PRIMARY,
 } from "@/components/files/fileActionStyles";
+import { LinkEmailAndPasscodeSection } from "./LinkEmailAndPasscodeSection";
 
 interface ScopedFilesTabProps {
   scope: 1 | 2; // 1 = Client, 2 = Site
@@ -180,7 +182,10 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
   const [shareFileIds, setShareFileIds] = useState<string[]>([]);
   const [shareExpires, setShareExpires] = useState(() => defaultExpiryLocal(7));
   const [shareRequirePasscode, setShareRequirePasscode] = useState(false);
+  const [sharePasscodeMode, setSharePasscodeMode] = useState<FileLinkPasscodeMode>(0);
   const [sharePasscode, setSharePasscode] = useState("");
+  const [shareRecipientEmail, setShareRecipientEmail] = useState("");
+  const [shareNotifyByEmail, setShareNotifyByEmail] = useState(false);
   const [shareMaxDownloads, setShareMaxDownloads] = useState("");
 
   // Upload link (File Drop) modal
@@ -191,7 +196,10 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
   const [ulTicketId, setUlTicketId] = useState("");
   const [ulExpires, setUlExpires] = useState(() => defaultExpiryLocal(7));
   const [ulRequirePasscode, setUlRequirePasscode] = useState(false);
+  const [ulPasscodeMode, setUlPasscodeMode] = useState<FileLinkPasscodeMode>(0);
   const [ulPasscode, setUlPasscode] = useState("");
+  const [ulRecipientEmail, setUlRecipientEmail] = useState("");
+  const [ulNotifyByEmail, setUlNotifyByEmail] = useState(false);
   const [ulAllowMultiple, setUlAllowMultiple] = useState(true);
   const [ulMaxFiles, setUlMaxFiles] = useState("10");
   const [ulMaxFileMb, setUlMaxFileMb] = useState("100");
@@ -516,6 +524,11 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
       toast.error("Selecione ao menos um arquivo.");
       return;
     }
+    const emailTrimmed = shareRecipientEmail.trim();
+    if ((shareNotifyByEmail || (shareRequirePasscode && sharePasscodeMode === 1)) && !emailTrimmed) {
+      toast.error("Informe o e-mail do destinatário para notificação ou OTP por e-mail.");
+      return;
+    }
     try {
       const created = await createShareLink({
         title: shareTitle.trim() || "Arquivos Compartilhados",
@@ -527,15 +540,28 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
         folderScope: shareMode === "folder" ? scope : null,
         expiresAtUtc: new Date(shareExpires).toISOString(),
         requirePasscode: shareRequirePasscode,
-        passcode: shareRequirePasscode ? sharePasscode.trim() : null,
+        passcode: shareRequirePasscode && sharePasscodeMode === 0 ? sharePasscode.trim() : null,
         maxDownloads: shareMaxDownloads ? Number(shareMaxDownloads) : null,
+        recipientEmail: emailTrimmed || null,
+        notifyByEmail: shareNotifyByEmail,
+        passcodeMode: shareRequirePasscode ? sharePasscodeMode : 0,
       });
-      await copyLink(`/download/share/${created.shortCode}`, shareRequirePasscode ? sharePasscode.trim() : undefined);
+      await copyLink(
+        `/download/share/${created.shortCode}`,
+        shareRequirePasscode && sharePasscodeMode === 0 ? sharePasscode.trim() : undefined,
+      );
+      if (created.emailNotificationMessage) {
+        if (created.emailNotificationSent) toast.success(created.emailNotificationMessage);
+        else toast(created.emailNotificationMessage, { icon: "⚠️" });
+      }
       setShowShareModal(false);
       setShareTitle("");
       setShareMessage("");
       setShareFileIds([]);
       setSharePasscode("");
+      setShareRecipientEmail("");
+      setShareNotifyByEmail(false);
+      setSharePasscodeMode(0);
       setSubTab("shares");
       qc.invalidateQueries({ queryKey: ["scoped-file-share-links"] });
       qc.invalidateQueries({ queryKey: ["file-share-links"] });
@@ -546,6 +572,11 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
 
   const handleCreateUploadLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    const emailTrimmed = ulRecipientEmail.trim();
+    if ((ulNotifyByEmail || (ulRequirePasscode && ulPasscodeMode === 1)) && !emailTrimmed) {
+      toast.error("Informe o e-mail do destinatário para notificação ou OTP por e-mail.");
+      return;
+    }
     try {
       const created = await createUploadLink({
         title: ulTitle.trim() || `Envio de Arquivos - ${entityName}`,
@@ -555,7 +586,7 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
         targetFolderPath: ulTargetFolder.trim() || "/recebidos",
         expiresAtUtc: new Date(ulExpires).toISOString(),
         requirePasscode: ulRequirePasscode,
-        passcode: ulRequirePasscode ? ulPasscode.trim() : null,
+        passcode: ulRequirePasscode && ulPasscodeMode === 0 ? ulPasscode.trim() : null,
         allowMultiple: ulAllowMultiple,
         maxFiles: Number(ulMaxFiles) || 10,
         maxFileSizeBytes: (Number(ulMaxFileMb) || 100) * 1024 * 1024,
@@ -565,13 +596,26 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
         fileRetentionDays: ulRetentionDays ? Number(ulRetentionDays) : null,
         notifyOnUpload: true,
         ticketId: ulTicketId || null,
+        recipientEmail: emailTrimmed || null,
+        notifyByEmail: ulNotifyByEmail,
+        passcodeMode: ulRequirePasscode ? ulPasscodeMode : 0,
       });
-      await copyLink(`/download/upload/${created.shortCode}`, ulRequirePasscode ? ulPasscode.trim() : undefined);
+      await copyLink(
+        `/download/upload/${created.shortCode}`,
+        ulRequirePasscode && ulPasscodeMode === 0 ? ulPasscode.trim() : undefined,
+      );
+      if (created.emailNotificationMessage) {
+        if (created.emailNotificationSent) toast.success(created.emailNotificationMessage);
+        else toast(created.emailNotificationMessage, { icon: "⚠️" });
+      }
       setShowUploadLinkModal(false);
       setUlTitle("");
       setUlDesc("");
       setUlTicketId("");
       setUlPasscode("");
+      setUlRecipientEmail("");
+      setUlNotifyByEmail(false);
+      setUlPasscodeMode(0);
       setSubTab("uploads");
       qc.invalidateQueries({ queryKey: ["scoped-file-upload-links"] });
       qc.invalidateQueries({ queryKey: ["file-upload-links"] });
@@ -921,13 +965,21 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
                       )}
                     </div>
                     <div className="text-xs text-slate-500 font-mono">
-                      /download/share/{l.shortCode} {l.requirePasscode ? "• 🔒 Com senha" : ""}
+                      /download/share/{l.shortCode}{" "}
+                      {l.requirePasscode
+                        ? l.passcodeMode === 1
+                          ? "• ✉️ OTP E-mail (5 min)"
+                          : "• 🔒 Senha fixa"
+                        : ""}
+                      {l.recipientEmail ? ` • ${l.recipientEmail}` : ""}
                     </div>
                   </td>
                   <td className="px-4 py-3 text-xs">{l.files.length}</td>
                   <td className="px-4 py-3 text-xs">{new Date(l.expiresAtUtc).toLocaleString("pt-BR")}</td>
                   <td className="px-4 py-3 text-xs">{l.downloadCount}{l.maxDownloads ? ` / ${l.maxDownloads}` : ""}</td>
-                  <td className="px-4 py-3 text-xs">{l.isRevoked ? "Revogado" : l.isExpired ? "Expirado" : "Ativo"}</td>
+                  <td className="px-4 py-3 text-xs">
+                    {l.isRevoked ? "Revogado" : l.isActive === false ? "Desativado" : l.isExpired ? "Expirado" : "Ativo"}
+                  </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
                       <button type="button" onClick={() => copyLink(`/download/share/${l.shortCode}`)} className={FILE_ACTION_BTN_PRIMARY}>
@@ -981,7 +1033,13 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
                   <td className="px-4 py-3">
                     <div className="font-medium">{l.title}</div>
                     <div className="text-xs text-slate-500 font-mono">
-                      /download/upload/{l.shortCode} {l.requirePasscode ? "• 🔒 Com senha" : ""}
+                      /download/upload/{l.shortCode}{" "}
+                      {l.requirePasscode
+                        ? l.passcodeMode === 1
+                          ? "• ✉️ OTP E-mail (5 min)"
+                          : "• 🔒 Senha fixa"
+                        : ""}
+                      {l.recipientEmail ? ` • ${l.recipientEmail}` : ""}
                     </div>
                   </td>
                   <td className="px-4 py-3 text-xs">
@@ -1002,7 +1060,9 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
                     )}
                   </td>
                   <td className="px-4 py-3 text-xs">{new Date(l.expiresAtUtc).toLocaleString("pt-BR")}</td>
-                  <td className="px-4 py-3 text-xs">{l.isRevoked ? "Revogado" : l.isExpired ? "Expirado" : "Ativo"}</td>
+                  <td className="px-4 py-3 text-xs">
+                    {l.isRevoked ? "Revogado" : l.isActive === false ? "Desativado" : l.isExpired ? "Expirado" : "Ativo"}
+                  </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
                       {l.uploadedFilesCount > 0 && (
@@ -1426,29 +1486,19 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
                 />
               </div>
             </div>
-            <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" checked={shareRequirePasscode} onChange={(e) => setShareRequirePasscode(e.target.checked)} />
-              <span>Exigir contra-senha / código</span>
-            </label>
-            {shareRequirePasscode && (
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={sharePasscode}
-                  onChange={(e) => setSharePasscode(e.target.value)}
-                  placeholder="Digite o código/contra-senha"
-                  className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent text-sm font-mono"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setSharePasscode(generateRandomPasscode(10))}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium shrink-0"
-                >
-                  Gerar
-                </button>
-              </div>
-            )}
+            <LinkEmailAndPasscodeSection
+              recipientEmail={shareRecipientEmail}
+              onRecipientEmailChange={setShareRecipientEmail}
+              notifyByEmail={shareNotifyByEmail}
+              onNotifyByEmailChange={setShareNotifyByEmail}
+              requirePasscode={shareRequirePasscode}
+              onRequirePasscodeChange={setShareRequirePasscode}
+              passcodeMode={sharePasscodeMode}
+              onPasscodeModeChange={setSharePasscodeMode}
+              passcode={sharePasscode}
+              onPasscodeChange={setSharePasscode}
+              onGeneratePasscode={() => setSharePasscode(generateRandomPasscode(10))}
+            />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowShareModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
                 Cancelar
@@ -1603,35 +1653,25 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent text-sm"
               />
             </div>
-            <div className="flex items-center gap-4 text-xs">
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={ulAllowMultiple} onChange={(e) => setUlAllowMultiple(e.target.checked)} />
-                <span>Permitir múltiplos arquivos</span>
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={ulRequirePasscode} onChange={(e) => setUlRequirePasscode(e.target.checked)} />
-                <span>Exigir contra-senha</span>
-              </label>
-            </div>
-            {ulRequirePasscode && (
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={ulPasscode}
-                  onChange={(e) => setUlPasscode(e.target.value)}
-                  placeholder="Digite o código/contra-senha"
-                  className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent text-sm font-mono"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setUlPasscode(generateRandomPasscode(10))}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium shrink-0"
-                >
-                  Gerar
-                </button>
-              </div>
-            )}
+            <LinkEmailAndPasscodeSection
+              recipientEmail={ulRecipientEmail}
+              onRecipientEmailChange={setUlRecipientEmail}
+              notifyByEmail={ulNotifyByEmail}
+              onNotifyByEmailChange={setUlNotifyByEmail}
+              requirePasscode={ulRequirePasscode}
+              onRequirePasscodeChange={setUlRequirePasscode}
+              passcodeMode={ulPasscodeMode}
+              onPasscodeModeChange={setUlPasscodeMode}
+              passcode={ulPasscode}
+              onPasscodeChange={setUlPasscode}
+              onGeneratePasscode={() => setUlPasscode(generateRandomPasscode(10))}
+              extraToggle={
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={ulAllowMultiple} onChange={(e) => setUlAllowMultiple(e.target.checked)} />
+                  <span>Permitir múltiplos arquivos</span>
+                </label>
+              }
+            />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowUploadLinkModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
                 Cancelar

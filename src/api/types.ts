@@ -4373,6 +4373,18 @@ export enum AutomationTaskChangeType {
   Synced = 5,
 }
 
+export type ScriptParameterType = "string" | "number" | "boolean" | "select" | "secret";
+
+export interface ScriptParameterDefinition {
+  name: string;
+  label: string;
+  type: ScriptParameterType;
+  required: boolean;
+  defaultValue?: string | null;
+  description?: string | null;
+  options?: string[] | null;
+}
+
 export interface AutomationScriptSummary {
   id: string;
   clientId: string | null;
@@ -4381,6 +4393,9 @@ export interface AutomationScriptSummary {
   scriptType: AutomationScriptType | string | number;
   version: string;
   isActive: boolean;
+  parameterCount?: number;
+  logOutputToAgent?: boolean;
+  writeOutputToNote?: boolean;
   lastUpdatedAt: string;
   createdAt: string;
 }
@@ -4388,6 +4403,7 @@ export interface AutomationScriptSummary {
 export interface AutomationScriptDetail extends AutomationScriptSummary {
   content: string;
   contentHashSha256: string;
+  parameters?: ScriptParameterDefinition[];
   updatedAt: string;
 }
 
@@ -4402,11 +4418,98 @@ export interface CreateAutomationScriptRequest {
   scriptType: AutomationScriptType;
   version?: string | null;
   content: string;
+  parameters?: ScriptParameterDefinition[];
+  logOutputToAgent?: boolean;
+  writeOutputToNote?: boolean;
   isActive?: boolean;
 }
 
 export interface UpdateAutomationScriptRequest extends CreateAutomationScriptRequest {
   reason?: string | null;
+}
+
+export interface RunAutomationScriptRequest {
+  parameters?: Record<string, unknown>;
+}
+
+export interface TestAutomationScriptRequest {
+  agentId: string;
+  scriptId?: string | null;
+  name?: string | null;
+  scriptType: AutomationScriptType;
+  content: string;
+  parameterDefinitions?: ScriptParameterDefinition[];
+  parameters?: Record<string, unknown>;
+  dryRun?: boolean;
+  timeoutSeconds?: number;
+}
+
+export interface TestAutomationScriptDispatch {
+  commandId: string;
+  agentId: string;
+  dryRun: boolean;
+  dispatchedAt: string;
+}
+
+export interface ScriptTestFieldWritePreview {
+  fieldName: string;
+  fieldLabel?: string | null;
+  definitionId?: string | null;
+  dataType?: string | null;
+  currentValue?: unknown;
+  proposedValue?: unknown;
+  applied: boolean;
+  status: "simulated" | "applied" | "denied" | "unknown_field";
+  reason?: string | null;
+}
+
+export interface TestAutomationScriptResult {
+  commandId: string;
+  agentId: string;
+  status: string;
+  isCompleted: boolean;
+  exitCode?: number | null;
+  durationMs?: number | null;
+  stdout?: string | null;
+  errorMessage?: string | null;
+  customFieldsRead?: Record<string, unknown> | null;
+  fieldWrites: ScriptTestFieldWritePreview[];
+  parameterNamesSent: string[];
+  dryRun: boolean;
+}
+
+export interface AvailableScriptCustomField {
+  id: string;
+  name: string;
+  label: string;
+  description?: string | null;
+  scopeType: string | number;
+  dataType: string | number;
+  isSecret: boolean;
+  allowRuntimeRead: boolean;
+  allowAgentWrite: boolean;
+  runtimeAccessMode: string | number;
+  isBoundToScript: boolean;
+  boundCanRead: boolean;
+  boundCanWrite: boolean;
+}
+
+export interface ScriptExecutionHistoryItem {
+  id: string;
+  commandId?: string | null;
+  agentId: string;
+  agentHostname?: string | null;
+  taskId?: string | null;
+  scriptId?: string | null;
+  sourceType: string;
+  status: string;
+  correlationId?: string | null;
+  resultMetadataJson?: string | null;
+  acknowledgedAt?: string | null;
+  resultReceivedAt?: string | null;
+  exitCode?: number | null;
+  errorMessage?: string | null;
+  createdAt: string;
 }
 
 export interface AutomationScriptAudit {

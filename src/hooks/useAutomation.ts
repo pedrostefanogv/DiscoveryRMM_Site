@@ -14,6 +14,7 @@ import type {
   AutomationTaskAudit,
   CreateAutomationScriptRequest,
   CreateAutomationTaskRequest,
+  TestAutomationScriptRequest,
   UpdateAutomationScriptRequest,
   UpdateAutomationTaskRequest,
 } from "@/api";
@@ -32,6 +33,12 @@ const KEYS = {
     detail: (id: string) => [...KEYS.scripts.all, "detail", id] as const,
     audit: (id: string, limit: number) =>
       [...KEYS.scripts.all, "audit", id, limit] as const,
+    executions: (id: string, limit: number) =>
+      [...KEYS.scripts.all, "executions", id, limit] as const,
+    availableCustomFields: (scriptId?: string) =>
+      [...KEYS.scripts.all, "availableCustomFields", scriptId ?? ""] as const,
+    testResult: (commandId: string, scriptId?: string) =>
+      [...KEYS.scripts.all, "testResult", commandId, scriptId ?? ""] as const,
   },
   tasks: {
     all: ["automationTasks"] as const,
@@ -373,11 +380,13 @@ export function useRunAutomationScriptNow() {
       agentId,
       scriptId,
       correlationId,
+      parameters,
     }: {
       agentId: string;
       scriptId: string;
       correlationId?: string;
-    }) => automationApi.runScriptNow(agentId, scriptId, correlationId),
+      parameters?: Record<string, unknown>;
+    }) => automationApi.runScriptNow(agentId, scriptId, correlationId, parameters),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: KEYS.executions.all });
     },
@@ -451,11 +460,13 @@ export function useRunAutomationScriptForScope() {
       scope,
       scriptId,
       correlationId,
+      parameters,
     }: {
       scope: AutomationScopeTarget;
       scriptId: string;
       correlationId?: string;
-    }) => automationApi.runScriptForScope(scope, scriptId, correlationId),
+      parameters?: Record<string, unknown>;
+    }) => automationApi.runScriptForScope(scope, scriptId, correlationId, parameters),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.executions.all }),
   });
 }
@@ -487,6 +498,43 @@ export function useAgentAutomationPolicies(agentId: string, enabled = true) {
     queryFn: () => automationApi.getAgentPolicies(agentId),
     enabled: !!agentId && enabled,
     staleTime: 30_000,
+  });
+}
+
+export function useAvailableScriptCustomFields(scriptId?: string, enabled = true) {
+  return useQuery({
+    queryKey: KEYS.scripts.availableCustomFields(scriptId),
+    queryFn: () => automationApi.getAvailableScriptCustomFields(scriptId),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useAutomationScriptExecutions(id: string, limit = 50, enabled = true) {
+  return useQuery({
+    queryKey: KEYS.scripts.executions(id, limit),
+    queryFn: () => automationApi.getScriptExecutions(id, limit),
+    enabled: !!id && enabled,
+  });
+}
+
+export function useTestAutomationScript() {
+  return useMutation({
+    mutationFn: (data: TestAutomationScriptRequest) => automationApi.testScript(data),
+  });
+}
+
+export function useScriptTestResult(commandId: string | null, scriptId?: string) {
+  return useQuery({
+    queryKey: KEYS.scripts.testResult(commandId ?? "", scriptId),
+    queryFn: () => automationApi.getScriptTestResult(commandId!, scriptId),
+    enabled: !!commandId,
+    refetchInterval: (query) => {
+      if (query.state.status === "error") return false;
+      const data = query.state.data;
+      if (!data || !data.isCompleted) return 1500;
+      return false;
+    },
   });
 }
 

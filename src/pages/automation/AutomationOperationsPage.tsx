@@ -33,6 +33,7 @@ import { useAgent, useAgentsByClient, useAgentsBySite } from "@/hooks/useAgents"
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import {
+  useAutomationScript,
   useAutomationScripts,
   useAutomationTasks,
   useAutomationExecutions,
@@ -44,6 +45,11 @@ import {
   useRunAutomationTaskForScope,
   useRunAutomationTaskNow,
 } from "@/hooks/useAutomation";
+import {
+  ScriptParameterInputs,
+  buildDefaultParamValues,
+  toParameterPayload,
+} from "./components/ScriptParameterInputs";
 import {
   ackLatencyMs,
   buildExecutionsCsv,
@@ -228,6 +234,16 @@ export default function AutomationOperationsPage() {
   const agents = useAgentsBySite(siteId);
   const tasks = useAutomationTasks({ activeOnly: true, limit: 200 });
   const scripts = useAutomationScripts({ activeOnly: true, clientId: clientId || undefined, limit: 200 });
+  const selectedScriptDetail = useAutomationScript(scriptId);
+  const selectedScriptParams = useMemo(
+    () => selectedScriptDetail.data?.parameters ?? [],
+    [selectedScriptDetail.data?.parameters],
+  );
+  const [scriptParamValues, setScriptParamValues] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setScriptParamValues(buildDefaultParamValues(selectedScriptParams));
+  }, [scriptId, selectedScriptParams]);
 
   const [targetKind, targetId] = targetFilter.split(":");
 
@@ -393,8 +409,18 @@ export default function AutomationOperationsPage() {
     if (!agentId) return toast.error("Selecione um agent");
     if (!scriptId) return toast.error("Selecione um script");
 
+    const { payload, missingRequired } = toParameterPayload(selectedScriptParams, scriptParamValues);
+    if (missingRequired.length > 0) {
+      return toast.error(`Preencha os parâmetros obrigatórios: ${missingRequired.join(", ")}`);
+    }
+
     runScriptNow.mutate(
-      { agentId, scriptId, correlationId: buildCorrelationId("script-run-now") },
+      {
+        agentId,
+        scriptId,
+        correlationId: buildCorrelationId("script-run-now"),
+        parameters: selectedScriptParams.length > 0 ? payload : undefined,
+      },
       {
         onSuccess: () => {
           clearQuickFilters();
@@ -558,8 +584,19 @@ export default function AutomationOperationsPage() {
     }
 
     if (pendingBulk.kind === "script") {
+      const { payload, missingRequired } = toParameterPayload(selectedScriptParams, scriptParamValues);
+      if (missingRequired.length > 0) {
+        setPendingBulk(null);
+        toast.error(`Preencha os parâmetros obrigatórios: ${missingRequired.join(", ")}`);
+        return;
+      }
       runScriptForScope.mutate(
-        { scope: bulkScope, scriptId, correlationId: buildCorrelationId("bulk-script") },
+        {
+          scope: bulkScope,
+          scriptId,
+          correlationId: buildCorrelationId("bulk-script"),
+          parameters: selectedScriptParams.length > 0 ? payload : undefined,
+        },
         { onSuccess, onError },
       );
       return;
@@ -980,6 +1017,17 @@ export default function AutomationOperationsPage() {
           <CardHeader title="Run Script Now" subtitle="Disparo imediato de script" />
           <div className="space-y-3">
             <Select label="Script" options={scriptOptions} value={scriptId} onChange={(e) => setScriptId(e.target.value)} />
+            {selectedScriptParams.length > 0 && (
+              <div className="rounded-lg border border-border bg-surface-light/60 p-2.5">
+                <ScriptParameterInputs
+                  definitions={selectedScriptParams}
+                  values={scriptParamValues}
+                  onChange={(name, value) =>
+                    setScriptParamValues((prev) => ({ ...prev, [name]: value }))
+                  }
+                />
+              </div>
+            )}
             <Button
               className="w-full"
               onClick={() => (scopeMode === "agent" ? handleRunScript() : requestBulk("script", "script"))}

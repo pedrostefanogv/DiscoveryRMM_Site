@@ -46,6 +46,14 @@ export function normalizeFileSource(value: unknown): FileSource {
   return 0;
 }
 
+export type FileLinkPasscodeMode = 0 | 1;
+
+export function normalizePasscodeMode(value: unknown): FileLinkPasscodeMode {
+  if (value === 1 || value === "1") return 1;
+  if (typeof value === "string" && value.trim().toLowerCase() === "emailotp") return 1;
+  return 0;
+}
+
 function normalizeManagedSummary(s: ManagedFileSummaryDto): ManagedFileSummaryDto {
   return {
     ...s,
@@ -77,7 +85,15 @@ function normalizeManagedFolder(f: ManagedFileFolderDto): ManagedFileFolderDto {
 function normalizeShareLink(l: FileShareLinkDto): FileShareLinkDto {
   return {
     ...l,
+    passcodeMode: normalizePasscodeMode(l.passcodeMode),
     files: (l.files || []).map(normalizeManagedSummary),
+  };
+}
+
+function normalizeUploadLink(l: FileUploadLinkDto): FileUploadLinkDto {
+  return {
+    ...l,
+    passcodeMode: normalizePasscodeMode(l.passcodeMode),
   };
 }
 
@@ -181,6 +197,10 @@ export interface FileShareLinkDto {
   createdBy?: string | null;
   createdAt: string;
   folderPath?: string | null;
+  recipientEmail?: string | null;
+  passcodeMode?: FileLinkPasscodeMode;
+  emailNotificationSent?: boolean | null;
+  emailNotificationMessage?: string | null;
 }
 
 export interface FileUploadLinkDto {
@@ -210,6 +230,10 @@ export interface FileUploadLinkDto {
   createdBy?: string | null;
   createdAt: string;
   ticketId?: string | null;
+  recipientEmail?: string | null;
+  passcodeMode?: FileLinkPasscodeMode;
+  emailNotificationSent?: boolean | null;
+  emailNotificationMessage?: string | null;
 }
 
 export interface FileAccessLogDto {
@@ -543,6 +567,9 @@ export async function createShareLink(body: {
   requirePasscode: boolean;
   passcode?: string | null;
   maxDownloads?: number | null;
+  recipientEmail?: string | null;
+  notifyByEmail?: boolean;
+  passcodeMode?: FileLinkPasscodeMode;
 }): Promise<FileShareLinkDto> {
   const created = await apiRequest<FileShareLinkDto>("/files/share-links", {
     method: "POST",
@@ -567,6 +594,8 @@ export interface UpdateShareLinkBody {
   maxDownloads?: number | null;
   requirePasscode?: boolean;
   passcode?: string | null;
+  recipientEmail?: string | null;
+  passcodeMode?: FileLinkPasscodeMode;
   isActive?: boolean;
 }
 
@@ -585,6 +614,8 @@ export interface UpdateUploadLinkBody {
   notifyOnUpload?: boolean;
   requirePasscode?: boolean;
   passcode?: string | null;
+  recipientEmail?: string | null;
+  passcodeMode?: FileLinkPasscodeMode;
   isActive?: boolean;
 }
 
@@ -623,16 +654,17 @@ export async function updateShareLink(id: string, body: UpdateShareLinkBody): Pr
 /** Edita um link de upload. `isActive` serve para desativar/reativar. */
 export async function updateUploadLink(id: string, body: UpdateUploadLinkBody): Promise<FileUploadLinkDto> {
   try {
-    return await apiRequest<FileUploadLinkDto>(`/files/upload-links/${id}`, {
+    const updated = await apiRequest<FileUploadLinkDto>(`/files/upload-links/${id}`, {
       method: "PATCH",
       body: JSON.stringify(body),
     });
+    return normalizeUploadLink(updated);
   } catch (err) {
     throw linkEndpointError(err, "salvar o link de upload");
   }
 }
 
-export function listUploadLinks(params?: {
+export async function listUploadLinks(params?: {
   clientId?: string;
   siteId?: string;
 }): Promise<FileUploadLinkDto[]> {
@@ -640,10 +672,11 @@ export function listUploadLinks(params?: {
   if (params?.clientId) qs.set("clientId", params.clientId);
   if (params?.siteId) qs.set("siteId", params.siteId);
   const query = qs.toString();
-  return apiRequest<FileUploadLinkDto[]>(`/files/upload-links${query ? `?${query}` : ""}`);
+  const list = await apiRequest<FileUploadLinkDto[]>(`/files/upload-links${query ? `?${query}` : ""}`);
+  return (list || []).map(normalizeUploadLink);
 }
 
-export function createUploadLink(body: {
+export async function createUploadLink(body: {
   title: string;
   description?: string | null;
   clientId?: string | null;
@@ -661,11 +694,15 @@ export function createUploadLink(body: {
   fileRetentionDays?: number | null;
   notifyOnUpload: boolean;
   ticketId?: string | null;
+  recipientEmail?: string | null;
+  notifyByEmail?: boolean;
+  passcodeMode?: FileLinkPasscodeMode;
 }): Promise<FileUploadLinkDto> {
-  return apiRequest<FileUploadLinkDto>("/files/upload-links", {
+  const created = await apiRequest<FileUploadLinkDto>("/files/upload-links", {
     method: "POST",
     body: JSON.stringify(body),
   });
+  return normalizeUploadLink(created);
 }
 
 export function revokeUploadLink(id: string): Promise<void> {

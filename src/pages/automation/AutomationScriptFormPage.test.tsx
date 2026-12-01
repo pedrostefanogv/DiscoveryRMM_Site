@@ -36,6 +36,14 @@ vi.mock("@/hooks/useClients", () => ({
   useClients: () => ({ data: [{ id: "c1", name: "Cliente A" }] }),
 }));
 
+vi.mock("@/hooks/useSites", () => ({
+  useSites: () => ({ data: [] }),
+}));
+
+vi.mock("@/hooks/useAgents", () => ({
+  useAgentsBySite: () => ({ data: [] }),
+}));
+
 vi.mock("@/hooks/useAutomation", () => ({
   useAutomationScript: (id: string) =>
     id
@@ -43,6 +51,9 @@ vi.mock("@/hooks/useAutomation", () => ({
       : { data: undefined, isLoading: false, isError: false, refetch: vi.fn() },
   useCreateAutomationScript: () => ({ mutate: createMutate, isPending: false }),
   useUpdateAutomationScript: () => ({ mutate: updateMutate, isPending: false }),
+  useAvailableScriptCustomFields: () => ({ data: [], isLoading: false, isError: false }),
+  useTestAutomationScript: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useScriptTestResult: () => ({ data: undefined, isLoading: false }),
 }));
 
 import AutomationScriptFormPage from "./AutomationScriptFormPage";

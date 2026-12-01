@@ -177,7 +177,22 @@ export default function AutomationScriptsPage() {
         width: "28%",
         render: (item) => (
           <div className="min-w-0">
-            <p className="truncate font-medium text-foreground">{item.name}</p>
+            <div className="flex items-center gap-1.5">
+              <p className="truncate font-medium text-foreground">{item.name}</p>
+              {(item.parameterCount ?? 0) > 0 && (
+                <Badge color="accent">{item.parameterCount} param(s)</Badge>
+              )}
+              {item.logOutputToAgent && (
+                <span title="Registra saída na aba Logs do agente" className="text-primary">
+                  <Icon name="article" className="h-3.5 w-3.5" />
+                </span>
+              )}
+              {item.writeOutputToNote && (
+                <span title="Grava saída como Nota no agente" className="text-muted">
+                  <Icon name="sticky_note_2" className="h-3.5 w-3.5" />
+                </span>
+              )}
+            </div>
             <p className="truncate text-xs text-muted">{item.summary}</p>
           </div>
         ),
@@ -202,7 +217,7 @@ export default function AutomationScriptsPage() {
       },
       {
         key: "version",
-        header: "Versao",
+        header: "Versão",
         width: "10%",
         className: "font-mono",
         render: (item) => item.version,
@@ -392,7 +407,7 @@ export default function AutomationScriptsPage() {
             {
               onSuccess: () => {
                 setDeleteTarget(null);
-                toast.success("Script excluido");
+                toast.success("Script excluído");
               },
               onError: (error) =>
                 toast.error(error instanceof Error ? error.message : "Falha ao excluir script"),

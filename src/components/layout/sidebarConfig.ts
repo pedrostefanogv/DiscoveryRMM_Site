@@ -424,6 +424,12 @@ export const SIDEBAR_GROUPS: SidebarGroup[] = [
             anyOfPermissions: ['settings.*', 'settings.read', 'admin.*'],
           },
           {
+            to: '/settings/email',
+            label: 'E-mail / SMTP',
+            anyOfPermissions: ['settings.*', 'settings.read', 'admin.*'],
+            keywords: ['smtp', 'email', 'envio', 'autoconfig', 'spf', 'dkim'],
+          },
+          {
             to: '/settings/custom-fields',
             label: 'Campos Personalizados',
             anyOfPermissions: ['settings.*', 'settings.read', 'admin.*'],

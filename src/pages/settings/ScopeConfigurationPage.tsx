@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 import { ApiError } from "@/api";
 import type { ConfigurationValue, ResolvedConfiguration } from "@/api";
+import { EmailSettingsCard } from "@/components/configuration/EmailSettingsCard";
 import {
   BackgroundProcessingCard,
   ConfigurationFieldEditor,
@@ -117,6 +118,53 @@ function normalizeRemoteConsentTextPayloads(
     if (typeof value === "string" && value.trim().length === 0) {
       payload[key] = null;
     }
+  }
+}
+
+/**
+ * Card de e-mail em modo herdável.
+ *
+ * O blob (emailSettingsJson) e os escalares (EmailEnabled, EmailTestModeEnabled,
+ * EmailTestRecipients, EmailDefaultFromAddress, EmailRateLimitPerMinute,
+ * EmailAllowInsecureTransport) chegam das colunas próprias; como o DTO
+ * compartilhado ainda não as declara, a leitura passa por um acessor largo.
+ * `null` significa herdar o nível acima — é exatamente o que o card grava
+ * quando o "Herdar" fica marcado.
+ */
+interface InheritableEmailScalars {
+  enabled: boolean | null;
+  testModeEnabled: boolean | null;
+  testRecipients: string | null;
+  defaultFromAddress: string | null;
+  rateLimitPerMinute: number | null;
+  allowInsecureTransport: boolean | null;
+}
+
+function readEmailScalars(source: unknown): InheritableEmailScalars {
+  const raw = (source ?? {}) as Record<string, unknown>;
+  return {
+    enabled: typeof raw.emailEnabled === "boolean" ? raw.emailEnabled : null,
+    testModeEnabled: typeof raw.emailTestModeEnabled === "boolean" ? raw.emailTestModeEnabled : null,
+    testRecipients: typeof raw.emailTestRecipients === "string" ? raw.emailTestRecipients : null,
+    defaultFromAddress:
+      typeof raw.emailDefaultFromAddress === "string" ? raw.emailDefaultFromAddress : null,
+    rateLimitPerMinute:
+      typeof raw.emailRateLimitPerMinute === "number" ? raw.emailRateLimitPerMinute : null,
+    allowInsecureTransport:
+      typeof raw.emailAllowInsecureTransport === "boolean"
+        ? raw.emailAllowInsecureTransport
+        : null,
+  };
+}
+
+function readEmailSettingsJson(source: unknown): Record<string, unknown> | null {
+  const raw = (source ?? {}) as Record<string, unknown>;
+  const value = raw.emailSettingsJson;
+  if (typeof value !== "string" || !value) return null;
+  try {
+    return JSON.parse(value) as Record<string, unknown>;
+  } catch {
+    return null;
   }
 }
 
@@ -789,6 +837,42 @@ function ClientScopePanel({
               <div className="space-y-4">{advancedFields.map(renderFieldEditor)}</div>
             </ConfigurationSectionCard>
           )}
+
+          <ConfigurationSectionCard
+            title="E-mail (SMTP)"
+            subtitle="Sobrescreva host, credenciais e modo de teste apenas neste cliente; o restante herda do servidor."
+            icon={<Icon name="send" className="h-4 w-4" />}
+            iconClassName={tintedIcon.purple}
+          >
+            <EmailSettingsCard
+              mode="client"
+              origin="Client"
+              clientId={clientId}
+              settings={readEmailSettingsJson(localQuery.data)}
+              scalars={readEmailScalars(localQuery.data) as never}
+              inherited={readEmailSettingsJson(effectiveQuery.data)}
+              effectiveScalars={readEmailScalars(effectiveQuery.data) as never}
+              passwordConfigured={Boolean((localQuery.data as Record<string, unknown> | undefined)?.emailPasswordConfigured)}
+              usernameConfigured={Boolean((localQuery.data as Record<string, unknown> | undefined)?.emailUsernameConfigured)}
+              saving={patchMutation.isPending}
+              onSave={async ({ emailSettingsJson, scalars }) => {
+                const partial = scalars ?? {};
+                await patchMutation.mutateAsync({
+                  clientId,
+                  payload: {
+                    emailSettingsJson,
+                    EmailEnabled: partial.enabled,
+                    EmailTestModeEnabled: partial.testModeEnabled,
+                    EmailTestRecipients: partial.testRecipients,
+                    EmailDefaultFromAddress: partial.defaultFromAddress,
+                    EmailRateLimitPerMinute: partial.rateLimitPerMinute,
+                    EmailAllowInsecureTransport: partial.allowInsecureTransport,
+                  } as never,
+                });
+                await localQuery.refetch();
+              }}
+            />
+          </ConfigurationSectionCard>
         </>
       )}
     </div>
@@ -1304,6 +1388,42 @@ function SiteScopePanel({
               <div className="space-y-4">{advancedFields.map(renderFieldEditor)}</div>
             </ConfigurationSectionCard>
           )}
+
+          <ConfigurationSectionCard
+            title="E-mail (SMTP)"
+            subtitle="Sobrescreva host, credenciais e modo de teste apenas neste site; o restante herda do cliente e do servidor."
+            icon={<Icon name="send" className="h-4 w-4" />}
+            iconClassName={tintedIcon.purple}
+          >
+            <EmailSettingsCard
+              mode="site"
+              origin="Site"
+              siteId={siteId}
+              settings={readEmailSettingsJson(localSiteQuery.data)}
+              scalars={readEmailScalars(localSiteQuery.data) as never}
+              inherited={readEmailSettingsJson(effectiveSiteQuery.data)}
+              effectiveScalars={readEmailScalars(effectiveSiteQuery.data) as never}
+              passwordConfigured={Boolean((localSiteQuery.data as Record<string, unknown> | undefined)?.emailPasswordConfigured)}
+              usernameConfigured={Boolean((localSiteQuery.data as Record<string, unknown> | undefined)?.emailUsernameConfigured)}
+              saving={patchMutation.isPending}
+              onSave={async ({ emailSettingsJson, scalars }) => {
+                const partial = scalars ?? {};
+                await patchMutation.mutateAsync({
+                  siteId,
+                  payload: {
+                    emailSettingsJson,
+                    EmailEnabled: partial.enabled,
+                    EmailTestModeEnabled: partial.testModeEnabled,
+                    EmailTestRecipients: partial.testRecipients,
+                    EmailDefaultFromAddress: partial.defaultFromAddress,
+                    EmailRateLimitPerMinute: partial.rateLimitPerMinute,
+                    EmailAllowInsecureTransport: partial.allowInsecureTransport,
+                  } as never,
+                });
+                await localSiteQuery.refetch();
+              }}
+            />
+          </ConfigurationSectionCard>
         </>
       )}
     </div>

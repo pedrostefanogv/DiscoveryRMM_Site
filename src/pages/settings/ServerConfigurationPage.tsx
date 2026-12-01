@@ -38,8 +38,10 @@ import {
 import {
   beginObjectStorageCorsProbe,
   cleanupObjectStorageCorsProbe,
+  parseEmailSettings,
   type ObjectStorageDraftPayload,
 } from "@/services/configurationApi";
+import { EmailSettingsCard } from "@/components/configuration/EmailSettingsCard";
 import {
   buildServerDraft,
   formatFieldValue,
@@ -107,6 +109,7 @@ type SectionKey =
   | "storage"
   | "nats"
   | "attachments"
+  | "email"
   | "advanced";
 
 const SERVER_SECTION_ENTRIES: { key: SectionKey; label: string; keywords: string }[] = [
@@ -119,6 +122,7 @@ const SERVER_SECTION_ENTRIES: { key: SectionKey; label: string; keywords: string
   { key: "storage", label: "Object storage", keywords: "s3 minio rustfs bucket endpoint cors credenciais" },
   { key: "nats", label: "NATS", keywords: "realtime wss jwt broker host" },
   { key: "attachments", label: "Anexos", keywords: "upload mime tamanho mb gb ttl" },
+  { key: "email", label: "E-mail (SMTP)", keywords: "smtp email envio autoconfig spf dkim dmarc teste" },
   { key: "advanced", label: "Avançado", keywords: "ia background processing locks bloqueados auto update" },
 ];
 
@@ -176,6 +180,7 @@ export default function ServerConfigurationPage() {
     storage: true,
     nats: false,
     attachments: true,
+    email: false,
     advanced: true,
   });
   const [natsTestResult, setNatsTestResult] = useState<{
@@ -601,6 +606,56 @@ export default function ServerConfigurationPage() {
     }
   };
 
+  /**
+   * Campos escalares de e-mail do servidor (colunas próprias, fora do JSONB).
+   * O card grava o blob emailSettingsJson + estes escalares no mesmo PATCH.
+   */
+  // O tipo ServerConfiguration ainda não declara as colunas de e-mail (chegam
+  // com a migration M309 / M5); ler por um acessor largo evita tipar o payload
+  // do PATCH como `never` e mantém o fallback seguro enquanto a API não sobe.
+  const serverRaw = (serverQuery.data ?? {}) as unknown as Record<string, unknown>;
+  const emailScalars = {
+    enabled: typeof serverRaw.emailEnabled === "boolean" ? serverRaw.emailEnabled : false,
+    testModeEnabled:
+      typeof serverRaw.emailTestModeEnabled === "boolean" ? serverRaw.emailTestModeEnabled : true,
+    testRecipients:
+      typeof serverRaw.emailTestRecipients === "string" ? serverRaw.emailTestRecipients : "",
+    defaultFromAddress:
+      typeof serverRaw.emailDefaultFromAddress === "string"
+        ? serverRaw.emailDefaultFromAddress
+        : "",
+    rateLimitPerMinute:
+      typeof serverRaw.emailRateLimitPerMinute === "number" ? serverRaw.emailRateLimitPerMinute : 30,
+    allowInsecureTransport:
+      typeof serverRaw.emailAllowInsecureTransport === "boolean"
+        ? serverRaw.emailAllowInsecureTransport
+        : false,
+  };
+
+  const saveEmailSettings = async (payload: {
+    emailSettingsJson: string;
+    scalars?: Record<string, unknown>;
+  }) => {
+    const partial = (payload.scalars ?? {}) as Record<string, unknown>;
+    const pick = <T,>(key: string, fallback: T): T =>
+      (partial[key] !== undefined ? partial[key] : fallback) as T;
+
+    await patchMutation.mutateAsync({
+      emailSettingsJson: payload.emailSettingsJson,
+      EmailEnabled: pick("enabled", emailScalars.enabled),
+      EmailTestModeEnabled: pick("testModeEnabled", emailScalars.testModeEnabled),
+      EmailTestRecipients: pick("testRecipients", emailScalars.testRecipients),
+      EmailDefaultFromAddress: pick("defaultFromAddress", emailScalars.defaultFromAddress),
+      EmailRateLimitPerMinute: pick("rateLimitPerMinute", emailScalars.rateLimitPerMinute),
+      EmailAllowInsecureTransport: pick(
+        "allowInsecureTransport",
+        emailScalars.allowInsecureTransport,
+      ),
+    } as never);
+    clearPending(["emailSettingsJson"]);
+    serverQuery.refetch();
+  };
+
   const testNatsConnection = async () => {
     setNatsTestResult(null);
     const externalHost = String(getValues("values.natsServerHostExternal" as never) ?? "").trim();
@@ -684,6 +739,9 @@ export default function ServerConfigurationPage() {
       storage: serverEditableFields.filter((f) => f.group === "storage").map((f) => f.key),
       nats: serverEditableFields.filter((f) => f.group === "nats").map((f) => f.key),
       attachments: [] as string[],
+      // O card de e-mail grava o blob + escalares por conta própria; a seção não
+      // participa do contador de pendências dos campos genéricos.
+      email: [] as string[],
       advanced: serverEditableFields
         .filter((f) => f.group !== "features" && f.group !== "policy" && f.group !== "remoteAccess" && f.group !== "agent" && f.group !== "storage" && f.group !== "nats")
         .map((f) => f.key),
@@ -693,7 +751,7 @@ export default function ServerConfigurationPage() {
 
   const pendingCountBySection = useMemo(() => {
     const counts: Record<SectionKey, number> = {
-      features: 0, policy: 0, maintenance: 0, mcp: 0, remoteAccess: 0, agent: 0, storage: 0, nats: 0, attachments: 0, advanced: 0,
+      features: 0, policy: 0, maintenance: 0, mcp: 0, remoteAccess: 0, agent: 0, storage: 0, nats: 0, attachments: 0, email: 0, advanced: 0,
     };
     for (const section of Object.keys(sectionFieldKeys) as SectionKey[]) {
       counts[section] = sectionFieldKeys[section].filter((key) => pendingKeys.has(key)).length;
@@ -758,7 +816,7 @@ export default function ServerConfigurationPage() {
     setCollapsedSections({
       features: next, policy: next, maintenance: next, mcp: next,
       remoteAccess: next, agent: next, storage: next, nats: next,
-      attachments: next, advanced: next,
+      attachments: next, email: next, advanced: next,
     });
   };
 
@@ -1962,6 +2020,26 @@ export default function ServerConfigurationPage() {
           collapsed={collapsedSections.attachments}
           onToggleCollapse={() => toggleSection("attachments")}
         />
+        </div>
+
+        {/* E-mail (SMTP) */}
+        <div id="server-config-email" className={`scroll-mt-36 ${isSectionVisible("email") ? "" : "hidden"}`}>
+          {!collapsedSections.email && (
+            <EmailSettingsCard
+              mode="server"
+              origin="Server"
+              settings={parseEmailSettings(
+                typeof serverRaw.emailSettingsJson === "string" ? serverRaw.emailSettingsJson : null,
+              )}
+              scalars={emailScalars}
+              passwordConfigured={Boolean(serverRaw.emailPasswordConfigured)}
+              usernameConfigured={Boolean(serverRaw.emailUsernameConfigured)}
+              saving={patchMutation.isPending}
+              onSave={async (payload) => {
+                await saveEmailSettings(payload);
+              }}
+            />
+          )}
         </div>
 
         {/* Configurações avançadas */}

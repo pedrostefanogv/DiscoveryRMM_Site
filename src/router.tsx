@@ -66,6 +66,7 @@ const ClientConfigurationPage = lazy(() => import('@/pages/settings/ClientConfig
 const SiteConfigurationPage = lazy(() => import('@/pages/settings/SiteConfigurationPage'));
 const EffectiveConfigurationPage = lazy(() => import('@/pages/settings/EffectiveConfigurationPage'));
 const RemoteAccessSettingsPage = lazy(() => import('@/pages/settings/RemoteAccessSettingsPage'));
+const EmailSettingsPage = lazy(() => import('@/pages/settings/EmailSettingsPage'));
 const ConfigurationAudit = lazy(() => import('@/pages/settings/ConfigurationAudit'));
 const AgentLabelsSettings = lazy(() => import('@/pages/settings/AgentLabelsSettings'));
 const AgentUpdatesPage = lazy(() => import('@/pages/settings/AgentUpdatesPage'));
@@ -712,6 +713,14 @@ export const routes: RouteObject[] = [
         element: (
           <PermissionGate anyOf={['settings.*', 'settings.read', 'admin.*', 'identity.*']}>
             <LazyPage><RemoteAccessSettingsPage /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'settings/email',
+        element: (
+          <PermissionGate anyOf={['settings.*', 'settings.read', 'admin.*']}>
+            <LazyPage><EmailSettingsPage /></LazyPage>
           </PermissionGate>
         ),
       },

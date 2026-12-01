@@ -15,6 +15,24 @@ export function scriptTypeLabel(value: unknown): string {
   return String(value ?? "-");
 }
 
+export function normalizeScriptTypeNumber(value: unknown): AutomationScriptType {
+  if (typeof value === "number" && value in AutomationScriptType) {
+    return value as AutomationScriptType;
+  }
+  const text = String(value ?? "").trim();
+  const numeric = Number(text);
+  if (text !== "" && !Number.isNaN(numeric) && numeric in AutomationScriptType) {
+    return numeric as AutomationScriptType;
+  }
+  const named = Object.entries(AutomationScriptType).find(
+    ([name]) => name.toLowerCase() === text.toLowerCase(),
+  );
+  if (named && typeof named[1] === "number") {
+    return named[1] as AutomationScriptType;
+  }
+  return AutomationScriptType.Custom;
+}
+
 /** Rótulo em pt-BR do tipo de evento da auditoria do script. */
 export function scriptChangeTypeLabel(value: unknown): string {
   switch (String(value)) {

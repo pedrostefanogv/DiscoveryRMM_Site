@@ -1,5 +1,11 @@
 import { API_BASE_URL, API_VERSION_PREFIX } from "./client";
-import { putBlobWithProgress, type ManagedFileSummaryDto, type MultipartPartState } from "./files";
+import {
+  normalizePasscodeMode,
+  putBlobWithProgress,
+  type FileLinkPasscodeMode,
+  type ManagedFileSummaryDto,
+  type MultipartPartState,
+} from "./files";
 
 const PUBLIC_BASE = `${API_BASE_URL}${API_VERSION_PREFIX}/public`;
 
@@ -48,6 +54,9 @@ export interface PublicShareInfoDto {
   downloadCount: number;
   files: ManagedFileSummaryDto[];
   folderPath?: string | null;
+  isDisabled?: boolean;
+  passcodeMode?: FileLinkPasscodeMode;
+  hasRecipientEmail?: boolean;
 }
 
 export interface PublicUploadInfoDto {
@@ -72,6 +81,17 @@ export interface PublicUploadInfoDto {
   remainingBytes: number;
   allowedExtensions: string[];
   allowedMimeTypes: string[];
+  isDisabled?: boolean;
+  passcodeMode?: FileLinkPasscodeMode;
+  hasRecipientEmail?: boolean;
+}
+
+export interface RequestLinkOtpResponse {
+  sent: boolean;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+  message?: string | null;
+  error?: string | null;
 }
 
 export interface PresignedDownloadResponse {
@@ -126,17 +146,29 @@ export function getZeroTouchDownloadUrl(): string {
   return `${PUBLIC_BASE}/downloads/zerotouch`;
 }
 
-export function getPublicShareInfo(shortCode: string, sessionToken?: string | null): Promise<PublicShareInfoDto> {
-  return publicFetch<PublicShareInfoDto>(`/downloads/share/${encodeURIComponent(shortCode)}`, undefined, sessionToken);
+export async function getPublicShareInfo(shortCode: string, sessionToken?: string | null): Promise<PublicShareInfoDto> {
+  const info = await publicFetch<PublicShareInfoDto>(`/downloads/share/${encodeURIComponent(shortCode)}`, undefined, sessionToken);
+  return {
+    ...info,
+    passcodeMode: normalizePasscodeMode(info.passcodeMode),
+  };
+}
+
+export function requestPublicShareOtp(shortCode: string, email: string): Promise<RequestLinkOtpResponse> {
+  return publicFetch<RequestLinkOtpResponse>(`/downloads/share/${encodeURIComponent(shortCode)}/request-otp`, {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
 }
 
 export function verifyPublicSharePasscode(
   shortCode: string,
   passcode: string,
+  email?: string,
 ): Promise<{ valid: boolean; sessionToken?: string | null; expiresAtUtc?: string | null; error?: string | null }> {
   return publicFetch(`/downloads/share/${encodeURIComponent(shortCode)}/verify`, {
     method: "POST",
-    body: JSON.stringify({ passcode }),
+    body: JSON.stringify({ passcode, email: email || null }),
   });
 }
 
@@ -152,17 +184,29 @@ export function downloadPublicShareFile(
   );
 }
 
-export function getPublicUploadInfo(shortCode: string, sessionToken?: string | null): Promise<PublicUploadInfoDto> {
-  return publicFetch<PublicUploadInfoDto>(`/uploads/${encodeURIComponent(shortCode)}`, undefined, sessionToken);
+export async function getPublicUploadInfo(shortCode: string, sessionToken?: string | null): Promise<PublicUploadInfoDto> {
+  const info = await publicFetch<PublicUploadInfoDto>(`/uploads/${encodeURIComponent(shortCode)}`, undefined, sessionToken);
+  return {
+    ...info,
+    passcodeMode: normalizePasscodeMode(info.passcodeMode),
+  };
+}
+
+export function requestPublicUploadOtp(shortCode: string, email: string): Promise<RequestLinkOtpResponse> {
+  return publicFetch<RequestLinkOtpResponse>(`/uploads/${encodeURIComponent(shortCode)}/request-otp`, {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
 }
 
 export function verifyPublicUploadPasscode(
   shortCode: string,
   passcode: string,
+  email?: string,
 ): Promise<{ valid: boolean; sessionToken?: string | null; expiresAtUtc?: string | null; error?: string | null }> {
   return publicFetch(`/uploads/${encodeURIComponent(shortCode)}/verify`, {
     method: "POST",
-    body: JSON.stringify({ passcode }),
+    body: JSON.stringify({ passcode, email: email || null }),
   });
 }
 

@@ -20,11 +20,16 @@ import type {
   AutomationTaskExecution,
   AutomationTaskTargetPreviewPage,
   AgentAutomationPolicyPreview,
+  AvailableScriptCustomField,
   CreateAutomationScriptRequest,
   CreateAutomationTaskRequest,
   CursorPageDto,
   AutomationScriptSummary,
   AutomationTaskSummary,
+  ScriptExecutionHistoryItem,
+  TestAutomationScriptDispatch,
+  TestAutomationScriptRequest,
+  TestAutomationScriptResult,
   UpdateAutomationScriptRequest,
   UpdateAutomationTaskRequest,
 } from "./types";
@@ -139,6 +144,24 @@ export const automationApi = {
   getScriptAudit: (id: string, limit = 50) =>
     api.get<AutomationScriptAudit[]>(`${SCRIPTS_BASE}/${id}/audit`, { limit }),
 
+  getAvailableScriptCustomFields: (scriptId?: string) =>
+    api.get<AvailableScriptCustomField[]>(
+      `${SCRIPTS_BASE}/available-custom-fields`,
+      scriptId ? { scriptId } : undefined,
+    ),
+
+  getScriptExecutions: (id: string, limit = 50) =>
+    api.get<ScriptExecutionHistoryItem[]>(`${SCRIPTS_BASE}/${id}/executions`, { limit }),
+
+  testScript: (data: TestAutomationScriptRequest) =>
+    api.post<TestAutomationScriptDispatch>(`${SCRIPTS_BASE}/test`, data),
+
+  getScriptTestResult: (commandId: string, scriptId?: string) =>
+    api.get<TestAutomationScriptResult>(
+      `${SCRIPTS_BASE}/test/${commandId}`,
+      scriptId ? { scriptId } : undefined,
+    ),
+
   listTasks: (params: ListAutomationTasksParams = {}) =>
     api.get<CursorPageDto<AutomationTaskSummary>>(
       TASKS_BASE,
@@ -198,10 +221,15 @@ export const automationApi = {
       correlationInit(correlationId),
     ),
 
-  runScriptNow: (agentId: string, scriptId: string, correlationId?: string) =>
+  runScriptNow: (
+    agentId: string,
+    scriptId: string,
+    correlationId?: string,
+    parameters?: Record<string, unknown>,
+  ) =>
     api.post<AutomationRunNowScriptResponse>(
       `${AGENTS_BASE}/${agentId}/automation/scripts/${scriptId}/run-now`,
-      undefined,
+      parameters ? { parameters } : undefined,
       correlationInit(correlationId),
     ),
 
@@ -231,10 +259,11 @@ export const automationApi = {
     scope: AutomationScopeTarget,
     scriptId: string,
     correlationId?: string,
+    parameters?: Record<string, unknown>,
   ) =>
     api.post<AutomationScopeDispatchResult>(
       `${scopeBase(scope)}/scripts/${scriptId}/run-now`,
-      undefined,
+      parameters ? { parameters } : undefined,
       correlationInit(correlationId),
     ),
 

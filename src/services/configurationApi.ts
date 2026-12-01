@@ -53,11 +53,47 @@ export type SiteConfigurationPayload = Partial<
 
 export type ConfigurationEntityType = "Server" | "Client" | "Site";
 
+/**
+ * Campos ESCALARES de e-mail/SMTP. Vivem em colunas próprias (não no JSONB) e,
+ * em Cliente/Site, são anuláveis: `null` significa "herda do nível acima".
+ * Espelham o catálogo do contrato congelado (PLANO_EMAIL_SMTP_CONTRATO.md §3).
+ */
+export interface EmailConfigurationFields {
+  EmailEnabled?: boolean | null;
+  EmailTestModeEnabled?: boolean | null;
+  EmailTestRecipients?: string | null;
+  EmailDefaultFromAddress?: string | null;
+  EmailRateLimitPerMinute?: number | null;
+  EmailAllowInsecureTransport?: boolean | null;
+  /** BLOB herdável serializado (mesmo caminho de AIIntegrationSettingsJson). */
+  emailSettingsJson?: string | null;
+}
+
+export type ServerEmailConfigurationPayload = EmailConfigurationFields &
+  Pick<ServerConfigurationPayload, never> &
+  Record<string, unknown>;
+
+export type ClientEmailConfigurationPayload = EmailConfigurationFields &
+  Record<string, unknown>;
+
+export type SiteEmailConfigurationPayload = EmailConfigurationFields &
+  Record<string, unknown>;
+
 const CANONICAL_CONFIGURATION_FIELDS: Record<string, string> = {
   // Aceita aliases legados e normaliza para o formato camelCase do contrato atual.
   aiIntegrationSettingsJson: "aiIntegrationSettingsJson",
   AiIntegrationSettingsJson: "aiIntegrationSettingsJson",
   AIIntegrationSettingsJson: "aiIntegrationSettingsJson",
+  // E-mail/SMTP: os campos escalares do contrato (EmailEnabled,
+  // EmailTestModeEnabled, EmailTestRecipients, EmailDefaultFromAddress,
+  // EmailRateLimitPerMinute, EmailAllowInsecureTransport) ficam FORA do JSONB —
+  // moram em colunas próprias para poderem ser herdados/lockados campo a campo
+  // pelo console. O blob `emailSettingsJson` segue o caminho do
+  // AIIntegrationSettingsJson e por isso também aceita os aliases usados pelo
+  // backend (PascalCase / caixa alta).
+  EmailSettingsJson: "emailSettingsJson",
+  EMailSettingsJson: "emailSettingsJson",
+  emailSettingsJson: "emailSettingsJson",
 };
 
 function toCanonicalConfigurationFieldName(fieldName: string): string {
@@ -155,6 +191,28 @@ export function parseBrandingSettings(
   return parseJsonObject<BrandingSettings>(jsonValue);
 }
 
+/**
+ * Lê o blob de configuração de e-mail.
+ *
+ * Diferente de parseAIIntegrationSettings, aqui NÃO há sanitização a fazer: o
+ * contrato manda os segredos (password/apiToken) para colunas cifradas FORA do
+ * JSONB justamente para que este blob nunca os carregue. Ainda assim, o valor
+ * recebido é copiado antes de mexer, para nunca mutar o objeto do cache.
+ */
+export function parseEmailSettings<T extends Record<string, unknown> = Record<string, unknown>>(
+  jsonValue: string | null | undefined,
+): T | null {
+  const parsed = parseJsonObject<T>(jsonValue);
+  return parsed ? { ...parsed } : null;
+}
+
+/** Serializa o blob de e-mail; usa "{}" quando vazio, como stringifyConfigurationJson. */
+export function stringifyEmailSettings(
+  value: Record<string, unknown> | null | undefined,
+): string {
+  return stringifyConfigurationJson(value);
+}
+
 export function stringifyConfigurationJson(
   value: Record<string, unknown> | null | undefined,
 ): string {
@@ -174,6 +232,45 @@ export function patchServerConfig(partialPayload: ServerConfigurationPayload) {
     `${CONFIG_BASE}/server`,
     toCanonicalConfigurationPayload(partialPayload as Record<string, unknown>),
   );
+}
+
+/**
+ * Normaliza os campos escalares de e-mail para o PATCH.
+ *
+ * Regra do envelope: `undefined` NÃO entra no corpo (não mexe no campo) e
+ * `null` entra explícito (serve para "usar o padrão do nível acima" em
+ * Cliente/Site). Chaves com `undefined` são removidas aqui para que o
+ * JSON.stringify não as descarte silenciosamente no meio de um payload misto —
+ * o servidor precisa distinguir "não informado" de "limpar".
+ */
+function toEmailConfigurationPayload(
+  fields: EmailConfigurationFields,
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined) {
+      payload[key] = value;
+    }
+  }
+  return toCanonicalConfigurationPayload(payload);
+}
+
+export function buildServerEmailPayload(
+  fields: EmailConfigurationFields,
+): ServerConfigurationPayload {
+  return toEmailConfigurationPayload(fields) as ServerConfigurationPayload;
+}
+
+export function buildClientEmailPayload(
+  fields: EmailConfigurationFields,
+): ClientConfigurationPayload {
+  return toEmailConfigurationPayload(fields) as ClientConfigurationPayload;
+}
+
+export function buildSiteEmailPayload(
+  fields: EmailConfigurationFields,
+): SiteConfigurationPayload {
+  return toEmailConfigurationPayload(fields) as SiteConfigurationPayload;
 }
 
 export function patchServerNatsConfig(payload: NatsSettingsRequest) {
