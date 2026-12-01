@@ -98,6 +98,7 @@ export default function EmailSettingsPage() {
         <EmailSettingsCard
           mode="server"
           origin="Server"
+          hideHeader
           settings={settings}
           scalars={scalars}
           passwordConfigured={Boolean(config?.emailPasswordConfigured)}
@@ -107,20 +108,13 @@ export default function EmailSettingsPage() {
         />
       )}
 
-      <Card>
-        <CardHeader
-          title="Herança por cliente e site"
-          subtitle="Os níveis Cliente e Site sobrescrevem apenas o que precisam; o resto herda desta tela."
-        />
-        <p className="text-xs text-muted">
-          Use{" "}
-          <Link to="/settings/scope" className="text-primary hover:underline">
-            Configurações → Escopo (Cliente / Site)
-          </Link>{" "}
-          para ajustar host, credenciais e modo de teste por cliente ou site. Campo deixado como
-          "Herdar" grava null e continua usando o valor do nível acima.
-        </p>
-      </Card>
+      <p className="text-xs text-muted">
+        Os níveis Cliente e Site herdam esta configuração e sobrescrevem apenas o que precisam em{" "}
+        <Link to="/settings/scope" className="text-primary hover:underline">
+          Configurações → Escopo (Cliente / Site)
+        </Link>
+        .
+      </p>
     </div>
   );
 }

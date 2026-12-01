@@ -62,6 +62,10 @@ export interface EmailSettingsCardProps {
   usernameConfigured?: boolean;
   canManage?: boolean;
   saving?: boolean;
+  /** Omite o CardHeader interno quando a página já exibe um cabeçalho próprio. */
+  hideHeader?: boolean;
+  /** Renderiza sem o invólucro `<Card>` quando embutido em outro container de card. */
+  bare?: boolean;
   /**
    * Persiste o formulário. Recebe o blob serializado + os escalares, com
    * `undefined` = não mexer e `null` = voltar a herdar.
@@ -157,7 +161,10 @@ function ToggleSwitch({
       aria-label={label}
       disabled={disabled}
       onClick={onToggle}
-      className={"relative h-5 w-9 shrink-0 rounded-full transition-colors " + (checked ? "bg-sky-500" : "bg-muted")}
+      className={
+        "relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 " +
+        (checked ? "bg-sky-500" : "bg-muted")
+      }
     >
       <span
         className={
@@ -191,6 +198,8 @@ export function EmailSettingsCard({
   usernameConfigured = false,
   canManage = true,
   saving = false,
+  hideHeader = false,
+  bare = false,
   onSave,
 }: EmailSettingsCardProps) {
   const isInheritable = mode !== "server";
@@ -212,7 +221,6 @@ export function EmailSettingsCard({
   const [rateLimitPerMinute, setRateLimitPerMinute] = useState(30);
   const [allowInsecureTransport, setAllowInsecureTransport] = useState(false);
 
-  const [operatorEmail, setOperatorEmail] = useState("");
   const [detecting, setDetecting] = useState(false);
   const [autoconfig, setAutoconfig] = useState<EmailAutoconfigResult | null>(null);
 
@@ -318,9 +326,15 @@ export function EmailSettingsCard({
   }
 
   async function handleAutoconfig() {
-    const email = (operatorEmail || username || fromAddress).trim();
+    const trimmedUser = username.trim();
+    const trimmedFrom = fromAddress.trim();
+    const email = trimmedUser.includes("@")
+      ? trimmedUser
+      : trimmedFrom.includes("@")
+        ? trimmedFrom
+        : trimmedUser || trimmedFrom;
     if (!email) {
-      toast.error("Informe o e-mail do operador para detectar automaticamente.");
+      toast.error("Informe o e-mail em Usuário ou Remetente para detectar automaticamente.");
       return;
     }
 
@@ -452,6 +466,18 @@ export function EmailSettingsCard({
     });
   }
 
+  function setOverride(key: keyof EmailScalarValues, active: boolean) {
+    if (!isInheritable) return;
+    setOverrides((current) => {
+      const has = current.has(key);
+      if (has === active) return current;
+      const next = new Set(current);
+      if (active) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }
+
   /** Em modo herdável: sem override marcado, o campo grava null (herda). */
   function scalarFor<T>(key: keyof EmailScalarValues, value: T): T | null {
     if (!isInheritable) return value;
@@ -531,44 +557,59 @@ export function EmailSettingsCard({
     if (!isInheritable) return "";
     const value = effective?.[key];
     if (value === null || value === undefined || value === "") return "";
-    return "Efetivo (herdado): " + String(value);
+    const formatted = value === true ? "Sim" : value === false ? "Não" : String(value);
+    return "Efetivo (herdado): " + formatted;
   }
 
+  const Wrapper = bare ? "div" : Card;
+
   return (
-    <Card id="email-settings-card">
-      <CardHeader
-        title={mode === "server" ? "E-mail (SMTP)" : "E-mail (SMTP) — " + origin}
-        subtitle="Envio transacional de e-mail pelos chamados e alertas. Host, credenciais e modo de teste são herdados do nível acima quando não sobrescritos."
-        action={
-          <Badge color={origin === "Site" ? "accent" : origin === "Client" ? "warning" : "primary"}>
-            Origem: {origin}
-          </Badge>
-        }
-      />
+    <Wrapper id="email-settings-card">
+      {!hideHeader && (
+        <CardHeader
+          title={mode === "server" ? "E-mail (SMTP)" : "E-mail (SMTP) — " + origin}
+          subtitle="Envio transacional de e-mail pelos chamados e alertas. Host, credenciais e modo de teste são herdados do nível acima quando não sobrescritos."
+          action={
+            <Badge color={origin === "Site" ? "accent" : origin === "Client" ? "warning" : "primary"}>
+              Origem: {origin}
+            </Badge>
+          }
+        />
+      )}
 
       <div className="space-y-5">
-        {/* Barra de status resumida */}
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-light px-3 py-2 text-xs">
-          <Badge color={enabled ? "success" : "slate"}>
-            {enabled ? "Envio ativo" : "Envio desligado"}
-          </Badge>
-          <Badge color={testModeEnabled ? "warning" : "primary"}>
-            {testModeEnabled ? "Modo de teste" : "Produção"}
-          </Badge>
-          <Badge color={storedPassword ? "success" : "slate"}>
-            {storedPassword ? "Senha salva" : "Sem senha"}
-          </Badge>
-          {host.trim() ? (
-            <span className="ml-auto font-mono text-[11px] text-muted">
-              {host.trim()}:{Number.isFinite(port) && port > 0 ? port : 587}
-            </span>
-          ) : null}
-        </div>
-
-        {/* Habilitar */}
-        <div className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface-light p-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">Habilitar envio de e-mail</p>
+      <form
+        className="space-y-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void handleSave();
+        }}
+      >
+        {/* Barra unificada: ativação + badges de estado */}
+        <div className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface-light p-3.5">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-medium text-foreground">Habilitar envio de e-mail</p>
+              <Badge color={enabled ? "success" : "slate"}>
+                {enabled ? "Envio ativo" : "Envio desligado"}
+              </Badge>
+              <Badge color={testModeEnabled ? "warning" : "primary"}>
+                {testModeEnabled ? "Modo de teste" : "Produção"}
+              </Badge>
+              <Badge color={storedPassword ? "success" : "slate"}>
+                {storedPassword ? "Senha salva" : "Sem senha"}
+              </Badge>
+              {hideHeader && (
+                <Badge color={origin === "Site" ? "accent" : origin === "Client" ? "warning" : "primary"}>
+                  Origem: {origin}
+                </Badge>
+              )}
+              {host.trim() ? (
+                <span className="font-mono text-[11px] text-muted">
+                  {host.trim()}:{Number.isFinite(port) && port > 0 ? port : 587}
+                </span>
+              ) : null}
+            </div>
             <p className="text-[11px] leading-snug text-muted">
               Desligado, nenhum e-mail sai por este nível — nem os de teste.
             </p>
@@ -576,7 +617,7 @@ export function EmailSettingsCard({
               <p className="text-[11px] text-muted">{effectiveLabel("enabled")}</p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {isInheritable && (
               <InheritableFieldToggle
                 checked={!overrides.has("enabled")}
@@ -593,30 +634,70 @@ export function EmailSettingsCard({
           </div>
         </div>
 
-        {/* Detecção automática */}
-        <section className="space-y-2 rounded-lg border border-border bg-surface-light p-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-            Detectar automaticamente
-          </p>
-          <p className="text-[11px] leading-snug text-muted">
-            Informe o e-mail do operador: consultamos DNS MX/SRV, autoconfig do Thunderbird e
-            Autodiscover da Microsoft para sugerir host, porta e segurança. Nenhuma credencial é
-            enviada durante a descoberta.
-          </p>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="flex-1">
+        {/* Servidor SMTP e credenciais */}
+        <fieldset className="space-y-3">
+          <legend className="text-xs font-semibold uppercase tracking-wider text-muted">
+            Servidor SMTP e credenciais
+          </legend>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              label="Usuário"
+              placeholder={storedUsername ? "•••••••• (configurado)" : "usuario@empresa.com.br"}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={username}
+              disabled={!canManage}
+              onChange={(event) => setUsername(event.target.value)}
+              hint={
+                inheritedHint("username") ||
+                (storedUsername && !username
+                  ? "Usuário já salvo no servidor; informe para substituir."
+                  : undefined)
+              }
+            />
+            <div className="relative">
               <Input
-                label="E-mail do operador"
-                type="email"
-                placeholder="operador@empresa.com.br"
-                value={operatorEmail}
-                disabled={!canManage || detecting}
-                onChange={(event) => setOperatorEmail(event.target.value)}
+                label="Senha"
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                // Write-only: o valor do servidor nunca é renderizado. O placeholder
+                // só sinaliza que já existe uma credencial gravada.
+                placeholder={storedPassword ? "•••••••• (inalterada)" : "Informe a senha"}
+                value={password}
+                disabled={!canManage}
+                className="pr-10"
+                onChange={(event) => setPassword(event.target.value)}
+                hint={
+                  storedPassword
+                    ? "Deixe em branco para manter a senha atual (o servidor nunca devolve o valor)."
+                    : undefined
+                }
               />
+              <button
+                type="button"
+                aria-pressed={showPassword}
+                aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-2.5 top-[31px] rounded p-1 text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <Icon name={showPassword ? "lock" : "visibility"} className="h-4 w-4" />
+              </button>
             </div>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface-light px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-[11px] leading-snug text-muted">
+              Detecte host, porta e segurança pelo domínio do e-mail informado em Usuário ou
+              Remetente (nenhuma credencial é enviada).
+            </p>
             <Button
               type="button"
               variant="secondary"
+              size="sm"
+              className="shrink-0"
               loading={detecting}
               disabled={!canManage || detecting}
               onClick={handleAutoconfig}
@@ -663,49 +744,63 @@ export function EmailSettingsCard({
               ) : null}
             </div>
           )}
-        </section>
 
-        {/* Servidor SMTP */}
-        <section className="space-y-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted">Servidor SMTP</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              label="Host"
-              placeholder="smtp.empresa.com.br"
-              value={host}
-              disabled={!canManage}
-              onChange={(event) => setHost(event.target.value)}
-              hint={inheritedHint("host") || undefined}
-            />
-            <Input
-              label="Porta"
-              type="number"
-              min={1}
-              max={65535}
-              value={String(port)}
-              disabled={!canManage}
-              onChange={(event) => setPort(Number(event.target.value))}
-            />
+          <div className="grid gap-3 sm:grid-cols-12">
+            <div className="sm:col-span-6">
+              <Input
+                label="Host"
+                placeholder="smtp.empresa.com.br"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={host}
+                disabled={!canManage}
+                onChange={(event) => setHost(event.target.value)}
+                hint={inheritedHint("host") || undefined}
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <Input
+                label="Porta"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={65535}
+                value={String(port)}
+                disabled={!canManage}
+                onChange={(event) => setPort(Number(event.target.value))}
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <Input
+                label="Timeout (s)"
+                type="number"
+                inputMode="numeric"
+                min={5}
+                max={120}
+                value={String(timeoutSeconds)}
+                disabled={!canManage}
+                onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
+              />
+            </div>
           </div>
 
-          <div className="space-y-1">
-            <Select
-              label="Segurança do transporte"
-              options={SECURITY_SELECT_OPTIONS}
-              value={security}
-              disabled={!canManage}
-              onChange={(event) => {
-                const next = event.target.value as EmailTransportSecurity;
-                setSecurity(next);
-                if (next === "SslOnConnect" && (port === 587 || port === 25)) {
-                  setPort(465);
-                } else if (next === "StartTls" && port === 465) {
-                  setPort(587);
-                }
-              }}
-            />
-            <p className="text-[11px] leading-snug text-muted">{describeEmailTransport(security)}</p>
-          </div>
+          <Select
+            label="Segurança do transporte"
+            options={SECURITY_SELECT_OPTIONS}
+            value={security}
+            disabled={!canManage}
+            hint={describeEmailTransport(security)}
+            onChange={(event) => {
+              const next = event.target.value as EmailTransportSecurity;
+              setSecurity(next);
+              if (next === "SslOnConnect" && (port === 587 || port === 25)) {
+                setPort(465);
+              } else if (next === "StartTls" && port === 465) {
+                setPort(587);
+              }
+            }}
+          />
 
           {insecureSelected && (
             <div className="space-y-2 rounded-lg border border-danger/40 bg-danger/10 p-3">
@@ -728,63 +823,28 @@ export function EmailSettingsCard({
               </label>
             </div>
           )}
+        </fieldset>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              label="Usuário"
-              placeholder={storedUsername ? "•••••••• (configurado)" : "usuario@empresa.com.br"}
-              autoComplete="off"
-              value={username}
-              disabled={!canManage}
-              onChange={(event) => setUsername(event.target.value)}
-              hint={
-                inheritedHint("username") ||
-                (storedUsername && !username
-                  ? "Usuário já salvo no servidor; informe para substituir."
-                  : undefined)
-              }
-            />
-            <div className="relative">
-              <Input
-                label="Senha"
-                type={showPassword ? "text" : "password"}
-                autoComplete="new-password"
-                // Write-only: o valor do servidor nunca é renderizado. O placeholder
-                // só sinaliza que já existe uma credencial gravada.
-                placeholder={storedPassword ? "•••••••• (inalterada)" : "Informe a senha"}
-                value={password}
-                disabled={!canManage}
-                onChange={(event) => setPassword(event.target.value)}
-                hint={
-                  storedPassword
-                    ? "Deixe em branco para manter a senha atual (o servidor nunca devolve o valor)."
-                    : undefined
-                }
-              />
-              <button
-                type="button"
-                aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2.5 top-[30px] rounded p-1 text-muted hover:text-foreground"
-                tabIndex={-1}
-              >
-                <Icon name={showPassword ? "lock" : "visibility"} className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* Remetente */}
-        <section className="space-y-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted">Remetente</p>
+        {/* Remetente e limites */}
+        <fieldset className="space-y-3">
+          <legend className="text-xs font-semibold uppercase tracking-wider text-muted">
+            Remetente e limites
+          </legend>
           <div className="grid gap-3 sm:grid-cols-2">
             <Input
               label="Remetente (from)"
               type="email"
               placeholder="suporte@empresa.com.br"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
               value={fromAddress}
               disabled={!canManage}
-              onChange={(event) => setFromAddress(event.target.value)}
+              onChange={(event) => {
+                const nextValue = event.target.value;
+                setFromAddress(nextValue);
+                setOverride("defaultFromAddress", nextValue.trim().length > 0);
+              }}
             />
             <Input
               label="Nome do remetente"
@@ -797,31 +857,42 @@ export function EmailSettingsCard({
               label="Responder para (reply-to)"
               type="email"
               placeholder="opcional@empresa.com.br"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
               value={replyTo}
               disabled={!canManage}
               onChange={(event) => setReplyTo(event.target.value)}
             />
             <Input
-              label="Timeout (s)"
+              label="Limite por minuto"
               type="number"
-              min={5}
-              max={120}
-              value={String(timeoutSeconds)}
+              inputMode="numeric"
+              min={1}
+              max={600}
+              value={String(rateLimitPerMinute)}
               disabled={!canManage}
-              onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
+              onChange={(event) => {
+                setRateLimitPerMinute(Number(event.target.value));
+                setOverride("rateLimitPerMinute", true);
+              }}
+              hint="Acima do limite, o envio é recusado (fail-closed)."
             />
           </div>
-        </section>
+        </fieldset>
 
         {/* Modo de teste */}
-        <section className="space-y-3 rounded-lg border border-warning/30 bg-warning/10 p-3">
+        <section
+          className={
+            "space-y-3 rounded-lg border p-3 " +
+            (testModeEnabled ? "border-warning/30 bg-warning/10" : "border-border bg-surface-light")
+          }
+        >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">Modo de teste</p>
               <p className="text-[11px] leading-snug text-muted">
-                Ligado, TODO e-mail é redirecionado para a lista de destinatários permitidos e sai
-                com [TESTE] no assunto. Nasce ligado: nada chega a um cliente real sem alguém
-                desligar de propósito.
+                Quando ativo, todo e-mail é redirecionado para a lista abaixo com [TESTE] no assunto.
               </p>
               {effectiveLabel("testModeEnabled") && (
                 <p className="text-[11px] text-muted">{effectiveLabel("testModeEnabled")}</p>
@@ -844,55 +915,62 @@ export function EmailSettingsCard({
             </div>
           </div>
 
-          <Input
-            label="Destinatários permitidos (separe por vírgula)"
-            placeholder="ti@empresa.com.br, qa@empresa.com.br"
-            value={testRecipients}
-            disabled={!canManage}
-            onChange={(event) => setTestRecipients(event.target.value)}
-            hint={
-              isInheritable
-                ? "Vazio herda a lista do nível acima."
-                : "Todo e-mail vai para esta lista e sai com [TESTE] no assunto."
-            }
-          />
+          {(testModeEnabled || (isInheritable && overrides.has("testRecipients"))) && (
+            <>
+              <Input
+                label="Destinatários permitidos (separe por vírgula)"
+                placeholder="ti@empresa.com.br, qa@empresa.com.br"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={testRecipients}
+                disabled={!canManage}
+                onChange={(event) => {
+                  const nextValue = event.target.value;
+                  setTestRecipients(nextValue);
+                  setOverride("testRecipients", nextValue.trim().length > 0);
+                }}
+                hint={isInheritable ? "Deixe vazio para herdar a lista do nível acima." : undefined}
+              />
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              label="Limite por minuto"
-              type="number"
-              min={1}
-              max={600}
-              value={String(rateLimitPerMinute)}
-              disabled={!canManage}
-              onChange={(event) => setRateLimitPerMinute(Number(event.target.value))}
-              hint="Rate limit fail-closed: acima do limite o envio é recusado."
-            />
-          </div>
+              {parsedTestRecipients.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {parsedTestRecipients.map((recipient, index) => (
+                    <Badge key={`${recipient}-${index}`} color="slate">
+                      {recipient}
+                    </Badge>
+                  ))}
+                </div>
+              )}
 
-          {parseRecipients(testRecipients).length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {parseRecipients(testRecipients).map((recipient) => (
-                <Badge key={recipient} color="slate">
-                  {recipient}
-                </Badge>
-              ))}
-            </div>
+              {testModeWithoutRecipients && (
+                <div className="rounded-lg border border-warning/40 bg-warning/10 p-2.5 text-[11px] text-warning">
+                  <strong>Modo de teste ativo sem destinatários permitidos:</strong> o envio
+                  real/teste será bloqueado até que você informe pelo menos um e-mail na lista acima
+                  ou desative o modo de teste.
+                </div>
+              )}
+            </>
           )}
         </section>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" loading={saving} disabled={!canManage || saving}>
+            Salvar configuração de e-mail
+          </Button>
+          {isInheritable && (
+            <p className="text-[11px] text-muted">
+              Campo com "Herdar" marcado grava null e volta a usar o valor do nível acima.
+            </p>
+          )}
+        </div>
+      </form>
 
         {/* Diagnóstico */}
         <section className="space-y-3 rounded-lg border border-border bg-surface-light p-3">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted">Diagnóstico</p>
 
-          {testModeWithoutRecipients && (
-            <div className="rounded-lg border border-warning/40 bg-warning/10 p-2.5 text-[11px] text-warning">
-              <strong>Modo de teste ativo sem destinatários permitidos:</strong> o envio real/teste será
-              bloqueado até que você informe pelo menos um e-mail na lista acima ou desative o modo de teste.
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="secondary"
@@ -902,25 +980,6 @@ export function EmailSettingsCard({
             >
               <Icon name="bolt" className="h-4 w-4" /> Testar conexão
             </Button>
-            <div className="min-w-[14rem] flex-1">
-              <Input
-                label="Enviar e-mail de teste para"
-                type="email"
-                placeholder="destinatario@empresa.com.br"
-                value={testTo}
-                disabled={!canManage || sending}
-                onChange={(event) => setTestTo(event.target.value)}
-              />
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              loading={sending}
-              disabled={!canManage || sending}
-              onClick={handleSendTest}
-            >
-              <Icon name="send" className="h-4 w-4" /> Enviar e-mail de teste
-            </Button>
             <Button
               type="button"
               variant="secondary"
@@ -929,6 +988,38 @@ export function EmailSettingsCard({
               onClick={handleVerifyDomain}
             >
               <Icon name="verified_user" className="h-4 w-4" /> Verificar domínio (SPF/DKIM/DMARC)
+            </Button>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="min-w-0 flex-1">
+              <Input
+                label="Enviar e-mail de teste para"
+                type="email"
+                placeholder="destinatario@empresa.com.br"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={testTo}
+                disabled={!canManage || sending}
+                onChange={(event) => setTestTo(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing && canManage && !sending) {
+                    event.preventDefault();
+                    void handleSendTest();
+                  }
+                }}
+              />
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              className="shrink-0"
+              loading={sending}
+              disabled={!canManage || sending}
+              onClick={handleSendTest}
+            >
+              <Icon name="send" className="h-4 w-4" /> Enviar e-mail de teste
             </Button>
           </div>
 
@@ -1093,18 +1184,7 @@ export function EmailSettingsCard({
             </div>
           )}
         </section>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" loading={saving} disabled={!canManage || saving} onClick={handleSave}>
-            Salvar configuração de e-mail
-          </Button>
-          {isInheritable && (
-            <p className="text-[11px] text-muted">
-              Campo com "Herdar" marcado grava null e volta a usar o valor do nível acima.
-            </p>
-          )}
-        </div>
       </div>
-    </Card>
+    </Wrapper>
   );
 }

@@ -847,6 +847,8 @@ function ClientScopePanel({
             <EmailSettingsCard
               mode="client"
               origin="Client"
+              hideHeader
+              bare
               clientId={clientId}
               settings={readEmailSettingsJson(localQuery.data)}
               scalars={readEmailScalars(localQuery.data) as never}
@@ -1398,6 +1400,8 @@ function SiteScopePanel({
             <EmailSettingsCard
               mode="site"
               origin="Site"
+              hideHeader
+              bare
               siteId={siteId}
               settings={readEmailSettingsJson(localSiteQuery.data)}
               scalars={readEmailScalars(localSiteQuery.data) as never}

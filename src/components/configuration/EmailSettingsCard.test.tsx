@@ -116,7 +116,7 @@ describe("EmailSettingsCard", () => {
       <EmailSettingsCard mode="server" settings={null} onSave={onSaveMock} />,
     );
 
-    fireEvent.change(screen.getByLabelText("E-mail do operador"), {
+    fireEvent.change(screen.getByLabelText("Usuário"), {
       target: { value: "operador@empresa.com.br" },
     });
     fireEvent.click(screen.getByRole("button", { name: /Detectar automaticamente/i }));
@@ -344,5 +344,77 @@ describe("EmailSettingsCard", () => {
     expect(scalars.testModeEnabled).toBe(false);
     expect(scalars.testRecipients).toBe("qa@cliente.com");
     expect(scalars.rateLimitPerMinute).toBeNull();
+  });
+
+  it("omite CardHeader com hideHeader/bare mantendo Origem e oculta destinatários quando Modo de teste está desligado", () => {
+    render(
+      <EmailSettingsCard
+        mode="client"
+        origin="Client"
+        hideHeader
+        bare
+        settings={{ host: "smtp.cliente.com" }}
+        scalars={{
+          enabled: true,
+          testModeEnabled: false,
+          testRecipients: null,
+          defaultFromAddress: null,
+          rateLimitPerMinute: null,
+          allowInsecureTransport: null,
+        }}
+        onSave={onSaveMock}
+      />,
+    );
+
+    expect(screen.queryByRole("heading", { name: /E-mail \(SMTP\)/i })).toBeNull();
+    expect(screen.getByText("Origem: Client")).toBeTruthy();
+    expect(screen.queryByLabelText(/Destinatários permitidos/)).toBeNull();
+  });
+
+  it("no modo cliente, editar Destinatários permitidos persiste o valor e limpar volta a gravar null", async () => {
+    render(
+      <EmailSettingsCard
+        mode="client"
+        origin="Client"
+        settings={{ host: "smtp.cliente.com" }}
+        scalars={{
+          enabled: null,
+          testModeEnabled: null,
+          testRecipients: null,
+          defaultFromAddress: null,
+          rateLimitPerMinute: null,
+          allowInsecureTransport: null,
+        }}
+        onSave={onSaveMock}
+      />,
+    );
+
+    const input = screen.getByLabelText(/Destinatários permitidos/);
+    fireEvent.change(input, { target: { value: "qa@cliente.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Salvar configuração de e-mail/i }));
+
+    await waitFor(() => expect(onSaveMock).toHaveBeenCalledTimes(1));
+    expect((onSaveMock.mock.calls[0][0].scalars as Record<string, unknown>).testRecipients).toBe(
+      "qa@cliente.com",
+    );
+
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: /Salvar configuração de e-mail/i }));
+
+    await waitFor(() => expect(onSaveMock).toHaveBeenCalledTimes(2));
+    expect(
+      (onSaveMock.mock.calls[1][0].scalars as Record<string, unknown>).testRecipients,
+    ).toBeNull();
+  });
+
+  it("e-mail inválido no campo de diagnóstico não bloqueia o salvamento da configuração", async () => {
+    render(<EmailSettingsCard mode="server" settings={null} onSave={onSaveMock} />);
+
+    fireEvent.change(screen.getByLabelText("Enviar e-mail de teste para"), {
+      target: { value: "nao-e-um-email" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Salvar configuração de e-mail/i }));
+
+    await waitFor(() => expect(onSaveMock).toHaveBeenCalledTimes(1));
   });
 });
