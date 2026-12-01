@@ -2201,52 +2201,55 @@ export default function RemoteSession() {
             </Card>
           </div>
         )}
-        {activeTab === 'screen' && (
-          screenSession ? (
-            <div ref={screenContainerRef} className="h-full min-h-0 flex flex-col">
-              <div className="flex-1 min-h-0">
-                <RemoteScreenViewer
-                  key={`screen-${screenSession.sessionId}-${reconnectKeys.screen ?? 0}`}
-                  natsSubject={screenSession.natsSubject}
-                  sessionId={screenSession.sessionId}
-                  natsUrl={screenSession.natsUrl}
-                  jwt={screenSession.jwt}
-                  nkeySeed={screenSession.nkeySeed}
-                  quality={liveQuality}
-                  codec={liveCodec}
-                  webrtc={screenSession.webrtc}
-                  onError={(msg) => setErrorMsg(msg)}
-                  onLatency={() => {}}
-                  onMonitors={(mons) => setMonitors(mons)}
-                  onSessionEnded={(reason) => {
-                    // Sessão caiu: o agent libera o bloqueio no Stop — o
-                    // indicador do rodapé volta a destravado.
-                    setInputLockState(null);
-                    setAnnotating(false);
-                    setErrorMsg(`Sessão encerrada: ${reason}`);
-                  }}
-                  onInputLockStateChange={setInputLockState}
-                  annotating={annotating}
-                  onAnnotatingChange={setAnnotating}
-                  ref={screenViewerRef}
-                  scale={screenScale}
-                  isFullscreen={screenFullscreen}
-                  onToggleFullscreen={toggleScreenFullscreen}
-                  cursorMode={cursorMode}
-                />
-              </div>
+        {screenSession ? (
+          <div
+            ref={screenContainerRef}
+            className="h-full min-h-0 flex-col"
+            style={{ display: activeTab === 'screen' ? 'flex' : 'none' }}
+          >
+            <div className="flex-1 min-h-0">
+              <RemoteScreenViewer
+                key={`screen-${screenSession.sessionId}-${reconnectKeys.screen ?? 0}`}
+                natsSubject={screenSession.natsSubject}
+                sessionId={screenSession.sessionId}
+                natsUrl={screenSession.natsUrl}
+                jwt={screenSession.jwt}
+                nkeySeed={screenSession.nkeySeed}
+                quality={liveQuality}
+                codec={liveCodec}
+                webrtc={screenSession.webrtc}
+                onError={(msg) => setErrorMsg(msg)}
+                onLatency={() => {}}
+                onMonitors={(mons) => setMonitors(mons)}
+                onSessionEnded={(reason) => {
+                  // Sessão caiu: o agent libera o bloqueio no Stop — o
+                  // indicador do rodapé volta a destravado.
+                  setInputLockState(null);
+                  setAnnotating(false);
+                  setErrorMsg(`Sessão encerrada: ${reason}`);
+                }}
+                onInputLockStateChange={setInputLockState}
+                annotating={annotating}
+                onAnnotatingChange={setAnnotating}
+                ref={screenViewerRef}
+                scale={screenScale}
+                isFullscreen={screenFullscreen}
+                onToggleFullscreen={toggleScreenFullscreen}
+                cursorMode={cursorMode}
+                active={activeTab === 'screen'}
+              />
             </div>
-          ) : (
-            <ConnectPlaceholder
-              label="Tela"
-              icon="🖥"
-              connecting={connectingTab === 'screen'}
-              onConnect={() => startTabSession('screen')}
-              conflict={sessionConflict}
-              onForce={() => startTabSession('screen', true)}
-            />
-          )
-        )}
+          </div>
+        ) : activeTab === 'screen' ? (
+          <ConnectPlaceholder
+            label="Tela"
+            icon="🖥"
+            connecting={connectingTab === 'screen'}
+            onConnect={() => startTabSession('screen')}
+            conflict={sessionConflict}
+            onForce={() => startTabSession('screen', true)}
+          />
+        ) : null}
 
         {/* Terminal mantido MONTADO quando a aba não está ativa (apenas oculto):
             a sessão e o buffer do xterm sobrevivem à troca de aba. Antes, cada

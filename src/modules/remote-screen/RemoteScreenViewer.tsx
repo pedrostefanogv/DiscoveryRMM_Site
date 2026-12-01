@@ -80,6 +80,8 @@ interface RemoteScreenViewerProps {
   annotating?: boolean;
   /** Notifica quando o usuário sai do modo anotação (Esc / botão Controlar). */
   onAnnotatingChange?: (active: boolean) => void;
+  /** Indica se a aba Tela está ativa/visível no container pai (evita input/decode oculto). */
+  active?: boolean;
 }
 
 export interface RemoteScreenViewerHandle {
@@ -116,6 +118,10 @@ interface AgentMetrics {
 }
 
 const CRLF = new Uint8Array([13, 10]);
+const SHARED_TEXT_ENCODER = new TextEncoder();
+const SHARED_TEXT_DECODER = new TextDecoder();
+const MAX_JUMBO_FRAME_BYTES = 16 * 1024 * 1024;
+const WEBRTC_FRAG_MAGIC = 0x46524147; // "FRAG"
 
 // Tempo máximo para o agent confirmar uma tecla especial no .event antes de o
 // viewer avisar que o agent pode não suportar o evento "keycombo" (agent
@@ -123,15 +129,42 @@ const CRLF = new Uint8Array([13, 10]);
 // simplesmente "não fazer nada".
 const SPECIAL_KEY_ACK_TIMEOUT_MS = 3000;
 
-function appendBytes(left: Uint8Array<ArrayBufferLike>, right: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike> {
-  const result = new Uint8Array(left.length + right.length);
-  result.set(left);
-  result.set(right, left.length);
-  return result;
+export function computeFrameLatencyMs(ts32: number, nowMs: number = Date.now()): number {
+  const now32 = nowMs >>> 0;
+  const rawLat = (now32 - (ts32 >>> 0)) | 0;
+  return rawLat >= 0 && rawLat < 60_000 ? rawLat : 0;
 }
 
-function findCrlf(data: Uint8Array<ArrayBufferLike>): number {
-  for (let index = 0; index <= data.length - CRLF.length; index++) {
+export function isNewerSeq(seq: number, lastSeq: number): boolean {
+  if (lastSeq === 0) return true;
+  return ((seq - lastSeq) | 0) > 0;
+}
+
+export interface WebRtcFragHeader {
+  frameSeq: number;
+  totalLen: number;
+  offset: number;
+  fragIdx: number;
+  fragCnt: number;
+  payloadOffset: number;
+}
+
+export function parseWebRtcFragHeader(buf: ArrayBuffer): WebRtcFragHeader | null {
+  if (buf.byteLength < 20) return null;
+  const view = new DataView(buf);
+  if (view.getUint32(0, false) !== WEBRTC_FRAG_MAGIC) return null;
+  return {
+    frameSeq: view.getUint32(4, false),
+    totalLen: view.getUint32(8, false),
+    offset: view.getUint32(12, false),
+    fragIdx: view.getUint16(16, false),
+    fragCnt: view.getUint16(18, false),
+    payloadOffset: 20,
+  };
+}
+
+function findCrlf(data: Uint8Array<ArrayBufferLike>, fromIndex = 0): number {
+  for (let index = fromIndex; index <= data.length - CRLF.length; index++) {
     if (data[index] === CRLF[0] && data[index + 1] === CRLF[1]) return index;
   }
   return -1;
@@ -169,7 +202,10 @@ export default function RemoteScreenViewer({
   onInputLockStateChange,
   annotating = false,
   onAnnotatingChange,
+  active = true,
 }: RemoteScreenViewerProps) {
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgSnapshotRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -181,6 +217,8 @@ export default function RemoteScreenViewer({
   // Bounding box do cursor desenhado (para restaurar a região ao mover/limpar).
   const cursorBoxRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const infoOverlayRef = useRef<HTMLDivElement | null>(null);
+  const infoOverlayRectRef = useRef<{ rect: DOMRect; at: number } | null>(null);
+  const sendFrameAckRef = useRef<(seq: number) => void>(() => {});
   const [infoHovered, setInfoHovered] = useState(false);
   // Se o ponteiro sair da janela (ou a janela perder o foco) sem um novo
   // mousemove, o overlay ficaria preso esmaecido sobre a tela remota.
@@ -282,7 +320,13 @@ export default function RemoteScreenViewer({
     const snapshot = bgSnapshotRef.current;
     const box = cursorBoxRef.current;
     if (!snapshot || !box) return;
-    ctx.drawImage(snapshot, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
+    const sx = Math.max(0, Math.min(snapshot.width, box.x));
+    const sy = Math.max(0, Math.min(snapshot.height, box.y));
+    const sw = Math.max(0, Math.min(snapshot.width - sx, box.x + box.w - sx));
+    const sh = Math.max(0, Math.min(snapshot.height - sy, box.y + box.h - sy));
+    if (sw > 0 && sh > 0) {
+      ctx.drawImage(snapshot, sx, sy, sw, sh, sx, sy, sw, sh);
+    }
     cursorBoxRef.current = null;
   };
 
@@ -294,18 +338,23 @@ export default function RemoteScreenViewer({
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN || !natsSubject) return false;
       const payload = JSON.stringify(envelope);
-      ws.send(`PUB ${natsSubject}.control ${new TextEncoder().encode(payload).length}\r\n${payload}\r\n`);
+      ws.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
       return true;
     },
     [natsSubject],
   );
 
   // Ao trocar o modo do cursor, remove o cursor remoto desenhado no canvas
-  // (relevante ao sair de 'remote'/'both' para 'local').
+  // e libera o snapshot offscreen quando voltar para 'local'.
   useEffect(() => {
     const c = canvasRef.current;
-    const ctx = c?.getContext('2d');
+    const ctx = c?.getContext('2d', { alpha: false, desynchronized: true });
     if (ctx) restoreCursorArea(ctx);
+    if (cursorMode === 'local' && bgSnapshotRef.current) {
+      bgSnapshotRef.current.width = 0;
+      bgSnapshotRef.current.height = 0;
+      bgSnapshotRef.current = null;
+    }
   }, [cursorMode]);
 
   // Escala efetiva — controlada externamente (pai) ou com fallback 'fit'.
@@ -364,29 +413,42 @@ export default function RemoteScreenViewer({
         return numRects >= 1 && numRects < 512;
       };
 
+      const createdBitmaps: ImageBitmap[] = [];
       try {
         if (detectTiles()) {
-          // ── Decodifica tiles ──
+          // ── Decodifica tiles em paralelo (Promise.all) ──
           const view = new DataView(payload.buffer, payload.byteOffset);
-          const numRects = payload[0] * 256 + payload[1];
+          const numRects = (payload[0] << 8) | payload[1];
           // flags no bytes 2-3 (reservado)
           let offset = 4;
-          const bitmaps: ImageBitmap[] = [];
-          const rects: { x: number; y: number }[] = [];
+          const tileJobs: { x: number; y: number; blob: Blob }[] = [];
           for (let i = 0; i < numRects && offset + 12 <= payload.length; i++) {
             const x = view.getUint16(offset, false);
             const y = view.getUint16(offset + 2, false);
             const size = view.getUint32(offset + 8, false);
             offset += 12;
             if (offset + size > payload.length) break;
-            const tileBlob = blob(payload.subarray(offset, offset + size));
+            tileJobs.push({ x, y, blob: blob(payload.subarray(offset, offset + size)) });
             offset += size;
-            try {
-              const bmp = await createImageBitmap(tileBlob);
-              bitmaps.push(bmp);
-              rects.push({ x, y });
-            } catch {
-              // tile corrompido — ignora
+          }
+          if (tileJobs.length === 0) return null;
+          const decoded = await Promise.all(
+            tileJobs.map(async (job) => {
+              try {
+                const bmp = await createImageBitmap(job.blob);
+                createdBitmaps.push(bmp);
+                return { bmp, x: job.x, y: job.y };
+              } catch {
+                return null;
+              }
+            }),
+          );
+          const bitmaps: ImageBitmap[] = [];
+          const rects: { x: number; y: number }[] = [];
+          for (const item of decoded) {
+            if (item) {
+              bitmaps.push(item.bmp);
+              rects.push({ x: item.x, y: item.y });
             }
           }
           if (bitmaps.length === 0) return null;
@@ -398,8 +460,10 @@ export default function RemoteScreenViewer({
         // é aplicado via CSS no canvas (renderFrame/useEffect), nunca via
         // resize do bitmap — evita perda de qualidade e re-decode.
         const img = await createImageBitmap(blob(payload));
+        createdBitmaps.push(img);
         return { kind: 'full', header, bitmaps: [img] };
       } catch {
+        for (const bmp of createdBitmaps) bmp?.close?.();
         return null;
       }
     },
@@ -425,33 +489,32 @@ export default function RemoteScreenViewer({
       return;
     }
 
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
     if (!ctx) {
       closeBitmaps();
       return;
     }
 
+    let dimsChanged = false;
     if (!rects || rects.length === 0 || bitmaps.length === 0) {
-      // Frame completo — redimensiona e redesenha
+      // Frame completo — redimensiona somente se as dimensões mudaram (evita
+      // destruir e realocar o backing store da GPU a cada frame).
       const bmp = bitmaps[0];
       if (bmp) {
-        canvas.width = bmp.width;
-        canvas.height = bmp.height;
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          canvas.width = bmp.width;
+          canvas.height = bmp.height;
+          dimsChanged = true;
+        }
         ctx.drawImage(bmp, 0, 0);
       }
       closeBitmaps();
     } else {
       // Modo tiles — garante o canvas com as dimensões reais da tela (header).
-      //
-      // NÃO pintamos de preto ao (re)dimensionar: definir width/height já zera
-      // o canvas, e pintar de preto transforma qualquer frame inicial parcial
-      // em "faixas pretas sólidas" — o sintoma relatado pelo operador ao
-      // conectar (2026-11-07). O preto não é informação: um canvas vazio
-      // (transparente) deixa claro que a base ainda não chegou, e o pedido de
-      // keyframe em +OK reconstrói a tela inteira.
       if (frameHeader && (canvas.width !== frameHeader.width || canvas.height !== frameHeader.height)) {
         canvas.width = frameHeader.width;
         canvas.height = frameHeader.height;
+        dimsChanged = true;
       }
       // Desenha os patches
       for (let i = 0; i < bitmaps.length; i++) {
@@ -466,18 +529,18 @@ export default function RemoteScreenViewer({
       }
     }
 
-    // FPS counter
+    // FPS + RTT counter (1 Hz — nunca re-renderiza React a cada frame).
     frameCountRef.current++;
     const now = Date.now();
     if (now - lastFpsUpdate.current >= 1000) {
       setFps(frameCountRef.current);
+      setRtt(lastLatMsRef.current);
       frameCountRef.current = 0;
       lastFpsUpdate.current = now;
     }
 
-    // Aplica o scale 'fit' via cálculo explícito de dimensões CSS.
-    // object-fit:contain em <canvas> não é confiável cross-browser.
-    if (scaleRef.current === 'fit') applyFitScale();
+    // Aplica o scale 'fit' apenas quando as dimensões do canvas mudaram.
+    if (dimsChanged && scaleRef.current === 'fit') applyFitScale();
   }, [applyFitScale]);
 
   // NATS WebSocket: executa o handshake NATS e subscreve ao stream de frames.
@@ -491,57 +554,209 @@ export default function RemoteScreenViewer({
     reconnectAttemptsRef.current = 0;
     setConnectionState('connecting');
     let protocolBuffer: Uint8Array<ArrayBufferLike> = new Uint8Array();
+    let protoOffset = 0;
     let connectSent = false;
     let authenticated = false;
     const MAX_RECONNECT_ATTEMPTS = 5;
     const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000];
 
     const sendProtocol = (command: string) => {
-      ws?.send(new TextEncoder().encode(`${command}\r\n`));
+      ws?.send(SHARED_TEXT_ENCODER.encode(`${command}\r\n`));
     };
 
-    const processScreenFrame = (buffer: ArrayBuffer) => {
-      if (isPausedRef.current) return;
-      // Telemetria para o netstats (a cada 2s): bytes/frames efetivamente
-      // recebidos fim-a-fim — a fonte de verdade da escada adaptativa.
-      netBytesRef.current += buffer.byteLength;
-      netFramesRef.current++;
+    const requestKeyframeNow = () => {
+      const activeWs = wsRef.current;
+      if (!activeWs || activeWs.readyState !== WebSocket.OPEN || !natsSubject) return;
+      const kf = JSON.stringify({ action: 'keyframe' });
+      activeWs.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(kf).length}\r\n${kf}\r\n`);
+    };
+
+    let lastRenderedSeq = 0;
+    let isDecoding = false;
+    let pendingFullFrame: ArrayBuffer | null = null;
+    const pendingTileQueue: ArrayBuffer[] = [];
+    let consecutiveDecodeFailures = 0;
+    let rafPaintId: number | null = null;
+    type PendingPaint = {
+      kind: 'full' | 'tiles';
+      bitmaps: ImageBitmap[];
+      rects?: { x: number; y: number }[];
+      header?: FrameHeader;
+    };
+    const pendingPaints: PendingPaint[] = [];
+
+    const flushPaints = () => {
+      rafPaintId = null;
+      if (cancelled || isPausedRef.current || !activeRef.current) {
+        for (const p of pendingPaints) {
+          for (const bmp of p.bitmaps) bmp?.close?.();
+        }
+        pendingPaints.length = 0;
+        return;
+      }
+      if (pendingPaints.length === 0) return;
+      const batch = pendingPaints.splice(0, pendingPaints.length);
+      let latestHeader: FrameHeader | undefined;
+      for (const p of batch) {
+        renderFrame(
+          p.bitmaps,
+          p.kind === 'tiles' ? p.rects : undefined,
+          p.header,
+        );
+        if (p.header) latestHeader = p.header;
+      }
+      if (cursorModeRef.current !== 'local') {
+        captureBackgroundSnapshot();
+        drawCursorOverlay();
+      }
+      if (latestHeader) {
+        sendFrameAckRef.current(latestHeader.seq);
+      }
+    };
+
+    const isTilePayloadBuffer = (buf: ArrayBuffer): boolean => {
+      if (buf.byteLength < 16) return false;
+      const p = new Uint8Array(buf, 12);
+      const numRects = (p[0] << 8) | p[1];
+      const isJpeg = p[0] === 0xff && p[1] === 0xd8;
+      const isRiff = p[0] === 0x52 && p[1] === 0x49;
+      return !isJpeg && !isRiff && numRects >= 1 && numRects < 512;
+    };
+
+    const enqueueOrDecode = (buffer: ArrayBuffer) => {
+      if (cancelled || isPausedRef.current || !activeRef.current) return;
+      const hdr = decodeFrameHeader(buffer);
+      if (hdr && !isNewerSeq(hdr.seq, lastRenderedSeq)) {
+        return;
+      }
+      if (isDecoding) {
+        if (!isTilePayloadBuffer(buffer)) {
+          // Frame completo novo invalida tiles antigos pendentes e substitui full anterior.
+          pendingFullFrame = buffer;
+          pendingTileQueue.length = 0;
+        } else {
+          if (pendingTileQueue.length >= 8) {
+            pendingTileQueue.shift();
+          }
+          pendingTileQueue.push(buffer);
+        }
+        return;
+      }
+
+      isDecoding = true;
+      const byteLen = buffer.byteLength;
       decodeFrame(buffer).then((result) => {
-        if (!result) return;
-        if (cancelled || isPausedRef.current) {
-          for (const bmp of result.bitmaps) bmp?.close?.();
+        if (cancelled || isPausedRef.current || !activeRef.current) {
+          if (result) {
+            for (const bmp of result.bitmaps) bmp?.close?.();
+          }
           return;
         }
-        renderFrame(
-          result.bitmaps,
-          result.kind === 'tiles' ? result.rects : undefined,
-          result.header,
-        );
-        const header = result.header ?? decodeFrameHeader(buffer);
+        if (!result) {
+          consecutiveDecodeFailures++;
+          if (consecutiveDecodeFailures === 3) {
+            requestKeyframeNow();
+          }
+          return;
+        }
+        consecutiveDecodeFailures = 0;
+        netBytesRef.current += byteLen;
+        netFramesRef.current++;
+
+        const header = result.header ?? hdr;
         if (header) {
-          const lat = Date.now() - header.ts;
+          if (!isNewerSeq(header.seq, lastRenderedSeq)) {
+            for (const bmp of result.bitmaps) bmp?.close?.();
+            return;
+          }
+          lastRenderedSeq = header.seq;
+          const lat = computeFrameLatencyMs(header.ts);
           lastLatMsRef.current = lat;
-          setRtt(lat);
           onLatencyRef.current?.(lat);
         }
-        // Captura o snapshot do frame limpo (sem cursor) para restaurar a área
-        // do cursor anterior antes de redesenhar. No modo 'local' o cursor
-        // remoto nunca é desenhado, então snapshot/overlay são pulados —
-        // evita drawImage extra e alocação de canvas a cada frame (default).
-        if (cursorModeRef.current === 'local') return;
-        captureBackgroundSnapshot();
-        // Reaplica o cursor (o novo frame pode ter coberto o anterior)
-        drawCursorOverlay();
+
+        if (result.kind === 'full') {
+          for (const p of pendingPaints) {
+            for (const bmp of p.bitmaps) bmp?.close?.();
+          }
+          pendingPaints.length = 0;
+        }
+        pendingPaints.push({
+          kind: result.kind,
+          bitmaps: result.bitmaps,
+          rects: result.rects,
+          header: header ?? undefined,
+        });
+
+        if (typeof requestAnimationFrame === 'function') {
+          if (rafPaintId === null) {
+            rafPaintId = requestAnimationFrame(flushPaints);
+          }
+        } else {
+          flushPaints();
+        }
+      }).finally(() => {
+        isDecoding = false;
+        if (cancelled || isPausedRef.current || !activeRef.current) {
+          pendingFullFrame = null;
+          pendingTileQueue.length = 0;
+          return;
+        }
+        if (pendingFullFrame) {
+          const next = pendingFullFrame;
+          pendingFullFrame = null;
+          enqueueOrDecode(next);
+        } else if (pendingTileQueue.length > 0) {
+          const next = pendingTileQueue.shift()!;
+          enqueueOrDecode(next);
+        }
       });
     };
 
-    // ── Fragmentação JUMBO (frames > MaxPayloadBytes) ──
-    // Protocolo: cada fragmento tem header [4B totalLen][4B offset][2B fragIndex][2B fragCount][payload].
-    // Monta os fragmentos na ordem e, quando completos, decodifica o frame.
+    const processScreenFrame = (buffer: ArrayBuffer) => {
+      enqueueOrDecode(buffer);
+    };
+
+    // ── Fragmentação JUMBO (NATS .frame.frag 12B e WebRTC "FRAG" 20B) ──
+    let fragSeq = 0;
     let fragTotalLen = 0;
     let fragCount = 0;
     let fragBuffer: Uint8Array | null = null;
-    let fragReceived = 0;
+    const fragReceivedSet = new Set<number>();
+
+    const assembleFragment = (
+      seq: number,
+      totalLen: number,
+      offset: number,
+      fragIdx: number,
+      fragCnt: number,
+      part: Uint8Array,
+    ) => {
+      if (totalLen <= 0 || totalLen > MAX_JUMBO_FRAME_BYTES || fragCnt <= 0 || fragIdx >= fragCnt) {
+        return;
+      }
+      if (seq !== fragSeq || totalLen !== fragTotalLen || fragCnt !== fragCount || !fragBuffer) {
+        fragSeq = seq;
+        fragTotalLen = totalLen;
+        fragCount = fragCnt;
+        fragBuffer = new Uint8Array(totalLen);
+        fragReceivedSet.clear();
+      }
+      if (fragReceivedSet.has(fragIdx)) return;
+
+      const end = Math.min(offset + part.length, totalLen);
+      if (offset < totalLen && end > offset) {
+        fragBuffer.set(part.subarray(0, end - offset), offset);
+      }
+      fragReceivedSet.add(fragIdx);
+
+      if (fragReceivedSet.size >= fragCnt) {
+        const assembled = fragBuffer.buffer.slice(0, totalLen) as ArrayBuffer;
+        fragBuffer = null;
+        fragReceivedSet.clear();
+        processScreenFrame(assembled);
+      }
+    };
 
     const processScreenFrameFrag = (frag: ArrayBuffer) => {
       if (isPausedRef.current || frag.byteLength < 12) return;
@@ -551,28 +766,25 @@ export default function RemoteScreenViewer({
       const fragIdx = view.getUint16(8, false);
       const fragCnt = view.getUint16(10, false);
       const part = new Uint8Array(frag, 12);
+      assembleFragment(0, totalLen, offset, fragIdx, fragCnt, part);
+    };
 
-      // Novo frame fragmentado (mudou totalLen ou fragCnt): reinicia reassembly
-      if (totalLen !== fragTotalLen || fragCnt !== fragCount || fragReceived === 0) {
-        fragTotalLen = totalLen;
-        fragCount = fragCnt;
-        fragBuffer = new Uint8Array(totalLen);
-        fragReceived = 0;
+    const processWebRtcMediaMessage = (buf: ArrayBuffer) => {
+      const webrtcFrag = parseWebRtcFragHeader(buf);
+      if (webrtcFrag) {
+        if (isPausedRef.current) return;
+        const part = new Uint8Array(buf, webrtcFrag.payloadOffset);
+        assembleFragment(
+          webrtcFrag.frameSeq,
+          webrtcFrag.totalLen,
+          webrtcFrag.offset,
+          webrtcFrag.fragIdx,
+          webrtcFrag.fragCnt,
+          part,
+        );
+        return;
       }
-      if (!fragBuffer || fragIdx >= fragCnt) return;
-
-      const end = Math.min(offset + part.length, totalLen);
-      if (offset < totalLen && end > offset) {
-        fragBuffer.set(part.subarray(0, end - offset), offset);
-      }
-      fragReceived++;
-
-      if (fragReceived >= fragCnt) {
-        const assembled = fragBuffer.buffer.slice(0, totalLen) as ArrayBuffer;
-        fragBuffer = null;
-        fragReceived = 0;
-        processScreenFrame(assembled);
-      }
+      processScreenFrame(buf);
     };
 
     const processEventMessage = (payloadText: string) => {
@@ -792,12 +1004,11 @@ export default function RemoteScreenViewer({
     };
 
     const processProtocol = () => {
-      const decoder = new TextDecoder();
       while (!cancelled) {
-        const lineEnd = findCrlf(protocolBuffer);
+        const lineEnd = findCrlf(protocolBuffer, protoOffset);
         if (lineEnd < 0) return;
 
-        const line = decoder.decode(protocolBuffer.slice(0, lineEnd));
+        const line = SHARED_TEXT_DECODER.decode(protocolBuffer.subarray(protoOffset, lineEnd));
         const tokens = line.trim().split(/\s+/);
 
         if (tokens[0] === 'MSG') {
@@ -814,44 +1025,58 @@ export default function RemoteScreenViewer({
           const payloadEnd = payloadStart + payloadLength;
           if (protocolBuffer.length < payloadEnd + 2) return;
 
-          const payload = protocolBuffer.slice(payloadStart, payloadEnd);
-          protocolBuffer = protocolBuffer.slice(payloadEnd + 2);
+          const payloadCopy = protocolBuffer.slice(payloadStart, payloadEnd);
+          protoOffset = payloadEnd + 2;
+          if (protoOffset === protocolBuffer.length) {
+            protocolBuffer = new Uint8Array();
+            protoOffset = 0;
+          } else if (protoOffset > 65536) {
+            protocolBuffer = protocolBuffer.slice(protoOffset);
+            protoOffset = 0;
+          }
 
           // Roteia por tipo de subject
           // Conexão PROVADA: dados reais chegando — o backoff de reconexão
           // volta a zero (autenticar sem receber nada não conta).
           reconnectAttemptsRef.current = 0;
           if (subject.endsWith('.event')) {
-            processEventMessage(decoder.decode(payload));
+            processEventMessage(SHARED_TEXT_DECODER.decode(payloadCopy));
           } else if (subject.endsWith('.control')) {
-            processControlMessage(decoder.decode(payload));
+            processControlMessage(SHARED_TEXT_DECODER.decode(payloadCopy));
           } else if (subject.endsWith('.frame.frag')) {
-            processScreenFrameFrag(payload.buffer);
+            processScreenFrameFrag(payloadCopy.buffer);
           } else if (subject.endsWith('.cursor.img')) {
-            processCursorImageMessage(payload.buffer);
+            processCursorImageMessage(payloadCopy.buffer);
           } else if (subject.endsWith('.cursor')) {
-            processCursorMessage(payload.buffer);
+            processCursorMessage(payloadCopy.buffer);
           } else if (subject.endsWith('.monitors')) {
-            processMonitorsMessage(decoder.decode(payload));
+            processMonitorsMessage(SHARED_TEXT_DECODER.decode(payloadCopy));
           } else if (subject.endsWith('.clipboard')) {
-            processClipboardMessage(decoder.decode(payload));
+            processClipboardMessage(SHARED_TEXT_DECODER.decode(payloadCopy));
           } else if (subject.endsWith('.webrtc.out')) {
-            void webRtcPeerRef.current?.handleSignal(decoder.decode(payload));
+            void webRtcPeerRef.current?.handleSignal(SHARED_TEXT_DECODER.decode(payloadCopy));
           } else {
             // .frame (binário)
-            processScreenFrame(payload.buffer);
+            processScreenFrame(payloadCopy.buffer);
           }
           continue;
         }
 
-        protocolBuffer = protocolBuffer.slice(lineEnd + 2);
+        protoOffset = lineEnd + 2;
+        if (protoOffset === protocolBuffer.length) {
+          protocolBuffer = new Uint8Array();
+          protoOffset = 0;
+        } else if (protoOffset > 65536) {
+          protocolBuffer = protocolBuffer.slice(protoOffset);
+          protoOffset = 0;
+        }
 
         if (tokens[0] === 'INFO') {
           const connect = JSON.stringify({
             lang: 'discovery-web',
             version: '1.0',
             protocol: 1,
-            headers: true,
+            headers: false,
             verbose: true,
             auth_token: jwt,
           });
@@ -891,14 +1116,22 @@ export default function RemoteScreenViewer({
                   const activeWs = wsRef.current;
                   if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
                   const body = JSON.stringify(frame);
-                  activeWs.send(`PUB ${natsSubject}.webrtc.in ${new TextEncoder().encode(body).length}\r\n${body}\r\n`);
+                  activeWs.send(`PUB ${natsSubject}.webrtc.in ${SHARED_TEXT_ENCODER.encode(body).length}\r\n${body}\r\n`);
                 },
                 onMessage: (label, buf) => {
                   if (label === 'media') {
                     reconnectAttemptsRef.current = 0;
-                    processScreenFrame(buf);
+                    processWebRtcMediaMessage(buf);
                   }
                 },
+                onStateChange: (state) => {
+                  if (state === 'failed' || state === 'closed') {
+                    requestKeyframeNow();
+                  }
+                },
+              });
+              peer.addCloseListener('media', () => {
+                if (!cancelled) requestKeyframeNow();
               });
               webRtcPeerRef.current = peer;
               void peer.start();
@@ -978,12 +1211,14 @@ export default function RemoteScreenViewer({
         keyframeTimer = null;
       }
       protocolBuffer = new Uint8Array();
+      protoOffset = 0;
       connectSent = false;
       authenticated = false;
+      fragSeq = 0;
       fragTotalLen = 0;
       fragCount = 0;
       fragBuffer = null;
-      fragReceived = 0;
+      fragReceivedSet.clear();
       setConnectionState('connecting');
 
       // FIX 2026-09-17 (viewer 1006): navegadores NAO seguem redirects HTTP no
@@ -1006,14 +1241,35 @@ export default function RemoteScreenViewer({
       socket.onmessage = (event) => {
         if (cancelled || wsRef.current !== socket) return;
         const bytes: Uint8Array<ArrayBufferLike> = typeof event.data === 'string'
-          ? new Uint8Array(new TextEncoder().encode(event.data))
+          ? SHARED_TEXT_ENCODER.encode(event.data)
           : event.data instanceof ArrayBuffer
             ? new Uint8Array(event.data)
             : new Uint8Array();
-        if (!bytes) return;
+        if (bytes.length === 0) return;
 
-        protocolBuffer = appendBytes(protocolBuffer, bytes);
-        processProtocol();
+        if (protoOffset === protocolBuffer.length) {
+          protocolBuffer = bytes;
+          protoOffset = 0;
+        } else {
+          const unread = protocolBuffer.subarray(protoOffset);
+          const merged = new Uint8Array(unread.length + bytes.length);
+          merged.set(unread);
+          merged.set(bytes, unread.length);
+          protocolBuffer = merged;
+          protoOffset = 0;
+        }
+        try {
+          processProtocol();
+        } catch (err) {
+          console.error('[RemoteScreenViewer] Erro no parser NATS; reconectando', err);
+          protocolBuffer = new Uint8Array();
+          protoOffset = 0;
+          try {
+            socket.close(4001, 'NATS parser error');
+          } catch {
+            // ignore
+          }
+        }
       };
 
       socket.onerror = () => {
@@ -1073,6 +1329,19 @@ export default function RemoteScreenViewer({
       if (keyframeTimer) {
         clearTimeout(keyframeTimer);
         keyframeTimer = null;
+      }
+      if (rafPaintId !== null) {
+        cancelAnimationFrame(rafPaintId);
+        rafPaintId = null;
+      }
+      for (const p of pendingPaints) {
+        for (const bmp of p.bitmaps) bmp?.close?.();
+      }
+      pendingPaints.length = 0;
+      if (bgSnapshotRef.current) {
+        bgSnapshotRef.current.width = 0;
+        bgSnapshotRef.current.height = 0;
+        bgSnapshotRef.current = null;
       }
       if (cursorImage?.bitmap) {
         cursorImage.bitmap.close();
@@ -1153,7 +1422,15 @@ export default function RemoteScreenViewer({
       });
       if (webRtcPeerRef.current?.send('control', payload)) return;
       if (wsRef.current?.readyState !== WebSocket.OPEN) return;
-      wsRef.current.send(`PUB ${natsSubject}.input ${new TextEncoder().encode(payload).length}\r\n${payload}\r\n`);
+      wsRef.current.send(`PUB ${natsSubject}.input ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
+    };
+
+    sendFrameAckRef.current = (seq: number) => {
+      if (!natsSubject) return;
+      const payload = JSON.stringify({ type: 'frame_ack', seq });
+      if (webRtcPeerRef.current?.send('control', payload)) return;
+      if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+      wsRef.current.send(`PUB ${natsSubject}.input ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
     };
 
     // Teclas especiais (Ctrl+Alt+Del, Win+L, Alt+Tab...): valida o id contra a
@@ -1226,14 +1503,22 @@ export default function RemoteScreenViewer({
     // usuário soltar fora da área útil do frame após arrastar). O agente ignora
     // x/y no mouseup — só precisa do `button` para liberar.
     const onMouseUp = (e: MouseEvent) => {
-      if (annotatingRef.current) return;
+      if (!activeRef.current || annotatingRef.current) return;
       sendInput('mouseup', { button: e.button });
     };
     const onMouseMove = (e: MouseEvent) => {
+      if (!activeRef.current) return;
       // Info overlay hover detection — sem pointer-events, detecta via coordenadas
+      // com cache do rect a cada 250ms para evitar layout reflow a 125-1000 Hz.
       const overlay = infoOverlayRef.current;
       if (overlay) {
-        const r = overlay.getBoundingClientRect();
+        const now = performance.now();
+        let cached = infoOverlayRectRef.current;
+        if (!cached || now - cached.at > 250) {
+          cached = { rect: overlay.getBoundingClientRect(), at: now };
+          infoOverlayRectRef.current = cached;
+        }
+        const r = cached.rect;
         setInfoHovered(e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
       }
       if (annotatingRef.current) return;
@@ -1262,7 +1547,7 @@ export default function RemoteScreenViewer({
         const text = await navigator.clipboard?.readText?.();
         if (!text) return;
         const payload = JSON.stringify({ text });
-        wsRef.current.send(`PUB ${natsSubject}.clipboard.req ${new TextEncoder().encode(payload).length}\r\n${payload}\r\n`);
+        wsRef.current.send(`PUB ${natsSubject}.clipboard.req ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
       } catch {
         // Clipboard API pode exigir permissão/foco — falha silenciosa.
       }
@@ -1276,7 +1561,7 @@ export default function RemoteScreenViewer({
       return active === canvas || containerRef.current?.contains(active);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (annotatingRef.current) return;
+      if (!activeRef.current || annotatingRef.current) return;
       // Ignora se o foco está em um input/textarea/select (não rouba o teclado)
       const active = document.activeElement;
       if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
@@ -1301,7 +1586,7 @@ export default function RemoteScreenViewer({
       sendInput('keydown', { key: e.key, code: e.code, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey });
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (annotatingRef.current) return;
+      if (!activeRef.current || annotatingRef.current) return;
       // keyup é SEMPRE enviado, mesmo se o foco migrou para um input/textarea
       // local durante o hold (ex.: usuário segurou backspace no canvas e clicou
       // numa busca local antes de soltar). Sem isso o keyup se perde e a tecla
@@ -1349,6 +1634,7 @@ export default function RemoteScreenViewer({
       sendSpecialKeyRef.current = () => {};
       sendInputLockRef.current = () => {};
       sendAnnotationRef.current = () => {};
+      sendFrameAckRef.current = () => {};
       if (lockPendingRef.current) {
         clearTimeout(lockPendingRef.current);
         lockPendingRef.current = null;
@@ -1371,29 +1657,43 @@ export default function RemoteScreenViewer({
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN || !natsSubject) return;
       const payload = JSON.stringify({ action: 'keyframe' });
-      ws.send(`PUB ${natsSubject}.control ${new TextEncoder().encode(payload).length}\r\n${payload}\r\n`);
+      ws.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
     };
+    let visibilityTimer: ReturnType<typeof setTimeout> | null = null;
+    let resizeKeyframeTimer: ReturnType<typeof setTimeout> | null = null;
     const onVisibility = () => {
       setIsPaused(document.hidden);
       if (!document.hidden) {
-        // Pequeno delay: garante que o WebSocket já reabriu caso a conexão
-        // tenha caído durante a ocultação, e que o loop de render retomou.
-        setTimeout(requestKeyframe, 100);
+        if (visibilityTimer) clearTimeout(visibilityTimer);
+        visibilityTimer = setTimeout(() => {
+          visibilityTimer = null;
+          requestKeyframe();
+        }, 100);
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
-    // Canvas removido/reinserido no DOM (troca de aba do app, não do navegador):
-    // o ResizeObserver do container cobre o re-fit, e o keyframe cobre o
-    // conteúdo. Também observa o container: se ele foi reanexado (display
-    // mudou de none para block), pede keyframe.
+    const canvas = canvasRef.current;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+    };
+    const onContextRestored = () => {
+      requestKeyframe();
+    };
+    canvas?.addEventListener('contextlost', onContextLost);
+    canvas?.addEventListener('contextrestored', onContextRestored);
+
     const container = containerRef.current;
     let resizeObs: ResizeObserver | null = null;
     let firstResize = true;
     if (container) {
       resizeObs = new ResizeObserver(() => {
-        // Container voltou a ter tamanho (display:none → visível): keyframe.
+        infoOverlayRectRef.current = null;
         if (container.clientWidth > 0 && container.clientHeight > 0 && !firstResize) {
-          setTimeout(requestKeyframe, 100);
+          if (resizeKeyframeTimer) clearTimeout(resizeKeyframeTimer);
+          resizeKeyframeTimer = setTimeout(() => {
+            resizeKeyframeTimer = null;
+            requestKeyframe();
+          }, 150);
         }
         firstResize = false;
       });
@@ -1401,9 +1701,21 @@ export default function RemoteScreenViewer({
     }
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
+      canvas?.removeEventListener('contextlost', onContextLost);
+      canvas?.removeEventListener('contextrestored', onContextRestored);
       resizeObs?.disconnect();
+      if (visibilityTimer) clearTimeout(visibilityTimer);
+      if (resizeKeyframeTimer) clearTimeout(resizeKeyframeTimer);
     };
   }, [natsSubject]);
+
+  useEffect(() => {
+    if (!active || !natsSubject) return;
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const payload = JSON.stringify({ action: 'keyframe' });
+    ws.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
+  }, [active, natsSubject]);
 
   // Fit scale: recalcula as dimensões CSS do canvas quando o container redimensiona
   // (ex.: resize da janela do navegador, toggle de painéis laterais). O cálculo

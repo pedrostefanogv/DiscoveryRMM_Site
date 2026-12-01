@@ -76,6 +76,7 @@ export class RemoteWebRtcPeer {
   private remoteGeneration = 0;
   private closed = false;
   private gatherTimer: ReturnType<typeof setTimeout> | null = null;
+  private disconnectedTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: RemoteWebRtcPeerOptions) {
     this.options = options;
@@ -164,8 +165,32 @@ export class RemoteWebRtcPeer {
       pc.onconnectionstatechange = () => {
         if (this.closed) return;
         const state = pc.connectionState;
+        if (state === "connected" && this.disconnectedTimer) {
+          clearTimeout(this.disconnectedTimer);
+          this.disconnectedTimer = null;
+        }
         this.options.onStateChange?.(state);
+        if (state === "disconnected") {
+          if (!this.disconnectedTimer) {
+            this.disconnectedTimer = setTimeout(() => {
+              this.disconnectedTimer = null;
+              if (this.closed || pc.connectionState !== "disconnected") return;
+              this.options.onStateChange?.("failed");
+              try {
+                this.options.sendSignal({ kind: "error", reason: "ice-disconnected-timeout" });
+              } catch {
+                // best-effort
+              }
+              this.close();
+            }, 3000);
+          }
+          return;
+        }
         if (state === "failed") {
+          if (this.disconnectedTimer) {
+            clearTimeout(this.disconnectedTimer);
+            this.disconnectedTimer = null;
+          }
           try {
             this.options.sendSignal({ kind: "error", reason: "ice-failed-viewer" });
           } catch {
@@ -384,9 +409,17 @@ export class RemoteWebRtcPeer {
       clearTimeout(this.gatherTimer);
       this.gatherTimer = null;
     }
+    if (this.disconnectedTimer) {
+      clearTimeout(this.disconnectedTimer);
+      this.disconnectedTimer = null;
+    }
 
     for (const dc of this.channels.values()) {
       try {
+        dc.onopen = null;
+        dc.onmessage = null;
+        dc.onclose = null;
+        dc.onerror = null;
         dc.close();
       } catch {
         // best-effort
@@ -397,6 +430,9 @@ export class RemoteWebRtcPeer {
 
     if (this.pc) {
       try {
+        this.pc.onicecandidate = null;
+        this.pc.onconnectionstatechange = null;
+        this.pc.onicegatheringstatechange = null;
         this.pc.close();
       } catch {
         // best-effort
