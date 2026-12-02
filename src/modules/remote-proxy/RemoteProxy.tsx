@@ -11,6 +11,14 @@ import {
   resolveBaseUrl,
 } from './proxyRender';
 import type { BrowsableDestination } from './proxyDestinations';
+import { API_BASE_URL } from '../../api/client';
+import { remoteSessionsApi } from '../../api/remote-sessions';
+import {
+  buildDrouterFileContent,
+  buildDrouterFileName,
+  buildRouterUri,
+  resolveApiBaseUrl,
+} from './routerLaunch';
 
 interface RemoteProxyProps {
   sessionId: string;
@@ -75,6 +83,7 @@ export default function RemoteProxy({
   const [tunnelPort, setTunnelPort] = useState('');
   const [tunnelProtocol, setTunnelProtocol] = useState<'tcp' | 'ssh'>('tcp');
   const [tunnelBusy, setTunnelBusy] = useState(false);
+  const [routerBusy, setRouterBusy] = useState(false);
   const [openStreams, setOpenStreams] = useState<{ streamId: number; target: string }[]>([]);
 
   const pushLog = useCallback((kind: LogEntry['kind'], text: string) => {
@@ -200,6 +209,41 @@ export default function RemoteProxy({
 
   const hasSession = !!natsSubject && !!natsUrl;
 
+  const launchDesktopRouter = useCallback(async (modeLaunch: 'uri' | 'file') => {
+    if (!_agentId || !_sessionId) {
+      pushLog('warn', 'Sessão ou agente indisponível para iniciar o Discovery Router.');
+      return;
+    }
+    setRouterBusy(true);
+    try {
+      const boot = await remoteSessionsApi.issueRouterBootstrap(_agentId, _sessionId);
+      const apiBase = resolveApiBaseUrl(API_BASE_URL);
+
+      if (modeLaunch === 'uri') {
+        const uri = buildRouterUri(apiBase, boot.ticket, boot.agentHostname);
+        pushLog('info', `Abrindo Discovery Router para ${boot.agentHostname}...`);
+        window.location.assign(uri);
+      } else {
+        const content = buildDrouterFileContent(apiBase, boot.ticket, boot.agentHostname);
+        const filename = buildDrouterFileName(boot.agentHostname);
+        const blob = new Blob([content], { type: 'application/json' });
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+        pushLog('info', `Arquivo ${filename} gerado (será apagado automaticamente ao abrir no Router).`);
+      }
+    } catch (err) {
+      pushLog('error', `Falha ao iniciar Discovery Router: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRouterBusy(false);
+    }
+  }, [_agentId, _sessionId, pushLog]);
+
   return (
     <div className="flex flex-col h-full bg-background text-foreground">
       {/* Barra de URL (faixa única) + alternância Navegação / Túnel */}
@@ -302,6 +346,24 @@ export default function RemoteProxy({
           <span className={`inline-block w-1.5 h-1.5 rounded-full bg-current`} aria-hidden />
           {STATUS_LABEL[stream.status] ?? stream.status}
         </span>
+        <button
+          type="button"
+          className="rounded px-2 py-1.5 text-xs bg-primary/15 text-primary transition-colors hover:bg-primary/25 disabled:opacity-50 whitespace-nowrap"
+          disabled={!hasSession || routerBusy}
+          onClick={() => void launchDesktopRouter('uri')}
+          title="Abre o aplicativo Discovery Router instalado na máquina via discovery-router://"
+        >
+          {routerBusy ? 'Abrindo…' : '🚀 Abrir no Router'}
+        </button>
+        <button
+          type="button"
+          className="rounded px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-50 whitespace-nowrap"
+          disabled={!hasSession || routerBusy}
+          onClick={() => void launchDesktopRouter('file')}
+          title="Baixa um arquivo .drouter de uso único (apagado automaticamente ao abrir)"
+        >
+          ⬇ .drouter
+        </button>
         <button
           type="button"
           className="rounded px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"

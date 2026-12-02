@@ -150,6 +150,13 @@ export interface TunnelTicket {
     expiresAtUtc: string;
 }
 
+export interface RouterBootstrapResponse {
+    ticket: string;
+    expiresInSeconds: number;
+    expiresAtUtc: string;
+    agentHostname: string;
+}
+
 export interface RecordingResponse {
     recordingId: string;
     sessionId: string;
@@ -220,6 +227,17 @@ export const remoteSessionsApi = {
     issueTunnelTicket: (agentId: string, sessionId: string): Promise<TunnelTicket> =>
         api.post<TunnelTicket>(
             `${BASE}/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/tunnel/ticket`,
+            undefined,
+            { retryOnAuthError: false },
+        ),
+
+    /**
+     * Emite um ticket opaco one-time (TTL 60s) para iniciar o aplicativo desktop
+     * Discovery Router via protocol handler (discovery-router://) ou arquivo .drouter.
+     */
+    issueRouterBootstrap: (agentId: string, sessionId: string): Promise<RouterBootstrapResponse> =>
+        api.post<RouterBootstrapResponse>(
+            `${BASE}/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/router/bootstrap`,
             undefined,
             { retryOnAuthError: false },
         ),
