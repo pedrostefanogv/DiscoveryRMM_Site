@@ -3,7 +3,6 @@ import {
   bytesFromBase64,
   useProxyStream,
   type ProxyHttpResponse,
-  type TunnelOpenOptions,
 } from './useProxyStream';
 import {
   detectExternalDependencies,
@@ -38,7 +37,7 @@ interface RemoteProxyProps {
   destinations?: BrowsableDestination[];
 }
 
-type Mode = 'http' | 'tunnel';
+type Mode = 'http' | 'router';
 
 interface LogEntry {
   at: number;
@@ -78,14 +77,7 @@ export default function RemoteProxy({
   const [log, setLog] = useState<LogEntry[]>([]);
   const [showLog, setShowLog] = useState(false);
   const [showNotice, setShowNotice] = useState(true);
-
-  // Túnel TCP/SSH
-  const [tunnelHost, setTunnelHost] = useState('');
-  const [tunnelPort, setTunnelPort] = useState('');
-  const [tunnelProtocol, setTunnelProtocol] = useState<'tcp' | 'ssh'>('tcp');
-  const [tunnelBusy, setTunnelBusy] = useState(false);
   const [routerBusy, setRouterBusy] = useState(false);
-  const [openStreams, setOpenStreams] = useState<{ streamId: number; target: string }[]>([]);
 
   const pushLog = useCallback((kind: LogEntry['kind'], text: string) => {
     setLog((prev) => {
@@ -112,9 +104,8 @@ export default function RemoteProxy({
     if (stream.error) pushLog('error', stream.error);
   }, [stream.status, stream.error, pushLog]);
 
-  // Túnel: registra fechos e mantém a lista de streams abertos.
+  // Túnel: registra fechos nos logs.
   useEffect(() => stream.onTunnelClose((streamId, reason) => {
-    setOpenStreams((prev) => prev.filter((s) => s.streamId !== streamId));
     pushLog('warn', `Túnel #${streamId} encerrado: ${reason}`);
   }), [stream, pushLog]);
 
@@ -188,26 +179,6 @@ export default function RemoteProxy({
     void navigate(url);
   }, [url, navigate]);
 
-  const openTunnelNow = useCallback(async () => {
-    const host = tunnelHost.trim();
-    const port = Number.parseInt(tunnelPort, 10);
-    if (!host || !Number.isFinite(port) || port <= 0 || port > 65535) {
-      pushLog('warn', 'Informe host e porta válidos para o túnel.');
-      return;
-    }
-    setTunnelBusy(true);
-    try {
-      const opts: TunnelOpenOptions = { targetHost: host, targetPort: port, protocol: tunnelProtocol };
-      const streamId = await stream.openTunnel(opts);
-      setOpenStreams((prev) => [...prev, { streamId, target: `${host}:${port}` }]);
-      pushLog('info', `Abrindo túnel #${streamId} (${tunnelProtocol.toUpperCase()} ${host}:${port})…`);
-    } catch (err) {
-      pushLog('error', `Falha ao abrir túnel: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setTunnelBusy(false);
-    }
-  }, [tunnelHost, tunnelPort, tunnelProtocol, stream, pushLog]);
-
   const hasSession = !!natsSubject && !!natsUrl;
 
   const launchDesktopRouter = useCallback(async (modeLaunch: 'uri' | 'file') => {
@@ -263,18 +234,18 @@ export default function RemoteProxy({
             }`}
             onClick={() => setMode('http')}
           >
-            HTTP
+            Navegação HTTP
           </button>
           <button
             type="button"
             className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-              mode === 'tunnel'
+              mode === 'router'
                 ? 'bg-primary text-primary-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
-            onClick={() => setMode('tunnel')}
+            onClick={() => setMode('router')}
           >
-            Túnel TCP/SSH
+            Discovery Router
           </button>
         </div>
 
@@ -317,43 +288,9 @@ export default function RemoteProxy({
             )}
           </form>
         ) : (
-          <form
-            onSubmit={(e) => { e.preventDefault(); void openTunnelNow(); }}
-            className="flex flex-1 min-w-[240px] items-center gap-2"
-          >
-            <input
-              type="text"
-              className="flex-1 min-w-[140px] bg-background border border-border rounded-md px-3 py-1.5 text-sm text-foreground font-mono outline-none focus:border-primary/60"
-              placeholder="host (ex.: 192.168.1.10)"
-              value={tunnelHost}
-              onChange={e => setTunnelHost(e.target.value)}
-              aria-label="Host de destino do túnel"
-            />
-            <input
-              type="text"
-              className="w-20 bg-background border border-border rounded-md px-2.5 py-1.5 text-sm text-foreground font-mono outline-none focus:border-primary/60"
-              placeholder="porta"
-              value={tunnelPort}
-              onChange={e => setTunnelPort(e.target.value)}
-              aria-label="Porta de destino do túnel"
-            />
-            <select
-              className="bg-background border border-border rounded-md px-2 py-1.5 text-xs text-foreground cursor-pointer"
-              value={tunnelProtocol}
-              onChange={e => setTunnelProtocol(e.target.value as 'tcp' | 'ssh')}
-              aria-label="Protocolo do túnel"
-            >
-              <option value="tcp">TCP</option>
-              <option value="ssh">SSH</option>
-            </select>
-            <button
-              type="submit"
-              className="px-3.5 py-1.5 bg-primary text-primary-foreground text-xs font-medium rounded-md hover:bg-primary/90 transition-colors disabled:opacity-50 shrink-0"
-              disabled={tunnelBusy}
-            >
-              {tunnelBusy ? 'Abrindo…' : 'Abrir túnel'}
-            </button>
-          </form>
+          <div className="flex flex-1 items-center text-xs text-muted-foreground">
+            Tunelamento TCP/SSH/RDP, Proxy SOCKS5/HTTP e WebRTC P2P no aplicativo desktop.
+          </div>
         )}
 
         {/* Grupo acoplado do Discovery Router */}
@@ -556,30 +493,47 @@ export default function RemoteProxy({
           )}
         </div>
       ) : (
-        <div className="flex-1 overflow-auto p-3 text-xs">
-          <p className="mb-2 text-muted-foreground">
-            Túnel TCP/SSH multiplexado do agent: cada destino vira um stream (#id) roteado por
-            <span className="font-mono"> .tunnel.in/.tunnel.out</span>.
-          </p>
-          {openStreams.length === 0 ? (
-            <p className="text-muted">Nenhum stream aberto. Informe host/porta e clique em Abrir túnel.</p>
-          ) : (
-            <ul className="space-y-1">
-              {openStreams.map((s) => (
-                <li key={s.streamId} className="flex items-center justify-between gap-2 rounded bg-surface px-2 py-1">
-                  <span className="font-mono">#{s.streamId} — {s.target}</span>
-                  <button
-                    type="button"
-                    className="rounded px-2 py-0.5 bg-danger/70 hover:bg-danger text-white"
-                    onClick={() => stream.closeTunnel(s.streamId)}
-                    title={`Encerrar o túnel #${s.streamId}`}
-                  >
-                    Encerrar
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+        <div className="flex-1 overflow-auto p-6 flex items-center justify-center">
+          <div className="max-w-lg w-full rounded-xl border border-border bg-surface p-6 text-center space-y-4">
+            <div className="space-y-1">
+              <h3 className="text-base font-semibold text-foreground">Discovery RMM Router</h3>
+              <p className="text-xs text-muted-foreground">
+                Conecte o aplicativo desktop diretamente a esta sessão para acessar serviços da rede local do agent como se estivessem em <span className="font-mono">127.0.0.1</span>.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-left text-xs">
+              <div className="rounded-lg border border-border/70 bg-background p-3">
+                <div className="font-medium text-foreground mb-0.5">Port Forwarding</div>
+                <div className="text-muted-foreground text-[11px]">Mapeie portas HTTP, HTTPS, RDP e SSH em localhost.</div>
+              </div>
+              <div className="rounded-lg border border-border/70 bg-background p-3">
+                <div className="font-medium text-foreground mb-0.5">Proxy SOCKS5 / HTTP</div>
+                <div className="text-muted-foreground text-[11px]">Navegue sites internos completos com CSS, JS e WebSockets.</div>
+              </div>
+              <div className="rounded-lg border border-border/70 bg-background p-3">
+                <div className="font-medium text-foreground mb-0.5">WebRTC P2P / NATS</div>
+                <div className="text-muted-foreground text-[11px]">Respeita a política de destinos de Acesso Remoto e cai ao fechar.</div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                className="px-4 py-2 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50"
+                disabled={!hasSession || routerBusy}
+                onClick={() => void launchDesktopRouter('uri')}
+              >
+                {routerBusy ? 'Abrindo…' : 'Abrir no Discovery Router'}
+              </button>
+              <button
+                type="button"
+                className="px-4 py-2 rounded-md border border-border bg-background text-xs text-foreground hover:bg-surface-hover disabled:opacity-50"
+                disabled={!hasSession || routerBusy}
+                onClick={() => void launchDesktopRouter('file')}
+              >
+                Baixar arquivo .drouter
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
