@@ -77,6 +77,7 @@ export default function RemoteProxy({
   const [pageStatus, setPageStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   const [log, setLog] = useState<LogEntry[]>([]);
   const [showLog, setShowLog] = useState(false);
+  const [showNotice, setShowNotice] = useState(true);
 
   // Túnel TCP/SSH
   const [tunnelHost, setTunnelHost] = useState('');
@@ -246,36 +247,58 @@ export default function RemoteProxy({
 
   return (
     <div className="flex flex-col h-full bg-background text-foreground">
-      {/* Barra de URL (faixa única) + alternância Navegação / Túnel */}
-      <div className="flex items-center gap-2 px-3 py-2 bg-surface border-b border-border">
-        <button
-          type="button"
-          className="rounded px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-          onClick={() => setMode((m) => (m === 'http' ? 'tunnel' : 'http'))}
-          title="Alternar entre navegação HTTP e túnel TCP/SSH"
+      {/* Barra principal: toggle segmentado HTTP/Túnel + entrada + Router + Status/Log */}
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-surface border-b border-border">
+        <div
+          className="inline-flex rounded-md border border-border bg-background p-0.5 shrink-0"
+          role="group"
+          aria-label="Modo de proxy"
         >
-          {mode === 'http' ? '⇄ Túnel TCP/SSH' : '⇄ Navegação HTTP'}
-        </button>
+          <button
+            type="button"
+            className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+              mode === 'http'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+            onClick={() => setMode('http')}
+          >
+            HTTP
+          </button>
+          <button
+            type="button"
+            className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+              mode === 'tunnel'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+            onClick={() => setMode('tunnel')}
+          >
+            Túnel TCP/SSH
+          </button>
+        </div>
+
         {mode === 'http' ? (
-          <form onSubmit={handleSubmit} className="flex flex-1 items-center gap-2">
-            <span className="text-muted text-sm">🔗</span>
-            <input
-              type="text"
-              className="flex-1 bg-surface border border-border rounded px-3 py-1.5 text-sm text-foreground font-mono outline-none focus:border-primary/50"
-              placeholder="http://<ip-do-equipamento>/ (ex.: http://192.168.10.250:8006/)"
-              value={url}
-              onChange={e => setUrl(e.target.value)}
-              aria-label="URL de destino na rede local"
-            />
+          <form onSubmit={handleSubmit} className="flex flex-1 min-w-[240px] items-center gap-2">
+            <div className="relative flex-1 min-w-[180px]">
+              <input
+                type="text"
+                className="w-full bg-background border border-border rounded-md px-3 py-1.5 text-sm text-foreground font-mono outline-none focus:border-primary/60"
+                placeholder="http://<ip-do-equipamento>/ (ex.: http://192.168.10.250:8006/)"
+                value={url}
+                onChange={e => setUrl(e.target.value)}
+                aria-label="URL de destino na rede local"
+              />
+            </div>
             <button
               type="submit"
-              className="px-3 py-1.5 bg-primary/20 text-primary text-sm rounded hover:bg-primary/30 transition-colors"
+              className="px-3.5 py-1.5 bg-primary text-primary-foreground text-xs font-medium rounded-md hover:bg-primary/90 transition-colors shrink-0"
             >
               Navegar
             </button>
             {destinations.length > 0 && (
               <div
-                className="flex shrink-0 items-center gap-1 overflow-x-auto"
+                className="flex shrink-0 items-center gap-1 overflow-x-auto max-w-[260px]"
                 role="group"
                 aria-label="Destinos aprovados para este escopo"
               >
@@ -283,7 +306,7 @@ export default function RemoteProxy({
                   <button
                     key={d.url}
                     type="button"
-                    className="whitespace-nowrap rounded px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                    className="whitespace-nowrap rounded border border-border/70 bg-background px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                     title={`${d.label} — ${d.url}`}
                     onClick={() => { setUrl(d.url); void navigate(d.url); }}
                   >
@@ -296,12 +319,11 @@ export default function RemoteProxy({
         ) : (
           <form
             onSubmit={(e) => { e.preventDefault(); void openTunnelNow(); }}
-            className="flex flex-1 items-center gap-2"
+            className="flex flex-1 min-w-[240px] items-center gap-2"
           >
-            <span className="text-muted text-sm">🔌</span>
             <input
               type="text"
-              className="flex-1 min-w-0 bg-surface border border-border rounded px-3 py-1.5 text-sm text-foreground font-mono outline-none focus:border-primary/50"
+              className="flex-1 min-w-[140px] bg-background border border-border rounded-md px-3 py-1.5 text-sm text-foreground font-mono outline-none focus:border-primary/60"
               placeholder="host (ex.: 192.168.1.10)"
               value={tunnelHost}
               onChange={e => setTunnelHost(e.target.value)}
@@ -309,14 +331,14 @@ export default function RemoteProxy({
             />
             <input
               type="text"
-              className="w-20 bg-surface border border-border rounded px-3 py-1.5 text-sm text-foreground font-mono outline-none focus:border-primary/50"
+              className="w-20 bg-background border border-border rounded-md px-2.5 py-1.5 text-sm text-foreground font-mono outline-none focus:border-primary/60"
               placeholder="porta"
               value={tunnelPort}
               onChange={e => setTunnelPort(e.target.value)}
               aria-label="Porta de destino do túnel"
             />
             <select
-              className="bg-surface border border-border rounded px-1 py-1.5 text-xs text-foreground cursor-pointer"
+              className="bg-background border border-border rounded-md px-2 py-1.5 text-xs text-foreground cursor-pointer"
               value={tunnelProtocol}
               onChange={e => setTunnelProtocol(e.target.value as 'tcp' | 'ssh')}
               aria-label="Protocolo do túnel"
@@ -326,60 +348,98 @@ export default function RemoteProxy({
             </select>
             <button
               type="submit"
-              className="px-3 py-1.5 bg-primary/20 text-primary text-sm rounded hover:bg-primary/30 transition-colors disabled:opacity-50"
+              className="px-3.5 py-1.5 bg-primary text-primary-foreground text-xs font-medium rounded-md hover:bg-primary/90 transition-colors disabled:opacity-50 shrink-0"
               disabled={tunnelBusy}
             >
               {tunnelBusy ? 'Abrindo…' : 'Abrir túnel'}
             </button>
           </form>
         )}
-        <span
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs whitespace-nowrap ${
-            stream.status === 'connected'
-              ? 'bg-success/20 text-success'
-              : stream.status === 'error'
-                ? 'bg-danger/20 text-danger'
-                : 'bg-warning/20 text-warning'
-          }`}
-          title={stream.error ?? undefined}
-        >
-          <span className={`inline-block w-1.5 h-1.5 rounded-full bg-current`} aria-hidden />
-          {STATUS_LABEL[stream.status] ?? stream.status}
-        </span>
-        <button
-          type="button"
-          className="rounded px-2 py-1.5 text-xs bg-primary/15 text-primary transition-colors hover:bg-primary/25 disabled:opacity-50 whitespace-nowrap"
-          disabled={!hasSession || routerBusy}
-          onClick={() => void launchDesktopRouter('uri')}
-          title="Abre o aplicativo Discovery Router instalado na máquina via discovery-router://"
-        >
-          {routerBusy ? 'Abrindo…' : '🚀 Abrir no Router'}
-        </button>
-        <button
-          type="button"
-          className="rounded px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-50 whitespace-nowrap"
-          disabled={!hasSession || routerBusy}
-          onClick={() => void launchDesktopRouter('file')}
-          title="Baixa um arquivo .drouter de uso único (apagado automaticamente ao abrir)"
-        >
-          ⬇ .drouter
-        </button>
-        <button
-          type="button"
-          className="rounded px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-          onClick={() => setShowLog((v) => !v)}
-          title="Mostrar/ocultar o log de status do proxy"
-        >
-          📋 Log
-        </button>
+
+        {/* Grupo acoplado do Discovery Router */}
+        <div className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 shrink-0 overflow-hidden">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-50 whitespace-nowrap"
+            disabled={!hasSession || routerBusy}
+            onClick={() => void launchDesktopRouter('uri')}
+            title="Abre o aplicativo Discovery Router instalado na máquina via discovery-router://"
+          >
+            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+              <polyline points="15 3 21 3 21 9" />
+              <line x1="10" y1="14" x2="21" y2="3" />
+            </svg>
+            <span>{routerBusy ? 'Abrindo…' : 'Abrir no Router'}</span>
+          </button>
+          <span className="h-4 w-px bg-primary/25" aria-hidden />
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-primary/90 transition-colors hover:bg-primary/20 disabled:opacity-50 whitespace-nowrap"
+            disabled={!hasSession || routerBusy}
+            onClick={() => void launchDesktopRouter('file')}
+            title="Baixa um arquivo .drouter de uso único (apagado automaticamente ao abrir)"
+          >
+            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>.drouter</span>
+          </button>
+        </div>
+
+        {/* Indicador de status compacto + Log */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span
+            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs whitespace-nowrap ${
+              stream.status === 'connected'
+                ? 'bg-success/15 text-success'
+                : stream.status === 'error'
+                  ? 'bg-danger/15 text-danger'
+                  : 'bg-warning/15 text-warning'
+            }`}
+            title={stream.error ?? STATUS_LABEL[stream.status] ?? stream.status}
+          >
+            <span className="inline-block w-1.5 h-1.5 rounded-full bg-current" aria-hidden />
+            {stream.status === 'connected' ? 'Ativo' : (STATUS_LABEL[stream.status] ?? stream.status)}
+          </span>
+          <button
+            type="button"
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors ${
+              showLog
+                ? 'border-primary/40 bg-primary/10 text-primary'
+                : 'border-border text-muted-foreground hover:bg-surface-hover hover:text-foreground'
+            }`}
+            onClick={() => setShowLog((v) => !v)}
+            title="Mostrar/ocultar o log de status do proxy"
+          >
+            <span>Log</span>
+            {log.length > 0 && (
+              <span className="rounded-full bg-surface-hover px-1.5 text-[10px] font-mono">
+                {log.length}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
-      {/* Aviso de allowlist/SSRF: a política é aplicada no agent (fail closed). */}
-      <div className="px-3 py-1 bg-warning/20 text-warning text-xs">
-        ⚠ O agent aplica a allowlist de destinos (proteção SSRF). Destinos fora da lista são bloqueados com erro.
-        O modo HTTP transporta <strong>um documento</strong> por vez: páginas que dependem de CSS/JS
-        externos podem aparecer sem estilo. Para navegar um site completo, use o Túnel TCP/SSH.
-      </div>
+      {/* Aviso compacto e dispensável de allowlist/SSRF */}
+      {showNotice && (
+        <div className="flex items-center justify-between gap-2 px-3 py-1 bg-warning/15 text-warning text-xs border-b border-warning/20">
+          <span>
+            Allowlist/SSRF aplicada no agent. O modo HTTP carrega um documento por vez; para sites completos (CSS/JS), RDP ou SSH use o <strong>Discovery Router</strong>.
+          </span>
+          <button
+            type="button"
+            className="rounded px-1.5 py-0.5 text-warning/80 hover:bg-warning/20 hover:text-warning shrink-0"
+            onClick={() => setShowNotice(false)}
+            aria-label="Fechar aviso"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {!hasSession && (
         <div className="px-3 py-1 bg-surface text-muted-foreground text-xs">
@@ -458,12 +518,37 @@ export default function RemoteProxy({
                   </>
                 ) : (
                   <>
-                    <p className="text-sm mb-1">Nenhum destino cadastrado para este escopo</p>
-                    <p className="max-w-md text-center text-xs">
+                    <p className="text-sm font-medium text-foreground mb-1">Nenhum destino cadastrado para este escopo</p>
+                    <p className="max-w-md text-center text-xs text-muted-foreground">
                       O tráfego HTTP/HTTPS sai do agent pela allowlist configurada no servidor e
-                      volta por este console via NATS. Nenhuma URL externa é carregada diretamente
-                      pelo navegador. Para liberar destinos, use Configurações → Destinos do Proxy.
+                      volta por este console via NATS. Para liberar destinos, use Configurações → Destinos do Proxy.
                     </p>
+                    <div className="mt-2 rounded-lg border border-border bg-surface p-4 max-w-md w-full text-center">
+                      <p className="text-xs font-medium text-foreground mb-1">
+                        Acesso local completo com Discovery Router
+                      </p>
+                      <p className="text-[11px] text-muted-foreground mb-3">
+                        Exponha portas da LAN remota em <span className="font-mono">127.0.0.1</span> ou navegue via Proxy SOCKS5/HTTP com WebRTC P2P.
+                      </p>
+                      <div className="flex items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          className="px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50"
+                          disabled={!hasSession || routerBusy}
+                          onClick={() => void launchDesktopRouter('uri')}
+                        >
+                          {routerBusy ? 'Abrindo…' : 'Abrir no Router'}
+                        </button>
+                        <button
+                          type="button"
+                          className="px-3 py-1.5 rounded-md border border-border bg-background text-xs text-foreground hover:bg-surface-hover disabled:opacity-50"
+                          disabled={!hasSession || routerBusy}
+                          onClick={() => void launchDesktopRouter('file')}
+                        >
+                          Baixar .drouter
+                        </button>
+                      </div>
+                    </div>
                   </>
                 )}
               </div>
