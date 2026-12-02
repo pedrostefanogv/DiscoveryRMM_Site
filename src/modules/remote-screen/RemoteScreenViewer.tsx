@@ -572,6 +572,8 @@ export default function RemoteScreenViewer({
     };
 
     let lastRenderedSeq = 0;
+    let hasBaseFrame = false;
+    let lastMissingBaseKeyframeAt = 0;
     let isDecoding = false;
     let pendingFullFrame: ArrayBuffer | null = null;
     const pendingTileQueue: ArrayBuffer[] = [];
@@ -595,14 +597,35 @@ export default function RemoteScreenViewer({
         return;
       }
       if (pendingPaints.length === 0) return;
+      if (cursorModeRef.current !== 'local') {
+        const preCtx = canvasRef.current?.getContext('2d', { alpha: false, desynchronized: true });
+        if (preCtx) restoreCursorArea(preCtx);
+      }
       const batch = pendingPaints.splice(0, pendingPaints.length);
       let latestHeader: FrameHeader | undefined;
       for (const p of batch) {
+        const canvas = canvasRef.current;
+        const prevW = canvas?.width ?? 0;
+        const prevH = canvas?.height ?? 0;
         renderFrame(
           p.bitmaps,
           p.kind === 'tiles' ? p.rects : undefined,
           p.header,
         );
+        if (p.kind === 'full') {
+          hasBaseFrame = true;
+        } else {
+          if (canvas && (canvas.width !== prevW || canvas.height !== prevH)) {
+            hasBaseFrame = false;
+          }
+          if (!hasBaseFrame) {
+            const nowMs = Date.now();
+            if (nowMs - lastMissingBaseKeyframeAt >= 1000) {
+              lastMissingBaseKeyframeAt = nowMs;
+              requestKeyframeNow();
+            }
+          }
+        }
         if (p.header) latestHeader = p.header;
       }
       if (cursorModeRef.current !== 'local') {
@@ -1125,7 +1148,7 @@ export default function RemoteScreenViewer({
                   }
                 },
                 onStateChange: (state) => {
-                  if (state === 'failed' || state === 'closed') {
+                  if (state === 'connected' || state === 'failed' || state === 'closed') {
                     requestKeyframeNow();
                   }
                 },
@@ -1214,6 +1237,8 @@ export default function RemoteScreenViewer({
       protoOffset = 0;
       connectSent = false;
       authenticated = false;
+      hasBaseFrame = false;
+      lastMissingBaseKeyframeAt = 0;
       fragSeq = 0;
       fragTotalLen = 0;
       fragCount = 0;
