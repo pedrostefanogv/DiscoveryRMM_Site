@@ -138,6 +138,7 @@ export function useCreateTicket() {
       qc.invalidateQueries({ queryKey: KEYS.lists() });
       qc.invalidateQueries({ queryKey: KEYS.byClients() });
       qc.invalidateQueries({ queryKey: ["ticketKpi"] });
+      qc.invalidateQueries({ queryKey: ["tickets", "subtasks"] });
     },
   });
 }
@@ -154,6 +155,7 @@ export function useUpdateTicket() {
       qc.invalidateQueries({ queryKey: KEYS.lists() });
       qc.invalidateQueries({ queryKey: KEYS.byClients() });
       qc.invalidateQueries({ queryKey: ["ticketKpi"] });
+      qc.invalidateQueries({ queryKey: ["tickets", "subtasks"] });
     },
   });
 }
@@ -180,6 +182,7 @@ export function useMergeTickets() {
       qc.invalidateQueries({ queryKey: KEYS.lists() });
       qc.invalidateQueries({ queryKey: KEYS.byClients() });
       qc.invalidateQueries({ queryKey: ["ticketKpi"] });
+      qc.invalidateQueries({ queryKey: ["tickets", "subtasks"] });
     },
   });
 }
@@ -201,6 +204,7 @@ export function useUpdateTicketWorkflow() {
       qc.invalidateQueries({ queryKey: KEYS.lists() });
       qc.invalidateQueries({ queryKey: KEYS.byClients() });
       qc.invalidateQueries({ queryKey: ["ticketKpi"] });
+      qc.invalidateQueries({ queryKey: ["tickets", "subtasks"] });
     },
   });
 }
@@ -386,6 +390,7 @@ export function useReopenTicket() {
       qc.invalidateQueries({ queryKey: KEYS.lists() });
       qc.invalidateQueries({ queryKey: KEYS.byClients() });
       qc.invalidateQueries({ queryKey: ["ticketKpi"] });
+      qc.invalidateQueries({ queryKey: ["tickets", "subtasks"] });
     },
   });
 }
@@ -416,6 +421,7 @@ export function useDeleteTicket() {
       qc.invalidateQueries({ queryKey: KEYS.lists() });
       qc.invalidateQueries({ queryKey: KEYS.byClients() });
       qc.invalidateQueries({ queryKey: ["ticketKpi"] });
+      qc.invalidateQueries({ queryKey: ["tickets", "subtasks"] });
     },
   });
 }
@@ -433,8 +439,10 @@ export function useCreateTicketRelation() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: CreateTicketRelationRequest }) =>
       ticketsApi.createRelation(id, data),
-    onSuccess: (_result, vars) =>
-      qc.invalidateQueries({ queryKey: KEYS.relations(vars.id) }),
+    onSuccess: (_result, vars) => {
+      qc.invalidateQueries({ queryKey: KEYS.relations(vars.id) });
+      qc.invalidateQueries({ queryKey: ["tickets", "subtasks", vars.id] });
+    },
   });
 }
 
@@ -443,8 +451,103 @@ export function useDeleteTicketRelation() {
   return useMutation({
     mutationFn: ({ id, relationId }: { id: string; relationId: string }) =>
       ticketsApi.removeRelation(id, relationId),
-    onSuccess: (_result, vars) =>
-      qc.invalidateQueries({ queryKey: KEYS.relations(vars.id) }),
+    onSuccess: (_result, vars) => {
+      qc.invalidateQueries({ queryKey: KEYS.relations(vars.id) });
+      qc.invalidateQueries({ queryKey: ["tickets", "subtasks", vars.id] });
+    },
+  });
+}
+
+export function useTicketWorklogs(ticketId: string) {
+  return useQuery({
+    queryKey: ["tickets", "worklogs", ticketId],
+    queryFn: () => ticketsApi.listWorklogs(ticketId),
+    enabled: !!ticketId,
+  });
+}
+
+export function useCreateTicketWorklog() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      ticketId,
+      data,
+    }: {
+      ticketId: string;
+      data: import("@/api/tickets").CreateTicketWorklogRequest;
+    }) => ticketsApi.createWorklog(ticketId, data),
+    onSuccess: (_result, vars) => {
+      qc.invalidateQueries({ queryKey: ["tickets", "worklogs", vars.ticketId] });
+      qc.invalidateQueries({ queryKey: KEYS.timeline(vars.ticketId) });
+    },
+  });
+}
+
+export function useUpdateTicketWorklog() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      ticketId,
+      worklogId,
+      data,
+    }: {
+      ticketId: string;
+      worklogId: string;
+      data: import("@/api/tickets").UpdateTicketWorklogRequest;
+    }) => ticketsApi.updateWorklog(ticketId, worklogId, data),
+    onSuccess: (_result, vars) => {
+      qc.invalidateQueries({ queryKey: ["tickets", "worklogs", vars.ticketId] });
+      qc.invalidateQueries({ queryKey: ["tickets", "worklogs-report"] });
+    },
+  });
+}
+
+export function useDeleteTicketWorklog() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ticketId, worklogId }: { ticketId: string; worklogId: string }) =>
+      ticketsApi.deleteWorklog(ticketId, worklogId),
+    onSuccess: (_result, vars) => {
+      qc.invalidateQueries({ queryKey: ["tickets", "worklogs", vars.ticketId] });
+      qc.invalidateQueries({ queryKey: ["tickets", "worklogs-report"] });
+    },
+  });
+}
+
+export function useTicketWorklogsReport(
+  params: import("@/api/tickets").TicketWorklogReportQuery,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: ["tickets", "worklogs-report", params],
+    queryFn: () => ticketsApi.getWorklogsReport(params),
+    enabled,
+  });
+}
+
+export function useTicketSubtasks(ticketId: string) {
+  return useQuery({
+    queryKey: ["tickets", "subtasks", ticketId],
+    queryFn: () => ticketsApi.listSubtasks(ticketId),
+    enabled: !!ticketId,
+  });
+}
+
+export function useCreateTicketSubtask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      ticketId,
+      data,
+    }: {
+      ticketId: string;
+      data: import("@/api/tickets").CreateTicketSubtaskRequest;
+    }) => ticketsApi.createSubtask(ticketId, data),
+    onSuccess: (_result, vars) => {
+      qc.invalidateQueries({ queryKey: ["tickets", "subtasks", vars.ticketId] });
+      qc.invalidateQueries({ queryKey: KEYS.relations(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: KEYS.lists() });
+    },
   });
 }
 

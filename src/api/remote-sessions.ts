@@ -46,6 +46,8 @@ export interface StartRemoteSessionRequest {
     rootPath?: string;
     /** Índice do monitor para captura de tela (0 = primário). Default: 0. */
     monitorIndex?: number;
+    /** Chamado vinculado à sessão remota (opcional). */
+    ticketId?: string;
 }
 
 export interface RemoteSessionResponse {

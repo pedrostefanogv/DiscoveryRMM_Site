@@ -30,6 +30,7 @@ import {
   useUpdateTicketSavedView,
 } from '@/hooks/useTicketSavedViews';
 import { Icon, Button, Card, ConfirmDialog, DataTable, Badge, Loading, Modal, Input, PageHeader, Pagination, Select, Tooltip } from '@/components/ui';
+import { TicketWorklogsReportModal } from '@/components/tickets/TicketWorklogsReportModal';
 import { TicketAnswerMatch } from '@/api';
 import type {
   CreateTicketRequest,
@@ -342,6 +343,7 @@ export default function TicketList() {
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [worklogReportOpen, setWorklogReportOpen] = useState(false);
   const [savedViewModalOpen, setSavedViewModalOpen] = useState(false);
   const [editingSavedView, setEditingSavedView] = useState<TicketSavedView | null>(null);
   const [activeSavedViewId, setActiveSavedViewId] = useState<string | null>(null);
@@ -1485,10 +1487,17 @@ export default function TicketList() {
           <Icon name="refresh" className={`h-4 w-4 ${tickets.isFetching || kpiQuery.isFetching ? 'animate-spin' : ''}`} />
           Atualizar
         </Button>
+        <Button variant="secondary" onClick={() => setWorklogReportOpen(true)}>
+          <Icon name="timer" className="h-4 w-4" /> Relatório de Horas
+        </Button>
         <Button onClick={() => setModalOpen(true)}>
           <Icon name="add" className="h-4 w-4" /> Novo Chamado
         </Button>
       </PageHeader>
+      <TicketWorklogsReportModal
+        open={worklogReportOpen}
+        onClose={() => setWorklogReportOpen(false)}
+      />
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
         <KpiTile

@@ -248,6 +248,7 @@ export default function RemoteSession() {
   const [searchParams] = useSearchParams();
 
   const agentId = searchParams.get('agentId') ?? '';
+  const ticketId = searchParams.get('ticketId') || undefined;
   // Kinds para os quais o WebRTC está autorizado na config EFETIVA do site
   // (herdada). Vazio = WebRTC desligado, e toda sessão sobe em NATS.
   const [webRtcKinds, setWebRtcKinds] = useState<string[]>([]);
@@ -1141,6 +1142,7 @@ export default function RemoteSession() {
         quality: startQuality as StartRemoteSessionRequest['quality'],
         codec: startCodec as StartRemoteSessionRequest['codec'],
         durationMinutes: 30,
+        ...(ticketId ? { ticketId } : {}),
         // force=false (default): não mata outras sessões silenciosamente. As
         // sessões concorrentes já foram encerradas acima com stop explícito.
         // force=true: sobrepõe uma sessão ativa existente do mesmo agent.
@@ -1402,6 +1404,7 @@ export default function RemoteSession() {
         quality: liveQuality as StartRemoteSessionRequest['quality'],
         codec: liveCodec as StartRemoteSessionRequest['codec'],
         durationMinutes: 30,
+        ...(ticketId ? { ticketId } : {}),
         force: useForce,
         shell: newShell,
         // Mesma lógica do startTabSession: console já nasce no tamanho do fit.
@@ -1676,6 +1679,7 @@ export default function RemoteSession() {
         quality: (qs.mode === 'hd' ? 'ultra' : qs.quality) as StartRemoteSessionRequest['quality'],
         codec: (qs.mode === 'hd' ? 'webp' : qs.codec) as StartRemoteSessionRequest['codec'],
         durationMinutes: 30,
+        ...(ticketId ? { ticketId } : {}),
         force: useForce,
         monitorIndex: newMonitor,
       });

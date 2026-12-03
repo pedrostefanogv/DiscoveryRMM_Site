@@ -25,7 +25,12 @@ import {
   useDeleteTicket,
   useMergeTickets,
   useTickets,
+  useTicketRemoteSessions,
+  useEndTicketRemoteSession,
 } from '@/hooks/useTickets';
+import { useTicketPresence } from '@/hooks/useTicketPresence';
+import { useTicketDetailRealtime } from '@/hooks/useTicketDetailRealtime';
+import { openRemoteSessionPopup } from '@/pages/agents/remoteSessionLauncher';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useTicketMacros } from '@/hooks/useSupportProductivity';
 import { useAuthorization } from '@/auth/authorization';
@@ -38,6 +43,8 @@ import { WatchersSection } from '@/components/tickets/WatchersSection';
 import { TicketAiAssignmentCard } from '@/components/tickets/TicketAiAssignmentCard';
 import { TicketFieldsSection } from '@/components/tickets/TicketFieldsSection';
 import { TicketRelationsSection } from '@/components/tickets/TicketRelationsSection';
+import { TicketWorklogsSection } from '@/components/tickets/TicketWorklogsSection';
+import { TicketSubtasksSection } from '@/components/tickets/TicketSubtasksSection';
 import { RequesterPickerModal } from '@/components/tickets/RequesterPickerModal';
 import { AgentPickerModal } from '@/components/tickets/AgentPickerModal';
 import { DepartmentPickerModal } from '@/components/tickets/DepartmentPickerModal';
@@ -197,6 +204,11 @@ export default function TicketDetail() {
   }, [session.accessToken, currentUserId, iamUsersById]);
 
   // Hook chamado antes dos returns condicionais (usa dados do ticket quando disponíveis).
+  const otherViewers = useTicketPresence(id);
+  useTicketDetailRealtime(id, {
+    clientId: ticket.data?.clientId ?? null,
+    siteId: ticket.data?.siteId ?? null,
+  });
   const attachmentSettings = useEffectiveTicketAttachmentSettings(
     ticket.data?.siteId ?? null,
     ticket.data?.clientId ?? null,
@@ -251,6 +263,16 @@ export default function TicketDetail() {
         <Badge color={p.color}>{p.label}</Badge>
         {currentState && (
           <TicketStateBadge name={currentState.name} color={currentState.color} />
+        )}
+        {otherViewers.length > 0 && (
+          <span title={otherViewers.map(v => v.displayName).join(', ')}>
+            <Badge color="warning">
+              <Icon name="visibility" className="mr-1 inline h-3.5 w-3.5" />
+              {otherViewers.length === 1
+                ? `${otherViewers[0].displayName} visualizando`
+                : `${otherViewers[0].displayName} +${otherViewers.length - 1} visualizando`}
+            </Badge>
+          </span>
         )}
         <ReopenButton
           ticketId={t.id}
@@ -1533,6 +1555,11 @@ function TicketSummaryPanel({
   // (fechar) e quais destinos são válidos para ele. Vem do backend para o
   // console não reimplementar a autorização.
   const { capabilities } = useTicketCapabilities(ticketId);
+  const authz = useAuthorization();
+  const canRemoteControl =
+    Boolean(agentId) && authz.hasAnyPermission(['Agents.Execute', 'Agents.Edit', 'agents.*', 'admin.*']);
+  const remoteSessionsQuery = useTicketRemoteSessions(ticketId);
+  const endRemoteSession = useEndTicketRemoteSession();
   const updateRequester = useUpdateTicket();
   const iamUsers = useIamUsers();
   const agentQuery = useAgent(agentId ?? undefined);
@@ -2042,18 +2069,58 @@ function TicketSummaryPanel({
                   </p>
                 )}
               </div>
-              {capabilities.canEdit && (
-                <button
-                  type="button"
-                  onClick={() => setAgentModalOpen(true)}
-                  aria-label={agentId ? 'Alterar agent' : 'Vincular agent'}
-                  title={agentId ? 'Alterar agent' : 'Vincular agent'}
-                  className="shrink-0 rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground"
-                >
-                  <Icon name="desktop_windows" className="h-4 w-4" />
-                </button>
-              )}
+              <div className="flex shrink-0 items-center gap-1">
+                {canRemoteControl && agentId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void openRemoteSessionPopup({ agentId, ticketId, kind: 'screen', transport: 'nats' }).catch((err: unknown) => {
+                        toast.error(err instanceof Error && err.message ? err.message : 'Falha ao abrir acesso remoto');
+                      });
+                    }}
+                    aria-label="Iniciar acesso remoto"
+                    title="Abrir acesso remoto 1-clique nesta máquina"
+                    className="rounded-lg p-1 text-primary transition-colors hover:bg-primary/10"
+                  >
+                    <Icon name="desktop_windows" className="h-4 w-4" />
+                  </button>
+                )}
+                {capabilities.canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setAgentModalOpen(true)}
+                    aria-label={agentId ? 'Alterar agent' : 'Vincular agent'}
+                    title={agentId ? 'Alterar agent' : 'Vincular agent'}
+                    className="rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground"
+                  >
+                    <Icon name="edit" className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
             </div>
+            {(remoteSessionsQuery.data?.length ?? 0) > 0 && (
+              <div className="mt-2 space-y-1 rounded-lg border border-border/70 bg-surface-light/50 p-2">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                  Sessões remotas ({remoteSessionsQuery.data!.length})
+                </p>
+                {remoteSessionsQuery.data!.slice(0, 3).map((s) => (
+                  <div key={s.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-muted-foreground">
+                      {formatDateTime(s.startedAt)} · {s.endedAt ? 'Encerrada' : 'Ativa'}
+                    </span>
+                    {!s.endedAt && capabilities.canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => endRemoteSession.mutate({ ticketId, sessionId: s.id, data: {} })}
+                        className="shrink-0 text-[11px] text-primary hover:underline"
+                      >
+                        Encerrar
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </dd>
         </div>
 
@@ -2181,6 +2248,14 @@ function TicketSummaryPanel({
 
       <div className="mt-4 border-t border-border pt-4">
         <TicketFieldsSection ticketId={ticketId} departmentId={departmentId} />
+      </div>
+
+      <div className="mt-4 border-t border-border pt-4">
+        <TicketWorklogsSection ticketId={ticketId} canEdit={capabilities.canEdit} />
+      </div>
+
+      <div className="mt-4 border-t border-border pt-4">
+        <TicketSubtasksSection ticketId={ticketId} canEdit={capabilities.canEdit} />
       </div>
 
       <div className="mt-4 border-t border-border pt-4">

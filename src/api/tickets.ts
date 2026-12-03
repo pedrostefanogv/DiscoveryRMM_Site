@@ -190,6 +190,116 @@ function normalizeTicketRemoteSessions(
   return [];
 }
 
+export interface TicketViewerPresence {
+  userId: string;
+  displayName: string;
+  lastSeenAt: string;
+}
+
+export interface TicketWorklog {
+  id: string;
+  ticketId: string;
+  userId: string;
+  userName: string;
+  minutes: number;
+  description?: string | null;
+  isBillable: boolean;
+  workDate: string;
+  createdAt: string;
+}
+
+export interface TicketWorklogsSummary {
+  items: TicketWorklog[];
+  totalMinutes: number;
+  billableMinutes: number;
+  nonBillableMinutes: number;
+}
+
+export interface CreateTicketWorklogRequest {
+  minutes: number;
+  description?: string;
+  isBillable?: boolean;
+  workDate?: string;
+}
+
+export interface UpdateTicketWorklogRequest {
+  minutes?: number;
+  description?: string;
+  isBillable?: boolean;
+  workDate?: string;
+}
+
+export interface TicketWorklogReportQuery {
+  from?: string;
+  to?: string;
+  clientId?: string;
+  billableOnly?: boolean;
+}
+
+export interface TicketWorklogReportClientSummary {
+  clientId: string;
+  clientName: string;
+  entriesCount: number;
+  totalMinutes: number;
+  billableMinutes: number;
+  nonBillableMinutes: number;
+}
+
+export interface TicketWorklogReportItem {
+  id: string;
+  ticketId: string;
+  ticketTitle: string;
+  clientId: string;
+  clientName: string;
+  userName: string;
+  minutes: number;
+  description?: string | null;
+  isBillable: boolean;
+  workDate: string;
+}
+
+export interface TicketWorklogReport {
+  totalMinutes: number;
+  billableMinutes: number;
+  nonBillableMinutes: number;
+  byClient: TicketWorklogReportClientSummary[];
+  items: TicketWorklogReportItem[];
+}
+
+export interface TicketSubtaskParent {
+  id: string;
+  title: string;
+  closedAt?: string | null;
+}
+
+export interface TicketSubtaskItem {
+  id: string;
+  title: string;
+  priority: string;
+  workflowStateName?: string | null;
+  workflowStateColor?: string | null;
+  isCompleted: boolean;
+  assignedToName?: string | null;
+  createdAt: string;
+  closedAt?: string | null;
+}
+
+export interface TicketSubtasksSummary {
+  parent?: TicketSubtaskParent | null;
+  total: number;
+  completed: number;
+  open: number;
+  progressPercent: number;
+  items: TicketSubtaskItem[];
+}
+
+export interface CreateTicketSubtaskRequest {
+  title: string;
+  description?: string;
+  priority?: number;
+  assignedToUserId?: string;
+}
+
 export const ticketsApi = {
   list: (params: TicketsQuery = {}) =>
     api.get<CursorPageDto<Ticket>>(BASE, params as Record<string, unknown>),
@@ -324,6 +434,49 @@ export const ticketsApi = {
   getTimeline: (ticketId: string) =>
     api.get<import("./types").TicketTimelineEntry[]>(
       `${BASE}/${ticketId}/audit/timeline`,
+    ),
+
+  // Presence / Collision Detection
+  touchPresence: (ticketId: string, clientId?: string) =>
+    api.post<{ viewers: TicketViewerPresence[]; ttlSeconds: number }>(
+      `${BASE}/${ticketId}/presence${clientId ? `?clientId=${encodeURIComponent(clientId)}` : ""}`,
+      {},
+    ),
+
+  clearPresence: (ticketId: string, clientId?: string) =>
+    api.del<void>(
+      `${BASE}/${ticketId}/presence${clientId ? `?clientId=${encodeURIComponent(clientId)}` : ""}`,
+    ),
+
+  getPresence: (ticketId: string) =>
+    api.get<{ viewers: TicketViewerPresence[]; ttlSeconds: number }>(
+      `${BASE}/${ticketId}/presence`,
+    ),
+
+  // Worklogs (Registro de Tempo e Faturamento)
+  listWorklogs: (ticketId: string) =>
+    api.get<TicketWorklogsSummary>(`${BASE}/${ticketId}/worklogs`),
+
+  createWorklog: (ticketId: string, data: CreateTicketWorklogRequest) =>
+    api.post<TicketWorklog>(`${BASE}/${ticketId}/worklogs`, data),
+
+  updateWorklog: (ticketId: string, worklogId: string, data: UpdateTicketWorklogRequest) =>
+    api.patch<TicketWorklog>(`${BASE}/${ticketId}/worklogs/${worklogId}`, data),
+
+  deleteWorklog: (ticketId: string, worklogId: string) =>
+    api.del<void>(`${BASE}/${ticketId}/worklogs/${worklogId}`),
+
+  getWorklogsReport: (params: TicketWorklogReportQuery = {}) =>
+    api.get<TicketWorklogReport>(`${BASE}/worklogs/report`, params as Record<string, unknown>),
+
+  // Sub-chamados (Pai / Filho com progresso)
+  listSubtasks: (ticketId: string) =>
+    api.get<TicketSubtasksSummary>(`${BASE}/${ticketId}/subtasks`),
+
+  createSubtask: (ticketId: string, data: CreateTicketSubtaskRequest) =>
+    api.post<{ id: string; title: string; priority: string; createdAt: string }>(
+      `${BASE}/${ticketId}/subtasks`,
+      data,
     ),
 
   // SLA
