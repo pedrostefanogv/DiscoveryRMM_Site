@@ -31,6 +31,7 @@ import {
 } from '@/hooks/useTicketSavedViews';
 import { Icon, Button, Card, ConfirmDialog, DataTable, Badge, Loading, Modal, Input, PageHeader, Pagination, Select, Tooltip } from '@/components/ui';
 import { TicketWorklogsReportModal } from '@/components/tickets/TicketWorklogsReportModal';
+import { useMyPendingApprovals } from '@/hooks/useTickets';
 import { TicketAnswerMatch } from '@/api';
 import type {
   CreateTicketRequest,
@@ -344,6 +345,8 @@ export default function TicketList() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [worklogReportOpen, setWorklogReportOpen] = useState(false);
+  const [myApprovalsOpen, setMyApprovalsOpen] = useState(false);
+  const myPendingApprovals = useMyPendingApprovals();
   const [savedViewModalOpen, setSavedViewModalOpen] = useState(false);
   const [editingSavedView, setEditingSavedView] = useState<TicketSavedView | null>(null);
   const [activeSavedViewId, setActiveSavedViewId] = useState<string | null>(null);
@@ -1490,6 +1493,12 @@ export default function TicketList() {
         <Button variant="secondary" onClick={() => setWorklogReportOpen(true)}>
           <Icon name="timer" className="h-4 w-4" /> Relatório de Horas
         </Button>
+        {(myPendingApprovals.data?.length ?? 0) > 0 && (
+          <Button variant="secondary" onClick={() => setMyApprovalsOpen(true)}>
+            <Icon name="verified_user" className="h-4 w-4 text-warning" />
+            Minhas aprovações ({myPendingApprovals.data!.length})
+          </Button>
+        )}
         <Button onClick={() => setModalOpen(true)}>
           <Icon name="add" className="h-4 w-4" /> Novo Chamado
         </Button>
@@ -1498,6 +1507,45 @@ export default function TicketList() {
         open={worklogReportOpen}
         onClose={() => setWorklogReportOpen(false)}
       />
+      <Modal
+        open={myApprovalsOpen}
+        onClose={() => setMyApprovalsOpen(false)}
+        title="Aprovações aguardando minha decisão"
+      >
+        <div className="space-y-2">
+          {(myPendingApprovals.data ?? []).length === 0 ? (
+            <p className="text-sm text-muted">Nenhuma aprovação pendente no momento.</p>
+          ) : (
+            <ul className="max-h-80 space-y-2 overflow-auto">
+              {(myPendingApprovals.data ?? []).map((item) => (
+                <li key={item.approvalId}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyApprovalsOpen(false);
+                      navigate(`/tickets/${item.ticketId}`);
+                    }}
+                    className="flex w-full items-start justify-between gap-3 rounded-lg border border-border bg-surface-light/40 p-3 text-left transition-colors hover:border-primary/40 hover:bg-surface-light"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground">{item.title}</p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        Chamado: {item.ticketTitle}
+                      </p>
+                      {item.requestedByName && (
+                        <p className="text-[11px] text-muted">
+                          Solicitado por {item.requestedByName}
+                        </p>
+                      )}
+                    </div>
+                    <Badge color="warning">Pendente</Badge>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Modal>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
         <KpiTile

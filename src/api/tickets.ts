@@ -266,6 +266,59 @@ export interface TicketWorklogReport {
   items: TicketWorklogReportItem[];
 }
 
+export type TicketApprovalStatus = 'Pending' | 'Approved' | 'Rejected' | 'Cancelled';
+
+export interface TicketApprovalItem {
+  id: string;
+  ticketId: string;
+  title: string;
+  reason?: string | null;
+  status: TicketApprovalStatus;
+  requestedByUserId?: string | null;
+  requestedByName?: string | null;
+  approverUserId: string;
+  approverName: string;
+  decidedByUserId?: string | null;
+  decidedByName?: string | null;
+  decisionComment?: string | null;
+  pauseSla: boolean;
+  blockCloseUntilApproved: boolean;
+  createdAt: string;
+  decidedAt?: string | null;
+}
+
+export interface TicketApprovalsSummary {
+  templateRequiresApproval: boolean;
+  templateApprovalPrompt?: string | null;
+  pendingCount: number;
+  blocksClose: boolean;
+  items: TicketApprovalItem[];
+}
+
+export interface CreateTicketApprovalRequest {
+  title: string;
+  approverUserId?: string;
+  approverUserIds?: string[];
+  reason?: string;
+  pauseSla?: boolean;
+  blockCloseUntilApproved?: boolean;
+}
+
+export interface DecideTicketApprovalRequest {
+  approved: boolean;
+  comment?: string;
+}
+
+export interface PendingApprovalMineItem {
+  approvalId: string;
+  ticketId: string;
+  ticketTitle: string;
+  title: string;
+  reason?: string | null;
+  requestedByName?: string | null;
+  createdAt: string;
+}
+
 export interface TicketSubtaskParent {
   id: string;
   title: string;
@@ -478,6 +531,28 @@ export const ticketsApi = {
       `${BASE}/${ticketId}/subtasks`,
       data,
     ),
+
+  // Aprovações
+  listApprovals: (ticketId: string) =>
+    api.get<TicketApprovalsSummary>(`${BASE}/${ticketId}/approvals`),
+
+  createApproval: (ticketId: string, data: CreateTicketApprovalRequest) =>
+    api.post<Array<{ id: string; ticketId: string; title: string; status: string; approverUserId: string; createdAt: string }>>(
+      `${BASE}/${ticketId}/approvals`,
+      data,
+    ),
+
+  decideApproval: (ticketId: string, approvalId: string, data: DecideTicketApprovalRequest) =>
+    api.post<{ id: string; status: string; decidedAt: string; decisionComment?: string | null }>(
+      `${BASE}/${ticketId}/approvals/${approvalId}/decision`,
+      data,
+    ),
+
+  cancelApproval: (ticketId: string, approvalId: string) =>
+    api.post<void>(`${BASE}/${ticketId}/approvals/${approvalId}/cancel`, {}),
+
+  listMyPendingApprovals: () =>
+    api.get<PendingApprovalMineItem[]>(`${BASE}/approvals/pending-mine`),
 
   // SLA
   getSlaDetails: (ticketId: string) =>

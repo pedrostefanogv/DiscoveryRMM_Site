@@ -69,6 +69,11 @@ export interface TicketTemplateDto {
    */
   deletedAt?: string | null;
   deletedBy?: string | null;
+  requiresApproval?: boolean;
+  defaultApproverUserId?: string | null;
+  pauseSlaOnApproval?: boolean;
+  blockCloseUntilApproved?: boolean;
+  approvalPrompt?: string | null;
 }
 
 /**
@@ -98,6 +103,11 @@ export interface UpsertTicketTemplateRequest {
   customFieldDefaultsJson: string;
   questionsJson: string;
   isActive: boolean;
+  requiresApproval?: boolean;
+  defaultApproverUserId?: string | null;
+  pauseSlaOnApproval?: boolean;
+  blockCloseUntilApproved?: boolean;
+  approvalPrompt?: string | null;
 }
 
 // ── Canais de notificação ────────────────────────────────────────────────

@@ -9,6 +9,7 @@ import {
 import { useClients } from '@/hooks/useClients';
 import { useDepartments } from '@/hooks/useDepartments';
 import { useDepartmentTicketSchema } from '@/hooks/useDepartmentCustomFields';
+import { useIamUsers } from '@/hooks/useIdentity';
 import type { UpsertTicketTemplateRequest } from '@/api';
 import { TicketSchemaFieldInput } from '@/components/tickets/TicketSchemaFieldInput';
 import { TemplateQuestionsEditor } from '@/components/tickets/TemplateQuestionsEditor';
@@ -27,6 +28,8 @@ import toast from 'react-hot-toast';
 const EMPTY: UpsertTicketTemplateRequest = {
   clientId: null, departmentId: null, name: '', title: '', description: '',
   priority: null, category: null, customFieldDefaultsJson: '{}', questionsJson: '[]', isActive: true,
+  requiresApproval: false, defaultApproverUserId: null, pauseSlaOnApproval: true,
+  blockCloseUntilApproved: true, approvalPrompt: null,
 };
 
 const PRIORITY_OPTIONS = [
@@ -154,6 +157,11 @@ export default function TicketTemplateFormPage() {
         customFieldDefaultsJson: template.customFieldDefaultsJson,
         questionsJson: template.questionsJson,
         isActive: template.isActive,
+        requiresApproval: template.requiresApproval ?? false,
+        defaultApproverUserId: template.defaultApproverUserId ?? null,
+        pauseSlaOnApproval: template.pauseSlaOnApproval ?? true,
+        blockCloseUntilApproved: template.blockCloseUntilApproved ?? true,
+        approvalPrompt: template.approvalPrompt ?? null,
       }
     : EMPTY;
 
@@ -187,6 +195,19 @@ function TicketTemplateForm({
   );
 
   const clients = useClients();
+  const iamUsers = useIamUsers();
+  const approverOptions = useMemo(
+    () => [
+      { value: '', label: 'Escolher no chamado (sem aprovador fixo)' },
+      ...(iamUsers.data ?? [])
+        .filter((u) => u.isActive)
+        .map((u) => ({
+          value: u.id,
+          label: u.fullName?.trim() ? `${u.fullName} (${u.login})` : u.login,
+        })),
+    ],
+    [iamUsers.data],
+  );
   const departments = useDepartments({ clientId: form.clientId ?? undefined, includeGlobal: true });
   const schemaQuery = useDepartmentTicketSchema(form.departmentId, !!form.departmentId);
   const schemaFields = useMemo(
@@ -375,6 +396,59 @@ function TicketTemplateForm({
           <input type="checkbox" checked={form.isActive} onChange={(e) => set('isActive', e.target.checked)} className="rounded bg-surface-light border-border" />
           Ativo
         </label>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Aprovação"
+          subtitle="Controle se chamados abertos por este modelo exigem aprovação no portal."
+        />
+        <label className="flex items-center gap-2 text-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={Boolean(form.requiresApproval)}
+            onChange={(e) => set('requiresApproval', e.target.checked)}
+            className="rounded border-border bg-surface-light"
+          />
+          Requer aprovação
+        </label>
+        {form.requiresApproval && (
+          <div className="mt-4 space-y-4">
+            <Select
+              label="Aprovador padrão (opcional — deixe em branco para escolher no chamado)"
+              options={approverOptions}
+              value={form.defaultApproverUserId ?? ''}
+              onChange={(e) => set('defaultApproverUserId', e.target.value || null)}
+            />
+            <Input
+              label="Instrução / motivo padrão (opcional)"
+              value={form.approvalPrompt ?? ''}
+              onChange={(e) => set('approvalPrompt', e.target.value || null)}
+              placeholder="Ex.: Validar liberação de acesso com o gestor da área."
+              maxLength={500}
+            />
+            <div className="flex flex-wrap gap-6 text-sm text-muted-foreground">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={form.pauseSlaOnApproval ?? true}
+                  onChange={(e) => set('pauseSlaOnApproval', e.target.checked)}
+                  className="rounded border-border bg-surface-light"
+                />
+                Pausar SLA enquanto aguarda aprovação
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={form.blockCloseUntilApproved ?? true}
+                  onChange={(e) => set('blockCloseUntilApproved', e.target.checked)}
+                  className="rounded border-border bg-surface-light"
+                />
+                Bloquear fechamento enquanto pendente
+              </label>
+            </div>
+          </div>
+        )}
       </Card>
 
       <TemplateQuestionsEditor

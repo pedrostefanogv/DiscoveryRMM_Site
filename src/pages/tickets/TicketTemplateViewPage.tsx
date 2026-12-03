@@ -182,6 +182,31 @@ export default function TicketTemplateViewPage() {
         />
       </Card>
 
+      {template.requiresApproval && (
+        <Card>
+          <CardHeader title="Aprovação configurada" subtitle="Regras aplicadas quando um chamado usa este modelo." />
+          <div className="space-y-1 text-sm text-muted-foreground">
+            <p>
+              <strong className="text-foreground">Aprovador padrão:</strong>{' '}
+              {template.defaultApproverUserId ? 'Definido (envia solicitação automática na abertura)' : 'Escolhido no chamado'}
+            </p>
+            <p>
+              <strong className="text-foreground">SLA:</strong>{' '}
+              {template.pauseSlaOnApproval !== false ? 'Pausado enquanto aguarda aprovação' : 'Não pausa SLA'}
+            </p>
+            <p>
+              <strong className="text-foreground">Fechamento:</strong>{' '}
+              {template.blockCloseUntilApproved !== false ? 'Bloqueado enquanto houver aprovação pendente' : 'Apenas informativo'}
+            </p>
+            {template.approvalPrompt && (
+              <p>
+                <strong className="text-foreground">Instrução:</strong> {template.approvalPrompt}
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
+
       <ConfirmDialog
         open={confirmDelete}
         title="Mover template para a lixeira"

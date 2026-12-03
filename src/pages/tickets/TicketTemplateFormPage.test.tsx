@@ -65,6 +65,9 @@ vi.mock('@/hooks/useDepartmentCustomFields', () => ({
 vi.mock('@/hooks/useCustomFieldTemplates', () => ({
   useCustomFieldTemplates: () => ({ data: [] }),
 }));
+vi.mock('@/hooks/useIdentity', () => ({
+  useIamUsers: () => ({ data: [] }),
+}));
 
 import TicketTemplateFormPage from './TicketTemplateFormPage';
 

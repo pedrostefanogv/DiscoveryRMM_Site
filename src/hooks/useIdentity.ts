@@ -61,10 +61,11 @@ const IAM_KEYS = {
   groupPolicyReconcile: ["iam", "group-policy", "reconcile"] as const,
 };
 
-export function useIamUsers() {
+export function useIamUsers(enabled = true) {
   return useQuery({
     queryKey: IAM_KEYS.users,
     queryFn: () => iamApi.listUsers(),
+    enabled,
     select: (data) =>
       normalizeArray(data as CursorPageDto<UserDto> | UserDto[]),
   });

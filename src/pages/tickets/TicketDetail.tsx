@@ -27,6 +27,7 @@ import {
   useTickets,
   useTicketRemoteSessions,
   useEndTicketRemoteSession,
+  useTicketApprovals,
 } from '@/hooks/useTickets';
 import { useTicketPresence } from '@/hooks/useTicketPresence';
 import { useTicketDetailRealtime } from '@/hooks/useTicketDetailRealtime';
@@ -45,6 +46,7 @@ import { TicketFieldsSection } from '@/components/tickets/TicketFieldsSection';
 import { TicketRelationsSection } from '@/components/tickets/TicketRelationsSection';
 import { TicketWorklogsSection } from '@/components/tickets/TicketWorklogsSection';
 import { TicketSubtasksSection } from '@/components/tickets/TicketSubtasksSection';
+import { TicketApprovalsSection } from '@/components/tickets/TicketApprovalsSection';
 import { RequesterPickerModal } from '@/components/tickets/RequesterPickerModal';
 import { AgentPickerModal } from '@/components/tickets/AgentPickerModal';
 import { DepartmentPickerModal } from '@/components/tickets/DepartmentPickerModal';
@@ -205,6 +207,7 @@ export default function TicketDetail() {
 
   // Hook chamado antes dos returns condicionais (usa dados do ticket quando disponíveis).
   const otherViewers = useTicketPresence(id);
+  const approvalsSummary = useTicketApprovals(id ?? '');
   useTicketDetailRealtime(id, {
     clientId: ticket.data?.clientId ?? null,
     siteId: ticket.data?.siteId ?? null,
@@ -263,6 +266,12 @@ export default function TicketDetail() {
         <Badge color={p.color}>{p.label}</Badge>
         {currentState && (
           <TicketStateBadge name={currentState.name} color={currentState.color} />
+        )}
+        {(approvalsSummary.data?.pendingCount ?? 0) > 0 && (
+          <Badge color="warning">
+            <Icon name="verified_user" className="mr-1 inline h-3.5 w-3.5" />
+            Aguardando aprovação ({approvalsSummary.data!.pendingCount})
+          </Badge>
         )}
         {otherViewers.length > 0 && (
           <span title={otherViewers.map(v => v.displayName).join(', ')}>
@@ -2248,6 +2257,15 @@ function TicketSummaryPanel({
 
       <div className="mt-4 border-t border-border pt-4">
         <TicketFieldsSection ticketId={ticketId} departmentId={departmentId} />
+      </div>
+
+      <div className="mt-4 border-t border-border pt-4">
+        <TicketApprovalsSection
+          ticketId={ticketId}
+          canEdit={capabilities.canEdit}
+          canDelete={authz.hasAnyPermission(['Tickets.Delete', 'tickets.*', 'admin.*'])}
+          currentUserId={currentUserId}
+        />
       </div>
 
       <div className="mt-4 border-t border-border pt-4">

@@ -525,6 +525,78 @@ export function useTicketWorklogsReport(
   });
 }
 
+export function useTicketApprovals(ticketId: string) {
+  return useQuery({
+    queryKey: ["tickets", "approvals", ticketId],
+    queryFn: () => ticketsApi.listApprovals(ticketId),
+    enabled: !!ticketId,
+  });
+}
+
+export function useCreateTicketApproval() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      ticketId,
+      data,
+    }: {
+      ticketId: string;
+      data: import("@/api/tickets").CreateTicketApprovalRequest;
+    }) => ticketsApi.createApproval(ticketId, data),
+    onSuccess: (_result, vars) => {
+      qc.invalidateQueries({ queryKey: ["tickets", "approvals", vars.ticketId] });
+      qc.invalidateQueries({ queryKey: KEYS.detail(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: KEYS.timeline(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: KEYS.slaDetails(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: ["tickets", "approvals-mine"] });
+    },
+  });
+}
+
+export function useDecideTicketApproval() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      ticketId,
+      approvalId,
+      data,
+    }: {
+      ticketId: string;
+      approvalId: string;
+      data: import("@/api/tickets").DecideTicketApprovalRequest;
+    }) => ticketsApi.decideApproval(ticketId, approvalId, data),
+    onSuccess: (_result, vars) => {
+      qc.invalidateQueries({ queryKey: ["tickets", "approvals", vars.ticketId] });
+      qc.invalidateQueries({ queryKey: KEYS.detail(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: KEYS.timeline(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: KEYS.slaDetails(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: ["tickets", "approvals-mine"] });
+    },
+  });
+}
+
+export function useCancelTicketApproval() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ticketId, approvalId }: { ticketId: string; approvalId: string }) =>
+      ticketsApi.cancelApproval(ticketId, approvalId),
+    onSuccess: (_result, vars) => {
+      qc.invalidateQueries({ queryKey: ["tickets", "approvals", vars.ticketId] });
+      qc.invalidateQueries({ queryKey: KEYS.detail(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: KEYS.timeline(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: KEYS.slaDetails(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: ["tickets", "approvals-mine"] });
+    },
+  });
+}
+
+export function useMyPendingApprovals() {
+  return useQuery({
+    queryKey: ["tickets", "approvals-mine"],
+    queryFn: () => ticketsApi.listMyPendingApprovals(),
+  });
+}
+
 export function useTicketSubtasks(ticketId: string) {
   return useQuery({
     queryKey: ["tickets", "subtasks", ticketId],

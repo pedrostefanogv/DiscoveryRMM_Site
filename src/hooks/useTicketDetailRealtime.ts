@@ -73,6 +73,7 @@ export function useTicketDetailRealtime(
       void queryClient.invalidateQueries({ queryKey: ["tickets", "sla-details", ticketId] });
       void queryClient.invalidateQueries({ queryKey: ["tickets", "subtasks", ticketId] });
       void queryClient.invalidateQueries({ queryKey: ["tickets", "worklogs", ticketId] });
+      void queryClient.invalidateQueries({ queryKey: ["tickets", "approvals", ticketId] });
     };
 
     void (async () => {
