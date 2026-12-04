@@ -281,6 +281,112 @@ export function decideSaveAction(params: {
   return "skip";
 }
 
+/** Rótulo legível de cada origem de configuração (espelha ConfigurationPriorityType). */
+export type ProxyOriginKind = "block" | "site" | "client" | "global" | "unknown";
+
+/**
+ * Descreve de ONDE vem a política de proxy que está de fato valendo no escopo.
+ *
+ * Existe porque a tela mostrava só o checkbox "Definir política neste nível":
+ * com ele DESMARCADO o operador não tinha como saber se o cliente/site estava
+ * herdando do global, herdando de um cliente, ou se havia uma política gravada
+ * (sobrescrevendo) que ele não estava vendo — e o histórico de auditoria vazio
+ * não distingue "nunca configurado" de "configurado e depois limpo".
+ *
+ * @param priority Valor de `inheritance["RemoteProxyPolicyJson"]` do
+ *        /effective (ConfigurationPriorityType). `undefined`/`null` quando o
+ *        endpoint não devolveu a chave.
+ */
+export function describeOrigin(priority: number | null | undefined): {
+  kind: ProxyOriginKind;
+  /** Rótulo curto para o selo. */
+  label: string;
+  /** Frase explicando o efeito prático para o operador. */
+  detail: string;
+} {
+  switch (priority) {
+    case 0:
+      return {
+        kind: "block",
+        label: "Bloqueado no nível superior",
+        detail:
+          "A política foi travada em um nível acima (Global/Cliente) e não pode ser alterada aqui. " +
+          "Remova o bloqueio no nível que a definiu para editar neste escopo.",
+      };
+    case 4:
+      return {
+        kind: "site",
+        label: "Definida neste site",
+        detail: "Este site sobrescreve a política do cliente e do global. O que está abaixo é o que vale.",
+      };
+    case 3:
+      return {
+        kind: "client",
+        label: "Herdada do cliente",
+        detail:
+          "Este site não define política própria: ele usa a do cliente. Editar aqui passa a sobrescrever o cliente por inteiro.",
+      };
+    case 2:
+      return {
+        kind: "global",
+        label: "Herdada do global",
+        detail:
+          "Nenhum nível abaixo definiu política: vale a configuração global (servidor). Editar aqui passa a sobrescrever o global por inteiro.",
+      };
+    default:
+      return {
+        kind: "unknown",
+        label: "Origem não informada",
+        detail: "Não foi possível determinar a origem efetiva da política para este escopo.",
+      };
+  }
+}
+
+/**
+ * Um escopo está SOBRESCREVENDO quando tem política própria gravada; caso
+ * contrário está HERDANDO do nível acima.
+ *
+ * `ownsPolicy` vem do checkbox e reflete a intenção do operador; `hasOwnPolicy`
+ * reflete o que está no banco. Os dois divergem enquanto há edição não salva —
+ * e é justamente essa diferença que precisa aparecer na tela.
+ */
+export function describeOverwriteState(params: {
+  ownsPolicy: boolean;
+  hasOwnPolicy: boolean;
+  isDirty: boolean;
+}): { overwriting: boolean; label: string; detail: string } {
+  const { ownsPolicy, hasOwnPolicy, isDirty } = params;
+
+  if (ownsPolicy) {
+    return {
+      overwriting: true,
+      label: "Sobrescrevendo o nível acima",
+      detail:
+        "A política abaixo SUBSTITUI por inteiro a do nível superior (não há mesclagem de listas). " +
+        "Destinos cadastrados acima deixam de valer neste escopo.",
+    };
+  }
+
+  if (hasOwnPolicy) {
+    return {
+      overwriting: true,
+      label: isDirty ? "Sobrescrevendo (limpeza não salva)" : "Sobrescrevendo o nível acima",
+      detail: isDirty
+        ? "Há alterações não salvas. Salvar agora fará este escopo voltar a HERDAR o nível superior."
+        : "Este escopo tem política própria gravada e ainda sobrescreve o nível superior. " +
+          "Salve para voltar a herdar (a caixa \"Definir política neste nível\" já está desmarcada).",
+    };
+  }
+
+  return {
+    overwriting: false,
+    label: isDirty ? "Herdando (edição não salva)" : "Herdando do nível acima",
+    detail: isDirty
+      ? "Há alterações não salvas. Salvar agora fará este escopo passar a SOBRESCREVER o nível superior."
+      : "Este escopo não define política: vale integralmente a do nível superior.",
+  };
+}
+
 /** Presets de rede oferecidos como atalho na tela. */
 export const CIDR_PRESETS: { label: string; cidr: string; note: string }[] = [
   { label: "Rede local 192.168.x.x", cidr: "192.168.0.0/16", note: "Faixa doméstica/pequeno escritório" },

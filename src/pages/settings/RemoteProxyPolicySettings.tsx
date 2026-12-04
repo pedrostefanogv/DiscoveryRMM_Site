@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import {
   Button,
@@ -14,10 +14,12 @@ import { useAllSites, useClients } from "@/hooks";
 import { ApiError } from "@/api/client";
 import {
   getClientConfig,
+  getClientEffectiveConfig,
   getEntityAudit,
   getRecentAudit,
   getServerConfig,
   getSiteConfig,
+  getSiteEffectiveConfig,
   patchClientConfig,
   patchServerConfig,
   patchSiteConfig,
@@ -30,6 +32,8 @@ import {
   PROXY_MODE_ALLOWLIST,
   PROXY_MODE_OPEN,
   decideSaveAction,
+  describeOrigin,
+  describeOverwriteState,
   formatPorts,
   parsePolicy,
   parsePorts,
@@ -80,6 +84,13 @@ export default function RemoteProxyPolicySettings({ embedded = false }: { embedd
    * só as opções avançadas num escopo que herda era descartado em silêncio.
    */
   const [loadedJson, setLoadedJson] = useState("");
+  /**
+   * Origem EFETIVA da política que está valendo neste escopo, vinda do
+   * /effective (inheritance["RemoteProxyPolicyJson"]). É o que responde à
+   * pergunta do operador: “este cliente está herdando ou sobrescrevendo?”.
+   * null = ainda não carregado / endpoint indisponível.
+   */
+  const [effectiveSource, setEffectiveSource] = useState<number | null>(null);
 
   const [auditEntries, setAuditEntries] = useState<ConfigurationAuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -104,19 +115,57 @@ export default function RemoteProxyPolicySettings({ embedded = false }: { embedd
   const scopeReady =
     scope === "global" || (scope === "client" && !!clientId) || (scope === "site" && !!siteId);
 
+  /**
+   * Guarda de sequência das cargas.
+   *
+   * Trocar de cliente/site dispara uma nova carga enquanto a anterior pode
+   * ainda estar em voo (são 2 requisições: config + effective). Sem esta
+   * guarda, a resposta ANTIGA que chega por último sobrescreve o estado do
+   * escopo NOVO — a tela passa a exibir a origem e o estado de herança de
+   * OUTRO cliente, que é pior do que não exibir nada.
+   */
+  const loadSeqRef = useRef(0);
+
+  /** Busca a origem efetiva (Global/Cliente/Site) para o escopo atual. */
+  const fetchEffectiveSource = useCallback(
+    async (kind: "client" | "site", id: string): Promise<number | null> => {
+      try {
+        const effective =
+          kind === "client"
+            ? await getClientEffectiveConfig(id)
+            : await getSiteEffectiveConfig(id);
+        return effective.inheritance?.remoteProxyPolicyJson ?? null;
+      } catch {
+        // Informativo: sem o /effective a tela ainda mostra o estado local.
+        // Devolver null faz o selo dizer "origem não informada" em vez de
+        // afirmar uma origem que não foi verificada.
+        return null;
+      }
+    },
+    [],
+  );
+
   const loadPolicy = useCallback(async () => {
+    // Zera a origem ANTES de qualquer await: enquanto a nova carga não chega,
+    // o selo não pode continuar exibindo a origem do escopo anterior.
+    setEffectiveSource(null);
+
     if (!scopeReady) {
       setLoading(false);
       return;
     }
 
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       if (scope === "global") {
         const server = await getServerConfig();
+        if (seq !== loadSeqRef.current) return;
         setPolicy(parsePolicy(server.remoteProxyPolicyJson));
         setGlobalEnabled(server.remoteProxyGlobalEntriesEnabled === true);
+        // O escopo global é a raiz da cascata: a política em vigor é a dele.
+        setEffectiveSource(2);
         setOwnsPolicy(true);
         setHasOwnPolicy(true);
         setLoadedJson(serializePolicy(parsePolicy(server.remoteProxyPolicyJson)));
@@ -125,14 +174,22 @@ export default function RemoteProxyPolicySettings({ embedded = false }: { embedd
           scope === "client"
             ? await getClientConfig(clientId)
             : await getSiteConfig(siteId);
+        if (seq !== loadSeqRef.current) return;
+
         const raw = config.remoteProxyPolicyJson ?? null;
         const owns = raw !== null && raw !== undefined && raw !== "";
         setOwnsPolicy(owns);
         setHasOwnPolicy(owns);
         setLoadedJson(owns ? serializePolicy(parsePolicy(raw)) : "");
         setPolicy(raw ? parsePolicy(raw) : { ...EMPTY_POLICY, entries: [] });
+
+        const source = await fetchEffectiveSource(scope, scope === "client" ? clientId : siteId);
+        if (seq !== loadSeqRef.current) return;
+        setEffectiveSource(source);
       }
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
+
       // 404 = este cliente/site ainda NÃO tem linha de configuração própria.
       // Isso é o estado NORMAL de quem nunca foi configurado (tudo herda do
       // nível acima), não um erro: sem este tratamento a tela morria em
@@ -142,13 +199,22 @@ export default function RemoteProxyPolicySettings({ embedded = false }: { embedd
         setHasOwnPolicy(false);
         setLoadedJson("");
         setPolicy({ ...EMPTY_POLICY, entries: [] });
+
+        // Sem linha própria = herda. O /effective ainda diz se essa herança
+        // vem do CLIENTE ou do GLOBAL — sem isso o operador não sabe de onde
+        // a política realmente vem.
+        const source = await fetchEffectiveSource(scope, scope === "client" ? clientId : siteId);
+        if (seq !== loadSeqRef.current) return;
+        setEffectiveSource(source);
       } else {
         setError(err instanceof Error ? err.message : "Falha ao carregar a política de proxy.");
       }
     } finally {
-      setLoading(false);
+      // Só a carga mais recente pode encerrar o "carregando": uma resposta
+      // antiga não pode esconder o spinner da carga que ainda está em curso.
+      if (seq === loadSeqRef.current) setLoading(false);
     }
-  }, [scope, scopeReady, clientId, siteId]);
+  }, [scope, scopeReady, clientId, siteId, fetchEffectiveSource]);
 
   useEffect(() => {
     void loadPolicy();
@@ -269,6 +335,18 @@ export default function RemoteProxyPolicySettings({ embedded = false }: { embedd
   const isPolicyDirty = useMemo(
     () => serializePolicy(policy) !== loadedJson,
     [policy, loadedJson],
+  );
+
+  /** Origem efetiva da política (Global → Cliente → Site) para o selo de herança. */
+  const origin = useMemo(() => describeOrigin(effectiveSource), [effectiveSource]);
+
+  /**
+   * Estado de sobrescrita x herança DESTE escopo. No global não há nível acima,
+   * então o conceito não se aplica e o card nem é renderizado.
+   */
+  const overwriteState = useMemo(
+    () => describeOverwriteState({ ownsPolicy, hasOwnPolicy, isDirty: isPolicyDirty }),
+    [ownsPolicy, hasOwnPolicy, isPolicyDirty],
   );
 
   return (
@@ -420,6 +498,44 @@ export default function RemoteProxyPolicySettings({ embedded = false }: { embedd
                 title="Herança"
                 subtitle="Definir aqui substitui a política do nível acima por inteiro."
               />
+
+              {/*
+                Selo de origem efetiva. O checkbox sozinho não respondia à
+                pergunta que o operador realmente faz ao abrir a tela — "este
+                cliente está herdando ou sobrescrevendo, e herdando DE QUEM?" —
+                porque ele mostra apenas a intenção local, não o que a cascata
+                Global → Cliente → Site resolveu de fato.
+              */}
+              <div className="mx-4 mt-4 rounded border border-border bg-surface p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                      overwriteState.overwriting
+                        ? "bg-warning/15 text-warning"
+                        : "bg-info/15 text-info"
+                    }`}
+                  >
+                    <Icon
+                      name={overwriteState.overwriting ? "edit" : "arrow_downward"}
+                      className="h-3.5 w-3.5"
+                      aria-hidden="true"
+                    />
+                    {overwriteState.label}
+                  </span>
+                </div>
+
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {overwriteState.detail}
+                </p>
+
+                <dl className="mt-3 grid gap-1 text-xs sm:grid-cols-[auto_1fr] sm:gap-x-3">
+                  <dt className="text-muted-foreground">Origem em vigor</dt>
+                  <dd className="font-medium">{origin.label}</dd>
+                </dl>
+
+                <p className="mt-1 text-xs text-muted-foreground">{origin.detail}</p>
+              </div>
+
               <label className="flex cursor-pointer items-start gap-3 p-4">
                 <input
                   type="checkbox"
@@ -431,7 +547,8 @@ export default function RemoteProxyPolicySettings({ embedded = false }: { embedd
                   <span className="block text-sm font-medium">Definir política neste nível</span>
                   <span className="block text-xs text-muted-foreground">
                     Desmarcado, este {scope === "client" ? "cliente" : "site"} herda a
-                    política do nível superior.
+                    política do nível superior. Marcado, ele passa a sobrescrever —
+                    e os destinos cadastrados acima deixam de valer aqui.
                   </span>
                 </span>
               </label>

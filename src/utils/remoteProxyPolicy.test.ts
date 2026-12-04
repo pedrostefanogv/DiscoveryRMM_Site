@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   decideSaveAction,
+  describeOrigin,
+  describeOverwriteState,
   EMPTY_POLICY,
   PROXY_MODE_ALLOWLIST,
   PROXY_MODE_OPEN,
@@ -304,5 +306,83 @@ describe("validatePolicy", () => {
       }),
     );
     expect(issues.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("origem efetiva da política (selo de herança)", () => {
+  // Os números espelham ConfigurationPriorityType do backend. Um desalinhamento
+  // aqui faria a tela exibir a origem ERRADA — pior que não exibir nada, porque
+  // o operador confiaria no selo ao decidir onde editar.
+  it("mapeia cada ConfigurationPriorityType para um rótulo distinto", () => {
+    expect(describeOrigin(2).kind).toBe("global");
+    expect(describeOrigin(3).kind).toBe("client");
+    expect(describeOrigin(4).kind).toBe("site");
+    expect(describeOrigin(0).kind).toBe("block");
+  });
+
+  it("Global = herdada do global e cita a sobrescrita ao editar", () => {
+    const origin = describeOrigin(2);
+    expect(origin.label).toContain("global");
+    expect(origin.detail).toContain("sobrescrever");
+  });
+
+  it("Client = herdada do cliente (não confundir com site)", () => {
+    const origin = describeOrigin(3);
+    expect(origin.label).toContain("cliente");
+    // O detalhe precisa dizer que editar aqui sobrescreve o CLIENTE.
+    expect(origin.detail).toContain("cliente");
+  });
+
+  it("Site = definida neste site (sobrescrevendo a cadeia)", () => {
+    const origin = describeOrigin(4);
+    expect(origin.kind).toBe("site");
+    expect(origin.label).toContain("site");
+  });
+
+  it("Block = bloqueado no nível superior (não editável aqui)", () => {
+    const origin = describeOrigin(0);
+    expect(origin.kind).toBe("block");
+    expect(origin.label.toLowerCase()).toContain("bloqueado");
+  });
+
+  it("sem valor do /effective cai em 'não informada' em vez de mentir", () => {
+    // O endpoint pode não devolver a chave; assumir Global seria pior, pois
+    // afirmaria uma origem que não foi verificada.
+    for (const v of [null, undefined, 99, -1]) {
+      expect(describeOrigin(v).kind).toBe("unknown");
+    }
+  });
+});
+
+describe("estado herdando x sobrescrevendo", () => {
+  it("checkbox marcado = sobrescrevendo, independente do que está gravado", () => {
+    const state = describeOverwriteState({ ownsPolicy: true, hasOwnPolicy: false, isDirty: true });
+    expect(state.overwriting).toBe(true);
+    expect(state.label).toContain("Sobrescrevendo");
+  });
+
+  it("checkbox desmarcado e sem política gravada = herdando", () => {
+    const state = describeOverwriteState({ ownsPolicy: false, hasOwnPolicy: false, isDirty: false });
+    expect(state.overwriting).toBe(false);
+    expect(state.label).toContain("Herdando");
+  });
+
+  it("política gravada mas checkbox desmarcado continua sobrescrevendo até salvar", () => {
+    // Este é o caso que a tela não deixava claro: o banco ainda tem política,
+    // então o escopo AINDA sobrescreve embora o checkbox esteja desmarcado.
+    const state = describeOverwriteState({ ownsPolicy: false, hasOwnPolicy: true, isDirty: true });
+    expect(state.overwriting).toBe(true);
+    expect(state.detail).toContain("HERDAR");
+  });
+
+  it("herdando com edição não salva avisa que salvar passa a sobrescrever", () => {
+    const state = describeOverwriteState({ ownsPolicy: false, hasOwnPolicy: false, isDirty: true });
+    expect(state.overwriting).toBe(false);
+    expect(state.detail).toContain("SOBRESCREVER");
+  });
+
+  it("estado limpo e herdando não promete mudança nenhuma", () => {
+    const state = describeOverwriteState({ ownsPolicy: false, hasOwnPolicy: false, isDirty: false });
+    expect(state.label).toBe("Herdando do nível acima");
   });
 });
