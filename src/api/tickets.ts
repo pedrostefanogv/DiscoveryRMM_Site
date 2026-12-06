@@ -289,10 +289,23 @@ export interface TicketApprovalItem {
 
 export interface TicketApprovalsSummary {
   templateRequiresApproval: boolean;
+  templateNeedsApprovalRequest?: boolean;
   templateApprovalPrompt?: string | null;
   pendingCount: number;
   blocksClose: boolean;
   items: TicketApprovalItem[];
+}
+
+export interface TicketApproverOption {
+  id: string;
+  fullName?: string | null;
+  login: string;
+  isActive: boolean;
+}
+
+export interface PendingApprovalsMineResponse {
+  totalCount: number;
+  items: PendingApprovalMineItem[];
 }
 
 export interface CreateTicketApprovalRequest {
@@ -533,6 +546,9 @@ export const ticketsApi = {
     ),
 
   // Aprovações
+  listApprovers: (params?: { ticketId?: string; search?: string; limit?: number }) =>
+    api.get<TicketApproverOption[]>(`${BASE}/approvers`, { params }),
+
   listApprovals: (ticketId: string) =>
     api.get<TicketApprovalsSummary>(`${BASE}/${ticketId}/approvals`),
 
@@ -552,7 +568,7 @@ export const ticketsApi = {
     api.post<void>(`${BASE}/${ticketId}/approvals/${approvalId}/cancel`, {}),
 
   listMyPendingApprovals: () =>
-    api.get<PendingApprovalMineItem[]>(`${BASE}/approvals/pending-mine`),
+    api.get<PendingApprovalsMineResponse>(`${BASE}/approvals/pending-mine`),
 
   // SLA
   getSlaDetails: (ticketId: string) =>

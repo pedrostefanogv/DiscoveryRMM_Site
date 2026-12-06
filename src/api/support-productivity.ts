@@ -74,6 +74,7 @@ export interface TicketTemplateDto {
   pauseSlaOnApproval?: boolean;
   blockCloseUntilApproved?: boolean;
   approvalPrompt?: string | null;
+  defaultApproverName?: string | null;
 }
 
 /**
@@ -108,6 +109,7 @@ export interface UpsertTicketTemplateRequest {
   pauseSlaOnApproval?: boolean;
   blockCloseUntilApproved?: boolean;
   approvalPrompt?: string | null;
+  defaultApproverName?: string | null;
 }
 
 // ── Canais de notificação ────────────────────────────────────────────────

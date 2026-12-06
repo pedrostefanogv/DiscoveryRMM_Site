@@ -9,7 +9,7 @@ import {
 import { useClients } from '@/hooks/useClients';
 import { useDepartments } from '@/hooks/useDepartments';
 import { useDepartmentTicketSchema } from '@/hooks/useDepartmentCustomFields';
-import { useIamUsers } from '@/hooks/useIdentity';
+import { useTicketApprovers } from '@/hooks/useTickets';
 import type { UpsertTicketTemplateRequest } from '@/api';
 import { TicketSchemaFieldInput } from '@/components/tickets/TicketSchemaFieldInput';
 import { TemplateQuestionsEditor } from '@/components/tickets/TemplateQuestionsEditor';
@@ -165,15 +165,24 @@ export default function TicketTemplateFormPage() {
       }
     : EMPTY;
 
-  return <TicketTemplateForm key={id ?? 'new'} editId={id ?? null} initial={initial} />;
+  return (
+    <TicketTemplateForm
+      key={id ?? 'new'}
+      editId={id ?? null}
+      initial={initial}
+      defaultApproverName={template?.defaultApproverName ?? null}
+    />
+  );
 }
 
 function TicketTemplateForm({
   editId,
   initial,
+  defaultApproverName,
 }: {
   editId: string | null;
   initial: UpsertTicketTemplateRequest;
+  defaultApproverName: string | null;
 }) {
   const navigate = useNavigate();
   const create = useCreateTicketTemplate();
@@ -195,19 +204,30 @@ function TicketTemplateForm({
   );
 
   const clients = useClients();
-  const iamUsers = useIamUsers();
-  const approverOptions = useMemo(
-    () => [
+  const approversQuery = useTicketApprovers({ enabled: Boolean(form.requiresApproval) });
+  const approverOptions = useMemo(() => {
+    const active = (approversQuery.data ?? [])
+      .filter((u) => u.isActive)
+      .map((u) => ({
+        value: u.id,
+        label: u.fullName?.trim() ? `${u.fullName} (${u.login})` : u.login,
+      }));
+    if (
+      form.defaultApproverUserId &&
+      !active.some((opt) => opt.value === form.defaultApproverUserId)
+    ) {
+      active.unshift({
+        value: form.defaultApproverUserId,
+        label: defaultApproverName
+          ? `${defaultApproverName} (inativo)`
+          : `${form.defaultApproverUserId} (inativo)`,
+      });
+    }
+    return [
       { value: '', label: 'Escolher no chamado (sem aprovador fixo)' },
-      ...(iamUsers.data ?? [])
-        .filter((u) => u.isActive)
-        .map((u) => ({
-          value: u.id,
-          label: u.fullName?.trim() ? `${u.fullName} (${u.login})` : u.login,
-        })),
-    ],
-    [iamUsers.data],
-  );
+      ...active,
+    ];
+  }, [approversQuery.data, form.defaultApproverUserId, defaultApproverName]);
   const departments = useDepartments({ clientId: form.clientId ?? undefined, includeGlobal: true });
   const schemaQuery = useDepartmentTicketSchema(form.departmentId, !!form.departmentId);
   const schemaFields = useMemo(

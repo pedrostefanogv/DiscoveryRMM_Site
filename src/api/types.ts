@@ -105,7 +105,11 @@ export type TicketActivityType =
   | "AiAssigned"
   | "AiAssignmentSuggested"
   | "ChatStarted"
-  | "ChatEnded";
+  | "ChatEnded"
+  | "ApprovalRequested"
+  | "ApprovalApproved"
+  | "ApprovalRejected"
+  | "ApprovalCancelled";
 
 // ── Base Entities (response shapes) ────────────────────
 

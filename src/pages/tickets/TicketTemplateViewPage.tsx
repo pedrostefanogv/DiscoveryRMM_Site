@@ -188,7 +188,9 @@ export default function TicketTemplateViewPage() {
           <div className="space-y-1 text-sm text-muted-foreground">
             <p>
               <strong className="text-foreground">Aprovador padrão:</strong>{' '}
-              {template.defaultApproverUserId ? 'Definido (envia solicitação automática na abertura)' : 'Escolhido no chamado'}
+              {template.defaultApproverUserId
+                ? `${template.defaultApproverName ?? 'Definido'} (envia solicitação automática na abertura)`
+                : 'Escolhido no chamado'}
             </p>
             <p>
               <strong className="text-foreground">SLA:</strong>{' '}

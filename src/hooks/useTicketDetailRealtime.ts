@@ -74,6 +74,11 @@ export function useTicketDetailRealtime(
       void queryClient.invalidateQueries({ queryKey: ["tickets", "subtasks", ticketId] });
       void queryClient.invalidateQueries({ queryKey: ["tickets", "worklogs", ticketId] });
       void queryClient.invalidateQueries({ queryKey: ["tickets", "approvals", ticketId] });
+      const rec = event as Record<string, unknown>;
+      const data = (typeof rec.data === "object" && rec.data !== null ? rec.data : rec) as Record<string, unknown>;
+      if (typeof data.action === "string" && data.action.startsWith("approval_")) {
+        void queryClient.invalidateQueries({ queryKey: ["tickets", "approvals-mine"] });
+      }
     };
 
     void (async () => {

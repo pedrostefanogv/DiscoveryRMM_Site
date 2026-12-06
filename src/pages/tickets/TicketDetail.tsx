@@ -2263,7 +2263,7 @@ function TicketSummaryPanel({
         <TicketApprovalsSection
           ticketId={ticketId}
           canEdit={capabilities.canEdit}
-          canDelete={authz.hasAnyPermission(['Tickets.Delete', 'tickets.*', 'admin.*'])}
+          canDelete={capabilities.canDelete}
           currentUserId={currentUserId}
         />
       </div>

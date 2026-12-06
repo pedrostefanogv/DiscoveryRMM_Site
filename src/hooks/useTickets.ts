@@ -525,6 +525,20 @@ export function useTicketWorklogsReport(
   });
 }
 
+export function useTicketApprovers(params?: {
+  ticketId?: string;
+  search?: string;
+  limit?: number;
+  enabled?: boolean;
+}) {
+  const { enabled = true, ticketId, search, limit } = params ?? {};
+  return useQuery({
+    queryKey: ["tickets", "approvers", ticketId ?? "", search ?? "", limit ?? 100],
+    queryFn: () => ticketsApi.listApprovers({ ticketId, search, limit }),
+    enabled,
+  });
+}
+
 export function useTicketApprovals(ticketId: string) {
   return useQuery({
     queryKey: ["tickets", "approvals", ticketId],

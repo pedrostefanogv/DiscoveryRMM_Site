@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Badge, Button, Icon, Input, Select } from '@/components/ui';
-import { useIamUsers } from '@/hooks/useIdentity';
 import {
   useCancelTicketApproval,
   useCreateTicketApproval,
   useDecideTicketApproval,
   useTicketApprovals,
+  useTicketApprovers,
 } from '@/hooks/useTickets';
 import { formatDateTime } from '@/utils/format';
 import toast from 'react-hot-toast';
@@ -35,7 +35,7 @@ export function TicketApprovalsSection({
   const cancelApproval = useCancelTicketApproval();
 
   const [isAdding, setIsAdding] = useState(false);
-  const iamUsers = useIamUsers(canEdit && isAdding);
+  const approversQuery = useTicketApprovers({ ticketId, enabled: canEdit && isAdding });
   const [title, setTitle] = useState('');
   const [reason, setReason] = useState('');
   const [selectedApprovers, setSelectedApprovers] = useState<string[]>([]);
@@ -43,35 +43,46 @@ export function TicketApprovalsSection({
   const [pauseSla, setPauseSla] = useState(true);
   const [blockClose, setBlockClose] = useState(true);
   const [commentsByApproval, setCommentsByApproval] = useState<Record<string, string>>({});
+  const [pendingDecision, setPendingDecision] = useState<{ id: string; approved: boolean } | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const usersById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const u of iamUsers.data ?? []) {
+    for (const u of approversQuery.data ?? []) {
       map.set(u.id, u.fullName?.trim() || u.login);
     }
     return map;
-  }, [iamUsers.data]);
+  }, [approversQuery.data]);
 
   const availableApproverOptions = useMemo(() => {
     const selectedSet = new Set(selectedApprovers);
     return [
-      { value: '', label: 'Selecionar aprovador...' },
-      ...(iamUsers.data ?? [])
+      { value: '', label: selectedApprovers.length >= 20 ? 'Limite de 20 aprovadores atingido' : 'Selecionar aprovador...' },
+      ...(approversQuery.data ?? [])
         .filter((u) => u.isActive && !selectedSet.has(u.id))
         .map((u) => ({
           value: u.id,
           label: u.fullName?.trim() ? `${u.fullName} (${u.login})` : u.login,
         })),
     ];
-  }, [iamUsers.data, selectedApprovers]);
+  }, [approversQuery.data, selectedApprovers]);
 
   const data = approvalsQuery.data;
   const items = data?.items ?? [];
   const pendingCount = data?.pendingCount ?? 0;
+  const showTemplateBanner =
+    data?.templateNeedsApprovalRequest ?? Boolean(data?.templateRequiresApproval && items.length === 0);
 
   const handleAddApprover = (userId: string) => {
     if (!userId) return;
-    setSelectedApprovers((prev) => (prev.includes(userId) ? prev : [...prev, userId]));
+    setSelectedApprovers((prev) => {
+      if (prev.includes(userId)) return prev;
+      if (prev.length >= 20) {
+        toast.error('Máximo de 20 aprovadores por solicitação.');
+        return prev;
+      }
+      return [...prev, userId];
+    });
     setPickerValue('');
   };
 
@@ -118,6 +129,7 @@ export function TicketApprovalsSection({
 
   const handleDecision = (approvalId: string, approved: boolean) => {
     const comment = (commentsByApproval[approvalId] ?? '').trim() || undefined;
+    setPendingDecision({ id: approvalId, approved });
     decideApproval.mutate(
       { ticketId, approvalId, data: { approved, comment } },
       {
@@ -131,6 +143,9 @@ export function TicketApprovalsSection({
         },
         onError: (err) => {
           toast.error(err instanceof Error ? err.message : 'Erro ao registrar decisão');
+        },
+        onSettled: () => {
+          setPendingDecision((curr) => (curr?.id === approvalId ? null : curr));
         },
       },
     );
@@ -155,10 +170,16 @@ export function TicketApprovalsSection({
         )}
       </div>
 
-      {data?.templateRequiresApproval && items.length === 0 && (
+      {data?.blocksClose && !showTemplateBanner && (
+        <div className="rounded-lg border border-warning/40 bg-warning/10 p-2 text-xs text-foreground">
+          <p className="font-medium">O encerramento deste chamado está bloqueado até a conclusão das aprovações.</p>
+        </div>
+      )}
+
+      {showTemplateBanner && (
         <div className="rounded-lg border border-warning/40 bg-warning/10 p-2 text-xs text-foreground">
           <p className="font-medium">Este modelo requer aprovação.</p>
-          {data.templateApprovalPrompt && (
+          {data?.templateApprovalPrompt && (
             <p className="mt-0.5 text-muted-foreground">{data.templateApprovalPrompt}</p>
           )}
         </div>
@@ -179,7 +200,13 @@ export function TicketApprovalsSection({
             value={pickerValue}
             onChange={(e) => handleAddApprover(e.target.value)}
             options={availableApproverOptions}
+            disabled={selectedApprovers.length >= 20}
           />
+          {approversQuery.isError && (
+            <p className="text-[11px] text-destructive">
+              Não foi possível carregar a lista de aprovadores elegíveis.
+            </p>
+          )}
           {selectedApprovers.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {selectedApprovers.map((uid) => (
@@ -261,9 +288,21 @@ export function TicketApprovalsSection({
                     <p className="text-[11px] text-muted-foreground">
                       Aprovador: <strong className="text-foreground">{item.approverName}</strong>
                     </p>
+                    {item.requestedByName && (
+                      <p className="text-[11px] text-muted-foreground">
+                        Solicitado por <span className="text-foreground">{item.requestedByName}</span>
+                      </p>
+                    )}
                   </div>
                   <Badge color={badge.color}>{badge.label}</Badge>
                 </div>
+
+                {isPending && (item.pauseSla || item.blockCloseUntilApproved) && (
+                  <div className="flex flex-wrap gap-1">
+                    {item.pauseSla && <Badge color="slate">Pausa SLA</Badge>}
+                    {item.blockCloseUntilApproved && <Badge color="warning">Bloqueia fechamento</Badge>}
+                  </div>
+                )}
 
                 {item.reason && (
                   <p className="text-[11px] text-muted-foreground">{item.reason}</p>
@@ -278,6 +317,18 @@ export function TicketApprovalsSection({
                 <p className="text-[11px] text-muted">
                   Solicitado em {formatDateTime(item.createdAt)}
                   {item.decidedAt && ` · Decidido em ${formatDateTime(item.decidedAt)}`}
+                  {item.decidedByName && (
+                    <>
+                      {' · '}
+                      {item.status === 'Cancelled' ? 'Cancelado por ' : 'Decidido por '}
+                      <span className="text-foreground">{item.decidedByName}</span>
+                      {item.decidedByUserId &&
+                        item.decidedByUserId !== item.approverUserId &&
+                        item.status !== 'Cancelled' && (
+                          <span className="text-warning"> (override)</span>
+                        )}
+                    </>
+                  )}
                 </p>
 
                 {canDecide && (
@@ -291,13 +342,15 @@ export function TicketApprovalsSection({
                         }))
                       }
                       placeholder="Comentário / justificativa (opcional)"
+                      maxLength={1000}
                     />
                     <div className="flex items-center gap-1.5">
                       <Button
                         size="sm"
                         variant="primary"
                         type="button"
-                        loading={decideApproval.isPending}
+                        loading={pendingDecision?.id === item.id && pendingDecision.approved}
+                        disabled={pendingDecision?.id === item.id || cancellingId === item.id}
                         onClick={() => handleDecision(item.id, true)}
                         className="flex-1"
                       >
@@ -307,7 +360,8 @@ export function TicketApprovalsSection({
                         size="sm"
                         variant="danger"
                         type="button"
-                        loading={decideApproval.isPending}
+                        loading={pendingDecision?.id === item.id && !pendingDecision.approved}
+                        disabled={pendingDecision?.id === item.id || cancellingId === item.id}
                         onClick={() => handleDecision(item.id, false)}
                         className="flex-1"
                       >
@@ -321,18 +375,23 @@ export function TicketApprovalsSection({
                   <div className="flex justify-end">
                     <button
                       type="button"
-                      onClick={() =>
+                      disabled={cancellingId === item.id || pendingDecision?.id === item.id}
+                      onClick={() => {
+                        setCancellingId(item.id);
                         cancelApproval.mutate(
                           { ticketId, approvalId: item.id },
                           {
                             onSuccess: () => toast.success('Solicitação cancelada'),
-                            onError: () => toast.error('Não foi possível cancelar'),
+                            onError: (err) =>
+                              toast.error(err instanceof Error ? err.message : 'Não foi possível cancelar'),
+                            onSettled: () =>
+                              setCancellingId((curr) => (curr === item.id ? null : curr)),
                           },
-                        )
-                      }
-                      className="text-[11px] text-muted hover:text-destructive hover:underline"
+                        );
+                      }}
+                      className="text-[11px] text-muted hover:text-destructive hover:underline disabled:opacity-50"
                     >
-                      Cancelar solicitação
+                      {cancellingId === item.id ? 'Cancelando...' : 'Cancelar solicitação'}
                     </button>
                   </div>
                 )}

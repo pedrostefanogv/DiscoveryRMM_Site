@@ -1493,10 +1493,14 @@ export default function TicketList() {
         <Button variant="secondary" onClick={() => setWorklogReportOpen(true)}>
           <Icon name="timer" className="h-4 w-4" /> Relatório de Horas
         </Button>
-        {(myPendingApprovals.data?.length ?? 0) > 0 && (
+        {(myPendingApprovals.data?.totalCount ?? 0) > 0 && (
           <Button variant="secondary" onClick={() => setMyApprovalsOpen(true)}>
             <Icon name="verified_user" className="h-4 w-4 text-warning" />
-            Minhas aprovações ({myPendingApprovals.data!.length})
+            Minhas aprovações (
+            {myPendingApprovals.data!.totalCount > myPendingApprovals.data!.items.length
+              ? `${myPendingApprovals.data!.items.length}+`
+              : myPendingApprovals.data!.totalCount}
+            )
           </Button>
         )}
         <Button onClick={() => setModalOpen(true)}>
@@ -1513,11 +1517,11 @@ export default function TicketList() {
         title="Aprovações aguardando minha decisão"
       >
         <div className="space-y-2">
-          {(myPendingApprovals.data ?? []).length === 0 ? (
+          {(myPendingApprovals.data?.items ?? []).length === 0 ? (
             <p className="text-sm text-muted">Nenhuma aprovação pendente no momento.</p>
           ) : (
             <ul className="max-h-80 space-y-2 overflow-auto">
-              {(myPendingApprovals.data ?? []).map((item) => (
+              {(myPendingApprovals.data?.items ?? []).map((item) => (
                 <li key={item.approvalId}>
                   <button
                     type="button"

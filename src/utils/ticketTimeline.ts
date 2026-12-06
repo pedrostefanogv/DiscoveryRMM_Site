@@ -42,6 +42,10 @@ export const TIMELINE_META: Record<TicketActivityType, TimelineMeta> = {
   AiAssignmentSuggested: { label: 'Sugestão da IA', icon: "auto_awesome", tone: 'accent' },
   ChatStarted: { label: 'Chat de suporte iniciado', icon: "forum", tone: 'accent' },
   ChatEnded: { label: 'Chat de suporte encerrado', icon: "chat_bubble_off", tone: 'neutral' },
+  ApprovalRequested: { label: 'Aprovação solicitada', icon: "verified_user", tone: 'warning' },
+  ApprovalApproved: { label: 'Aprovação concedida', icon: "check_circle", tone: 'success' },
+  ApprovalRejected: { label: 'Aprovação rejeitada', icon: "cancel", tone: 'danger' },
+  ApprovalCancelled: { label: 'Aprovação cancelada', icon: "block", tone: 'neutral' },
 };
 
 /** Fallback para tipos que a API venha a adicionar antes do front. */
