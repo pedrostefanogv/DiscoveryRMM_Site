@@ -217,6 +217,7 @@ export type {
 export type {
   LoginRequest,
   LoginResponse,
+  CaptchaConfigResponse,
   TokenPair,
   RefreshTokenRequest,
   FirstAccessStatus,

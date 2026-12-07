@@ -1,14 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useLocation, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 
+import { ApiError, authApi, type CaptchaConfigResponse } from "@/api";
 import { Icon, Button, Card, CardHeader, Input } from "@/components/ui";
 import { useAuth } from "@/auth/AuthContext";
 import { resolveLoginErrorMessage } from "@/auth/errorMessages";
 import { KeepSignedInCheckbox } from "@/components/auth/KeepSignedInCheckbox";
+import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
 
 const loginSchema = z.object({
   loginOrEmail: z.string().trim().min(1, "Informe seu login ou e-mail."),
@@ -37,6 +39,33 @@ export default function LoginPage() {
   const location = useLocation();
   const { login } = useAuth();
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [captchaConfig, setCaptchaConfig] = useState<CaptchaConfigResponse>({ enabled: false });
+  const [captchaConfigLoading, setCaptchaConfigLoading] = useState(true);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
+  const [captchaWidgetError, setCaptchaWidgetError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    authApi
+      .getCaptchaConfig()
+      .then((config) => {
+        if (!cancelled && config) {
+          setCaptchaConfig(config);
+        }
+      })
+      .catch(() => {
+        // Se o endpoint falhar ou estiver indisponível, o backend continua como fonte autoritativa no POST /login.
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setCaptchaConfigLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const {
     register,
     handleSubmit,
@@ -63,14 +92,38 @@ export default function LoginPage() {
   const onSubmit = async (values: LoginFormValues) => {
     setSubmitError(null);
 
+    if (captchaConfig.enabled && !captchaToken) {
+      const msg = captchaWidgetError ?? "Complete a verificação de segurança (CAPTCHA) antes de entrar.";
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
+
     try {
-      const nextStage = await login(values);
+      const nextStage = await login(
+        captchaConfig.enabled
+          ? { ...values, captchaToken: captchaToken ?? undefined }
+          : values,
+      );
       const target = routeForStage(nextStage, redirectTo);
       if (nextStage === "authenticated") {
         sessionStorage.removeItem("discovery.auth.redirectTo");
       }
       navigate(target, { replace: true });
     } catch (error) {
+      if (captchaConfig.enabled) {
+        setCaptchaToken(null);
+        setCaptchaResetSignal((prev) => prev + 1);
+      } else if (error instanceof ApiError && error.status === 403) {
+        authApi
+          .getCaptchaConfig()
+          .then((config) => {
+            if (config) {
+              setCaptchaConfig(config);
+            }
+          })
+          .catch(() => {});
+      }
       // Só repassa mensagens controladas do servidor (credenciais inválidas,
       // conta bloqueada, MFA etc.). Erros 5xx/falha de rede usam um texto
       // genérico — não expõe gateway/proxy/banco ao usuário.
@@ -114,6 +167,21 @@ export default function LoginPage() {
 
         <KeepSignedInCheckbox disabled={isSubmitting} />
 
+        {captchaConfig.enabled && captchaConfig.siteKey && (
+          <div className="space-y-2">
+            <TurnstileWidget
+              siteKey={captchaConfig.siteKey}
+              action="login"
+              resetSignal={captchaResetSignal}
+              onToken={setCaptchaToken}
+              onError={setCaptchaWidgetError}
+            />
+            {captchaWidgetError && (
+              <p className="text-center text-xs text-danger">{captchaWidgetError}</p>
+            )}
+          </div>
+        )}
+
         <div className="rounded-xl border border-border bg-surface-light p-4 text-sm text-muted space-y-2">
           <div className="flex items-start gap-3">
             <Icon name="person" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
@@ -125,7 +193,7 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <Button type="submit" className="w-full" size="lg" loading={isSubmitting}>
+        <Button type="submit" className="w-full" size="lg" loading={isSubmitting} disabled={captchaConfigLoading}>
           <Icon name="arrow_forward" className="h-4 w-4" /> Entrar
         </Button>
       </form>

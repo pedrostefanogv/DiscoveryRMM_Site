@@ -4,6 +4,13 @@ import type { MfaRequirement } from "./types";
 export interface LoginRequest {
   loginOrEmail: string;
   password: string;
+  captchaToken?: string;
+}
+
+export interface CaptchaConfigResponse {
+  enabled: boolean;
+  provider?: string | null;
+  siteKey?: string | null;
 }
 
 export interface LoginResponse {
@@ -149,6 +156,9 @@ function withBearer(token: string) {
 }
 
 export const authApi = {
+  getCaptchaConfig: () =>
+    api.get<CaptchaConfigResponse>("/api/v1/auth/captcha-config", {}, { auth: false }),
+
   login: (request: LoginRequest) =>
     api.post<LoginResponse>("/api/v1/auth/login", request, { auth: false }),
 
