@@ -104,8 +104,16 @@ export {
   type DatabaseHealthIssue,
   type DatabaseHealthReport,
   type DatabaseHealthSeverity,
+  type DatabaseMaintenanceConfig,
+  type DatabaseMaintenanceOperation,
   type DatabaseMaintenanceRun,
+  type DatabaseMaintenanceRunDetail,
+  type DatabaseMaintenanceSettingsPayload,
+  type DatabaseRetentionConfig,
   type DatabaseTableStat,
+  type ReindexScope,
+  type UpdateDatabaseMaintenanceSettingsPayload,
+  type VacuumFullScope,
 } from "./database-maintenance";
 export { jobsApi } from "./jobs";
 export { softwareInventoryApi } from "./software-inventory";
