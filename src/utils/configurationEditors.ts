@@ -716,13 +716,6 @@ export const serverEditableFields: EditableField[] = [
     description: AGENT_HOME_TAB_DESCRIPTION,
   },
   {
-    key: "brandingSettingsJson",
-    label: "Personalização Visual (Branding)",
-    kind: "json",
-    group: "advanced",
-    description: "Logotipo, cores e identidade visual exibidos pelos agentes.",
-  },
-  {
     key: "aiIntegrationSettingsJson",
     label: "Integração com IA",
     kind: "json",

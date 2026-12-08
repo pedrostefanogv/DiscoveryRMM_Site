@@ -38,10 +38,24 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
-  const { branding } = useTheme();
+  const { branding, mode } = useTheme();
   const { hasAnyPermission } = useAuthorization();
   const location = useLocation();
   const navigate = useNavigate();
+
+  const appName =
+    branding?.applicationName ||
+    (branding as { appName?: string } | undefined)?.appName ||
+    'Discovery RMM';
+  const resolvedLogo =
+    (mode ?? 'dark') === 'dark'
+      ? branding?.logoDarkUrl || branding?.logoUrl || null
+      : branding?.logoLightUrl || branding?.logoUrl || null;
+  const [logoError, setLogoError] = useState(false);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [resolvedLogo]);
 
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -118,13 +132,14 @@ export function Sidebar({
           to="/"
           className="flex min-w-0 items-center gap-3 rounded-lg px-1 py-1 text-foreground transition-opacity hover:opacity-90"
         >
-          {branding.logoUrl ? (
-            <img src={branding.logoUrl} alt={branding.appName} className="h-8 w-8 shrink-0 rounded" />
-          ) : (
-            <img src="/icon.ico" alt={branding.appName} className="h-8 w-8 shrink-0 rounded" />
-          )}
+          <img
+            src={!logoError && resolvedLogo ? resolvedLogo : '/icon.ico'}
+            alt={appName}
+            onError={() => setLogoError(true)}
+            className="h-8 w-8 shrink-0 rounded object-contain"
+          />
           <span className={effectiveCollapsed ? 'sr-only' : 'truncate text-lg font-bold text-foreground'}>
-            {branding.appName}
+            {appName}
           </span>
         </Link>
 

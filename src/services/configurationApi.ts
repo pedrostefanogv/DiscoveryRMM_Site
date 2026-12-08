@@ -1,6 +1,9 @@
 import { api } from "@/api/client";
 import type {
   AIIntegrationSettings,
+  BrandingAssetDeleteResponse,
+  BrandingAssetSlot,
+  BrandingAssetUploadResponse,
   BrandingSettings,
   ClientConfiguration,
   ConfigurationAuditEntry,
@@ -16,6 +19,7 @@ import type {
 
 const CONFIG_BASE = "/api/v1/configurations";
 const AUDIT_BASE = "/api/v1/configuration-audit";
+const PUBLIC_BRANDING_URL = `${import.meta.env.VITE_API_URL ?? ""}/api/v1/public/branding`;
 
 export type ServerConfigurationPayload = Partial<
   Omit<
@@ -579,4 +583,47 @@ export function importServerConfig(settings: Record<string, unknown>, dryRun: bo
 
 export function testStoredAiKey() {
   return api.post<StoredAiKeyTestResult>(`${CONFIG_BASE}/server/ai/test`);
+}
+
+/**
+ * Busca o branding público sem autenticação usando `fetch` padrão (sem header
+ * manual `If-None-Match`), permitindo que o cache HTTP do navegador gerencie
+ * `ETag` e respostas `304 Not Modified` nativamente.
+ */
+export async function getPublicBranding(): Promise<BrandingSettings> {
+  if (typeof fetch !== "function") {
+    throw new Error("Fetch indisponível neste ambiente.");
+  }
+
+  const res = await fetch(PUBLIC_BRANDING_URL, {
+    headers: {
+      Accept: "application/json",
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`Erro HTTP ${res.status}`);
+  }
+
+  return (await res.json()) as BrandingSettings;
+}
+
+export function uploadBrandingAsset(
+  slot: BrandingAssetSlot,
+  file: File,
+): Promise<BrandingAssetUploadResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return api.post<BrandingAssetUploadResponse>(
+    `${CONFIG_BASE}/server/branding/assets/${encodeURIComponent(slot)}`,
+    formData,
+  );
+}
+
+export function deleteBrandingAsset(
+  slot: BrandingAssetSlot,
+): Promise<BrandingAssetDeleteResponse> {
+  return api.del<BrandingAssetDeleteResponse>(
+    `${CONFIG_BASE}/server/branding/assets/${encodeURIComponent(slot)}`,
+  );
 }

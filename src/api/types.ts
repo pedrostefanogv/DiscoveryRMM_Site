@@ -1988,14 +1988,38 @@ export interface AiModelValidationRequest {
  * Branding persistido no servidor (brandingSettingsJson) e distribuído aos agentes.
  * Chaves em camelCase, alinhadas a Discovery.Core.ValueObjects.BrandingSettings.
  */
+export type BrandingAssetSlot = "logo-light" | "logo-dark" | "favicon";
+
 export interface BrandingSettings {
   applicationName?: string;
   logoUrl?: string | null;
+  logoLightUrl?: string | null;
+  logoDarkUrl?: string | null;
+  faviconUrl?: string | null;
   primaryColor?: string;
   secondaryColor?: string;
+  sidebarColor?: string | null;
+  headerColor?: string | null;
   companyName?: string | null;
   companyWebsite?: string | null;
   supportEmail?: string | null;
+  loginSubtitle?: string | null;
+  loginFooterText?: string | null;
+  showLoginFeatureCards?: boolean;
+}
+
+export interface BrandingAssetUploadResponse {
+  slot: BrandingAssetSlot;
+  url: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  settings: BrandingSettings;
+}
+
+export interface BrandingAssetDeleteResponse {
+  slot: BrandingAssetSlot;
+  settings: BrandingSettings;
 }
 
 export interface ServerConfiguration {

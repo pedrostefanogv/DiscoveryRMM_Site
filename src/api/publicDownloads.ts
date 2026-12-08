@@ -32,6 +32,10 @@ export interface PublicPortalDto {
   description?: string | null;
   brandName?: string | null;
   logoUrl?: string | null;
+  logoLightUrl?: string | null;
+  logoDarkUrl?: string | null;
+  primaryColor?: string | null;
+  secondaryColor?: string | null;
   zeroTouch: PublicZeroTouchInfo;
   files: ManagedFileSummaryDto[];
   categories: string[];

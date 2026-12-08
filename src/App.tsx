@@ -8,6 +8,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AuthProvider } from '@/auth/AuthContext';
 import { PwaUpdatePrompt } from '@/components/PwaUpdatePrompt';
 import { BrowserPushManager } from '@/components/notifications/BrowserPushManager';
+import { BrandingRealtimeSync } from '@/components/BrandingRealtimeSync';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -82,6 +83,7 @@ export default function App() {
             <RouterProvider router={router} />
             <PwaUpdatePrompt />
             <BrowserPushManager />
+            <BrandingRealtimeSync />
             <AppToaster />
           </AuthProvider>
         </ThemeProvider>

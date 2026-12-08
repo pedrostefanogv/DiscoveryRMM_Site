@@ -111,7 +111,6 @@ export function ConfigurationFieldEditor({
     fieldKind === "json" &&
     [
       "aiIntegrationSettingsJson",
-      "brandingSettingsJson",
       "lockedFieldsJson",
     ].includes(fieldKey);
 
@@ -316,7 +315,6 @@ export function ConfigurationFieldEditor({
 
     if (fieldKind === "json") {
       const isAiIntegrationField = fieldKey === "aiIntegrationSettingsJson";
-      const isBrandingField = fieldKey === "brandingSettingsJson";
       const isLockedFieldsField = fieldKey === "lockedFieldsJson";
 
       if (isLockedFieldsField && Array.isArray(aiParsedValue)) {
@@ -532,67 +530,6 @@ export function ConfigurationFieldEditor({
         );
       }
 
-      if (isBrandingField && aiParsedValue && !Array.isArray(aiParsedValue)) {
-        return (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              label="App Name"
-              value={jsonStringValue("appName")}
-              onChange={(event) =>
-                updateJsonObjectValue("appName", event.target.value, "string")
-              }
-              disabled={inputDisabled}
-              placeholder="Discovery"
-            />
-            <Input
-              label="Logo URL"
-              value={jsonStringValue("logoUrl")}
-              onChange={(event) =>
-                updateJsonObjectValue("logoUrl", event.target.value, "string")
-              }
-              disabled={inputDisabled}
-              placeholder="https://..."
-            />
-            <Input
-              label="Primary Color"
-              value={jsonStringValue("primaryColor")}
-              onChange={(event) =>
-                updateJsonObjectValue("primaryColor", event.target.value, "string")
-              }
-              disabled={inputDisabled}
-              placeholder="#6366f1"
-            />
-            <Input
-              label="Accent Color"
-              value={jsonStringValue("accentColor")}
-              onChange={(event) =>
-                updateJsonObjectValue("accentColor", event.target.value, "string")
-              }
-              disabled={inputDisabled}
-              placeholder="#ec4899"
-            />
-            <Input
-              label="Sidebar Color"
-              value={jsonStringValue("sidebarColor")}
-              onChange={(event) =>
-                updateJsonObjectValue("sidebarColor", event.target.value, "string")
-              }
-              disabled={inputDisabled}
-              placeholder="#0f172a"
-            />
-            <Input
-              label="Header Color"
-              value={jsonStringValue("headerColor")}
-              onChange={(event) =>
-                updateJsonObjectValue("headerColor", event.target.value, "string")
-              }
-              disabled={inputDisabled}
-              placeholder="#1e293b"
-            />
-          </div>
-        );
-      }
-
       return (
         <>
           {structuredJsonField && (
@@ -763,11 +700,6 @@ export function ConfigurationFieldEditor({
         {fieldKind === "json" && fieldKey === "aiIntegrationSettingsJson" && (
           <p className="text-xs text-amber-700 dark:text-amber-300">
              ApiKey é write-only: o valor atual não é retornado pela API. Preencha apenas para trocar a chave.
-          </p>
-        )}
-        {fieldKind === "json" && fieldKey === "brandingSettingsJson" && (
-          <p className="text-xs text-muted">
-            Personalize nome, logo e cores sem editar JSON manualmente.
           </p>
         )}
         {fieldKind === "json" && fieldKey === "lockedFieldsJson" && (

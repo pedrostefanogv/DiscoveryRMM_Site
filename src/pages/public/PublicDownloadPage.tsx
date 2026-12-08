@@ -97,7 +97,7 @@ function PublicFileActions({ file, isDownloading, onCopyHash, onDownload, inline
           <button
             type="button"
             onClick={() => onCopyHash(file.sha256!)}
-            className="inline-flex items-center gap-1 hover:text-blue-600 font-mono text-[11px]"
+            className="inline-flex items-center gap-1 hover:text-primary font-mono text-[11px]"
             title={`SHA-256: ${file.sha256}`}
           >
             <Icon name="verified" size={13} />
@@ -110,7 +110,7 @@ function PublicFileActions({ file, isDownloading, onCopyHash, onDownload, inline
         type="button"
         disabled={isDownloading}
         onClick={() => onDownload(file.id)}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-medium transition-colors"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-50 text-white text-xs font-medium transition-colors"
       >
         <Icon name="download" size={16} />
         <span>{isDownloading ? "Gerando..." : "Baixar"}</span>
@@ -171,7 +171,7 @@ function PublicFileItem({
 
   if (mode === "list") {
     return (
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 hover:border-blue-300 dark:hover:border-blue-800 transition-colors">
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 hover:border-primary/40 dark:hover:border-primary/50 transition-colors">
         <div className="flex items-start gap-3 min-w-0 flex-1">
           <div className="w-9 h-9 rounded-lg bg-slate-50 dark:bg-slate-800/60 flex items-center justify-center shrink-0">
             {icon}
@@ -203,7 +203,7 @@ function PublicFileItem({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-4 hover:border-blue-300 dark:hover:border-blue-800 transition-colors">
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-4 hover:border-primary/40 dark:hover:border-primary/50 transition-colors">
       <div className="space-y-2 min-w-0">
         <div className="flex items-start justify-between gap-2">
           <div className="w-12 h-12 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-center shrink-0">
@@ -323,7 +323,14 @@ export default function PublicDownloadPage() {
 
   if (!data.enabled) {
     return (
-      <PublicPortalLayout brandName={data.brandName} logoUrl={data.logoUrl} subtitle="Central de Downloads">
+      <PublicPortalLayout
+        brandName={data.brandName}
+        logoUrl={data.logoUrl}
+        logoLightUrl={data.logoLightUrl}
+        logoDarkUrl={data.logoDarkUrl}
+        primaryColor={data.primaryColor}
+        subtitle="Central de Downloads"
+      >
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center max-w-lg mx-auto mt-10">
           <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 text-slate-500">
             <Icon name="lock" size={24} />
@@ -342,6 +349,9 @@ export default function PublicDownloadPage() {
     <PublicPortalLayout
       brandName={data.brandName}
       logoUrl={data.logoUrl}
+      logoLightUrl={data.logoLightUrl}
+      logoDarkUrl={data.logoDarkUrl}
+      primaryColor={data.primaryColor}
       subtitle={data.title || "Central de Downloads Públicos"}
     >
       <div className="space-y-6">
@@ -353,10 +363,10 @@ export default function PublicDownloadPage() {
         </div>
 
         {data.zeroTouch.enabled && (
-          <div className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/40 dark:to-indigo-950/30 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-blue-600 text-white">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-primary text-white">
                   Zero-Touch
                 </span>
                 <h2 className="font-semibold text-base">Instalador do Agent Discovery</h2>
@@ -372,7 +382,7 @@ export default function PublicDownloadPage() {
                 <button
                   type="button"
                   onClick={() => copyHash(data.zeroTouch.sha256!)}
-                  className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-500 hover:text-blue-600 dark:text-slate-400"
+                  className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-500 hover:text-primary dark:text-slate-400"
                   title="Copiar SHA-256"
                 >
                   <span>SHA-256: {data.zeroTouch.sha256.slice(0, 16)}...</span>
@@ -382,7 +392,7 @@ export default function PublicDownloadPage() {
             </div>
             <a
               href={getZeroTouchDownloadUrl()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium shadow-sm transition-colors shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-white text-sm font-medium shadow-sm transition-colors shrink-0"
             >
               <Icon name="download" size={18} />
               <span>Baixar Agent</span>
@@ -399,7 +409,7 @@ export default function PublicDownloadPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar arquivos públicos..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
             />
           </div>
           {data.categories.length > 0 && (
@@ -407,7 +417,7 @@ export default function PublicDownloadPage() {
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               aria-label="Filtrar por categoria"
-              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
             >
               <option value="">Todas as categorias</option>
               {data.categories.map((cat) => (
@@ -421,7 +431,7 @@ export default function PublicDownloadPage() {
             value={viewMode}
             onChange={(e) => handleViewModeChange(e.target.value === "grid" ? "grid" : "list")}
             aria-label="Modo de exibição"
-            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
           >
             <option value="list">Lista</option>
             <option value="grid">Miniaturas</option>
@@ -450,7 +460,7 @@ export default function PublicDownloadPage() {
                     <button
                       type="button"
                       onClick={() => navigateToFolder("/")}
-                      className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                      className="text-primary hover:underline font-medium"
                     >
                       Início
                     </button>
@@ -466,7 +476,7 @@ export default function PublicDownloadPage() {
                             <button
                               type="button"
                               onClick={() => navigateToFolder(path)}
-                              className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                              className="text-primary hover:underline font-medium"
                             >
                               {seg}
                             </button>
@@ -478,7 +488,7 @@ export default function PublicDownloadPage() {
                   <button
                     type="button"
                     onClick={() => navigateToFolder(parentFolder)}
-                    className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 hover:text-blue-600 font-medium"
+                    className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 hover:text-primary font-medium"
                   >
                     <Icon name="arrow_back" size={14} />
                     <span>Voltar</span>
@@ -497,7 +507,7 @@ export default function PublicDownloadPage() {
                       key={folder.path}
                       type="button"
                       onClick={() => navigateToFolder(folder.path)}
-                      className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-blue-400 dark:hover:border-blue-700 transition-colors flex items-start gap-3"
+                      className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-primary/40 dark:hover:border-primary/50 transition-colors flex items-start gap-3"
                     >
                       <div className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                         <Icon name="folder" size={20} />
