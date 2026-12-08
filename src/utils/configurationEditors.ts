@@ -1071,7 +1071,7 @@ export const clientEditableFields: EditableField[] = [
     kind: "json",
     group: "advanced",
     description:
-      "ApiKey e write-only: mantenha ausente no JSON e inclua somente quando quiser trocar a chave.",
+      "Sobrescreve apenas parâmetros de chat neste cliente (modelo de chat, temperatura, limites e flags). Provedor, API Key e configurações de embedding são sempre herdados do servidor.",
   },
   {
     key: "maintenanceWindowJson",
@@ -1304,7 +1304,7 @@ export const siteEditableFields: EditableField[] = [
     kind: "json",
     group: "advanced",
     description:
-      "ApiKey e write-only: mantenha ausente no JSON e inclua somente quando quiser trocar a chave.",
+      "Sobrescreve apenas parâmetros de chat neste site (modelo de chat, temperatura, limites e flags). Provedor, API Key e configurações de embedding são sempre herdados do servidor.",
   },
   {
     key: "maintenanceWindowJson",

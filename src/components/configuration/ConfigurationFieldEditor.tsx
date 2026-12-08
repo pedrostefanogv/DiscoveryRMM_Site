@@ -54,6 +54,11 @@ interface ConfigurationFieldEditorProps {
    * dentro de um mesmo painel sem repetir caixas.
    */
   variant?: "card" | "plain";
+  /**
+   * Escopo de edição do campo. Em "client" e "site", campos estritamente globais
+   * de IA (provider, apiKey, baseUrl e configurações de embedding) são ocultados.
+   */
+  scope?: "server" | "client" | "site";
 }
 
 export function ConfigurationFieldEditor({
@@ -82,12 +87,14 @@ export function ConfigurationFieldEditor({
   secretConfigured,
   options,
   variant = "card",
+  scope = "server",
 }: ConfigurationFieldEditorProps) {
   const [showDiff, setShowDiff] = useState(false);
   const [showAiAdvanced, setShowAiAdvanced] = useState(false);
   const [showAiEmbedding, setShowAiEmbedding] = useState(false);
   const isReadOnly = !!locked;
   const inputDisabled = isReadOnly || (!!disableInheritance ? false : inherited);
+  const isOverrideScope = scope === "client" || scope === "site";
   const isPlain = variant === "plain";
   // Na variante "plain" o rótulo do campo (com a unidade) vai acima do controle,
   // então o controle não repete o genérico "Valor local".
@@ -337,17 +344,25 @@ export function ConfigurationFieldEditor({
       if (isAiIntegrationField && aiParsedValue && !Array.isArray(aiParsedValue)) {
         return (
           <div className="space-y-3">
+            {isOverrideScope && (
+              <p className="rounded-md border border-border bg-surface-light px-3 py-2 text-xs text-muted-foreground">
+                Provedor, API Key, Base URL e Modelo/Dimensões de Embedding são configurados apenas no nível Global (Servidor) para manter um único espaço vetorial.
+              </p>
+            )}
+
             {/* Campos principais */}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Input
-                label="Provider"
-                value={jsonStringValue("provider")}
-                onChange={(event) =>
-                  updateJsonObjectValue("provider", event.target.value, "string")
-                }
-                disabled={inputDisabled}
-                placeholder="openai, openrouter, anthropic..."
-              />
+              {!isOverrideScope && (
+                <Input
+                  label="Provider"
+                  value={jsonStringValue("provider")}
+                  onChange={(event) =>
+                    updateJsonObjectValue("provider", event.target.value, "string")
+                  }
+                  disabled={inputDisabled}
+                  placeholder="openai, openrouter, anthropic..."
+                />
+              )}
               <Input
                 label="Chat Model"
                 value={jsonStringValue("chatModel")}
@@ -396,16 +411,18 @@ export function ConfigurationFieldEditor({
                   { value: "false", label: "Desativado" },
                 ]}
               />
-              <Input
-                type="password"
-                label="API Key"
-                value={jsonStringValue("apiKey")}
-                onChange={(event) =>
-                  updateJsonObjectValue("apiKey", event.target.value, "string")
-                }
-                disabled={inputDisabled}
-                placeholder="Preencha apenas para trocar a chave"
-              />
+              {!isOverrideScope && (
+                <Input
+                  type="password"
+                  label="API Key"
+                  value={jsonStringValue("apiKey")}
+                  onChange={(event) =>
+                    updateJsonObjectValue("apiKey", event.target.value, "string")
+                  }
+                  disabled={inputDisabled}
+                  placeholder="Preencha apenas para trocar a chave"
+                />
+              )}
             </div>
 
             {/* Configuração avancada de chat */}
@@ -425,15 +442,17 @@ export function ConfigurationFieldEditor({
 
               {showAiAdvanced && (
                 <div className="mt-2 grid gap-3 sm:grid-cols-2 p-2">
-                  <Input
-                    label="Base URL"
-                    value={jsonStringValue("baseUrl")}
-                    onChange={(event) =>
-                      updateJsonObjectValue("baseUrl", event.target.value, "string")
-                    }
-                    disabled={inputDisabled}
-                    placeholder="https://openrouter.ai/api/v1/"
-                  />
+                  {!isOverrideScope && (
+                    <Input
+                      label="Base URL"
+                      value={jsonStringValue("baseUrl")}
+                      onChange={(event) =>
+                        updateJsonObjectValue("baseUrl", event.target.value, "string")
+                      }
+                      disabled={inputDisabled}
+                      placeholder="https://openrouter.ai/api/v1/"
+                    />
+                  )}
                   <Input
                     label="Temperature"
                     type="number"
@@ -466,8 +485,9 @@ export function ConfigurationFieldEditor({
               )}
             </div>
 
-            {/* Configuração de embedding */}
-            <div className="rounded-lg border border-border bg-surface-light p-2">
+            {/* Configuração de embedding (apenas escopo Global/Servidor) */}
+            {!isOverrideScope && (
+              <div className="rounded-lg border border-border bg-surface-light p-2">
               <button
                 type="button"
                 onClick={() => setShowAiEmbedding((prev) => !prev)}
@@ -525,7 +545,8 @@ export function ConfigurationFieldEditor({
                   />
                 </div>
               )}
-            </div>
+              </div>
+            )}
           </div>
         );
       }

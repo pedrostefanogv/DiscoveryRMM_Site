@@ -678,6 +678,7 @@ function ClientScopePanel({
         fieldKey={field.key}
         fieldLabel={field.label}
         fieldKind={field.kind}
+        scope="client"
         value={value}
         inherited={inherited}
         effectiveValue={getEffectiveValue(effectiveQuery.data, field.key)}
@@ -1213,6 +1214,7 @@ function SiteScopePanel({
         fieldKey={field.key}
         fieldLabel={field.label}
         fieldKind={field.kind}
+        scope="site"
         value={value}
         inherited={inherited}
         effectiveValue={getEffectiveValue(effectiveSiteQuery.data, field.key)}
