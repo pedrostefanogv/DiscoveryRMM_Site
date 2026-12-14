@@ -18,6 +18,9 @@ import {
   listUploadLinks,
   revokeShareLink,
   revokeUploadLink,
+  sendUploadLinkEmail,
+  setShareLinkDisabled,
+  setUploadLinkDisabled,
   updateManagedFile,
   updateManagedFolder,
   updateShareLink,
@@ -573,7 +576,16 @@ function UploadLinkEditModal({
   link: FileUploadLinkDto | null;
   saving: boolean;
   onClose: () => void;
-  onSave: (id: string, body: UpdateUploadLinkBody) => void;
+  onSave: (
+    id: string,
+    body: UpdateUploadLinkBody,
+    options?: {
+      notifyByEmail?: boolean;
+      recipientEmail?: string;
+      newPasscode?: string;
+      shortCode?: string;
+    },
+  ) => void;
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -589,6 +601,7 @@ function UploadLinkEditModal({
   const [passcodeMode, setPasscodeMode] = useState<FileLinkPasscodeMode>(0);
   const [passcode, setPasscode] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
+  const [notifyOnSave, setNotifyOnSave] = useState(false);
 
   const key = link?.id ?? null;
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
@@ -608,6 +621,7 @@ function UploadLinkEditModal({
     setPasscodeMode(link?.passcodeMode ?? 0);
     setRecipientEmail(link?.recipientEmail ?? "");
     setPasscode("");
+    setNotifyOnSave(false);
   }
 
   return (
@@ -617,22 +631,33 @@ function UploadLinkEditModal({
           className="space-y-3 text-sm"
           onSubmit={(e) => {
             e.preventDefault();
-            onSave(link.id, {
-              title: title.trim(),
-              description: description.trim() || null,
-              expiresAtUtc: expires ? new Date(expires).toISOString() : undefined,
-              allowMultiple,
-              maxFiles: Number(maxFiles) || 1,
-              maxFileSizeBytes: (Number(maxFileMb) || 100) * 1024 * 1024,
-              maxTotalSizeBytes: (Number(maxTotalMb) || 500) * 1024 * 1024,
-              allowedExtensions: extensions.split(",").map((s) => s.trim()).filter(Boolean),
-              fileRetentionDays: retentionDays ? Number(retentionDays) : null,
-              notifyOnUpload,
-              recipientEmail: recipientEmail.trim() || "",
-              requirePasscode,
-              passcodeMode: requirePasscode ? passcodeMode : 0,
-              ...(passcode.trim() ? { passcode: passcode.trim() } : {}),
-            });
+            const cleanEmail = recipientEmail.trim();
+            const newPin = requirePasscode && passcodeMode === 0 && passcode.trim() ? passcode.trim() : undefined;
+            onSave(
+              link.id,
+              {
+                title: title.trim(),
+                description: description.trim() || null,
+                expiresAtUtc: expires ? new Date(expires).toISOString() : undefined,
+                allowMultiple,
+                maxFiles: Number(maxFiles) || 1,
+                maxFileSizeBytes: (Number(maxFileMb) || 100) * 1024 * 1024,
+                maxTotalSizeBytes: (Number(maxTotalMb) || 500) * 1024 * 1024,
+                allowedExtensions: extensions.split(",").map((s) => s.trim()).filter(Boolean),
+                fileRetentionDays: retentionDays ? Number(retentionDays) : null,
+                notifyOnUpload,
+                recipientEmail: cleanEmail,
+                requirePasscode,
+                passcodeMode: requirePasscode ? passcodeMode : 0,
+                ...(newPin ? { passcode: newPin } : {}),
+              },
+              {
+                notifyByEmail: Boolean(notifyOnSave && cleanEmail && !link.isDisabled && !link.isRevoked),
+                recipientEmail: cleanEmail,
+                newPasscode: newPin,
+                shortCode: link.shortCode,
+              },
+            );
           }}
         >
           <label className="block">
@@ -710,13 +735,39 @@ function UploadLinkEditModal({
                 </button>
               </div>
               {passcodeMode === 0 && (
-                <label className="block">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">Nova senha (deixe vazio para manter)</span>
-                  <input type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
-                </label>
+                <div className="space-y-1">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">Nova contra-senha (deixe vazio para manter)</span>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={passcode}
+                      onChange={(e) => setPasscode(e.target.value)}
+                      placeholder="Digite ou gere uma nova contra-senha"
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 font-mono text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPasscode(generateRandomPasscode(10))}
+                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium shrink-0"
+                    >
+                      Gerar
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={notifyOnSave}
+              disabled={!recipientEmail.trim() || Boolean(link.isDisabled) || link.isRevoked}
+              onChange={(e) => setNotifyOnSave(e.target.checked)}
+            />
+            <span className={!recipientEmail.trim() || Boolean(link.isDisabled) || link.isRevoked ? "text-slate-400" : ""}>
+              Enviar notificação por e-mail ao salvar
+            </span>
+          </label>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={onClose} className={FILE_ACTION_BTN}>
               Cancelar
@@ -825,6 +876,9 @@ export default function FilesHubPage() {
   // Item cujo modal de EDIÇÃO está aberto.
   const [editingShareLink, setEditingShareLink] = useState<FileShareLinkDto | null>(null);
   const [editingUploadLink, setEditingUploadLink] = useState<FileUploadLinkDto | null>(null);
+  const [emailUploadLinkTarget, setEmailUploadLinkTarget] = useState<FileUploadLinkDto | null>(null);
+  const [emailUploadInput, setEmailUploadInput] = useState("");
+  const [sendingUploadEmail, setSendingUploadEmail] = useState(false);
   // Confirmação de revogação (destrutiva): guarda o alvo até o usuário confirmar.
   const [revokeTarget, setRevokeTarget] = useState<
     { kind: "share"; link: FileShareLinkDto } | { kind: "upload"; link: FileUploadLinkDto } | null
@@ -1625,6 +1679,19 @@ export default function FilesHubPage() {
         icon: <Icon name="info" size={16} />,
         onClick: () => setLinkDetailsTarget({ kind: "upload", link }),
       },
+      ...(!link.isRevoked && !link.isExpired && !link.isDisabled && link.isActive !== false
+        ? [
+            {
+              key: "send-email",
+              label: "Enviar por e-mail",
+              icon: <Icon name="send" size={16} />,
+              onClick: () => {
+                setEmailUploadLinkTarget(link);
+                setEmailUploadInput(link.recipientEmail ?? "");
+              },
+            },
+          ]
+        : []),
       {
         key: "edit",
         label: "Editar",
@@ -1664,22 +1731,22 @@ export default function FilesHubPage() {
    * de API (mensagem clara) e o toast mostra — a tela segue funcionando.
    */
   const toggleShareLinkActive = async (link: FileShareLinkDto) => {
-    const nextActive = link.isActive === false;
+    const nextDisabled = !link.isDisabled && link.isActive !== false;
     try {
-      await updateShareLink(link.id, { isActive: nextActive });
+      await setShareLinkDisabled(link.id, nextDisabled);
       qc.invalidateQueries({ queryKey: ["file-share-links"] });
-      toast.success(nextActive ? "Link reativado." : "Link desativado. Você pode reativá-lo depois.");
+      toast.success(nextDisabled ? "Link desativado. Você pode reativá-lo depois." : "Link reativado.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao alterar o link.");
     }
   };
 
   const toggleUploadLinkActive = async (link: FileUploadLinkDto) => {
-    const nextActive = link.isActive === false;
+    const nextDisabled = !link.isDisabled && link.isActive !== false;
     try {
-      await updateUploadLink(link.id, { isActive: nextActive });
+      await setUploadLinkDisabled(link.id, nextDisabled);
       qc.invalidateQueries({ queryKey: ["file-upload-links"] });
-      toast.success(nextActive ? "Link reativado." : "Link desativado. Você pode reativá-lo depois.");
+      toast.success(nextDisabled ? "Link desativado. Você pode reativá-lo depois." : "Link reativado.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao alterar o link.");
     }
@@ -1705,17 +1772,76 @@ export default function FilesHubPage() {
   };
 
   /** Salva a edição de um link de upload (mesmo tratamento de erro). */
-  const handleSaveUploadLink = async (id: string, body: UpdateUploadLinkBody) => {
+  const handleSaveUploadLink = async (
+    id: string,
+    body: UpdateUploadLinkBody,
+    options?: {
+      notifyByEmail?: boolean;
+      recipientEmail?: string;
+      newPasscode?: string;
+      shortCode?: string;
+    },
+  ) => {
     setLinkSaving(true);
     try {
-      await updateUploadLink(id, body);
+      const updated = await updateUploadLink(id, body);
       qc.invalidateQueries({ queryKey: ["file-upload-links"] });
       setEditingUploadLink(null);
-      toast.success("Link atualizado.");
+
+      if (options?.newPasscode && (options?.shortCode || updated.shortCode)) {
+        const url = `${window.location.origin}/download/upload/${options.shortCode || updated.shortCode}`;
+        try {
+          await navigator.clipboard.writeText(`${url}\nContra-senha: ${options.newPasscode}`);
+          toast.success("Link atualizado e nova contra-senha copiada!");
+        } catch {
+          toast.success("Link atualizado.");
+        }
+      } else {
+        toast.success("Link atualizado.");
+      }
+
+      if (options?.notifyByEmail && options?.recipientEmail && !updated.isDisabled && !updated.isRevoked) {
+        try {
+          const emailRes = await sendUploadLinkEmail(id, options.recipientEmail);
+          if (emailRes.sent) {
+            toast.success(emailRes.message || `E-mail enviado para ${options.recipientEmail}.`);
+          } else {
+            toast.error(emailRes.message || "Falha ao enviar notificação por e-mail.");
+          }
+        } catch (emailErr) {
+          toast.error(emailErr instanceof Error ? emailErr.message : "Erro ao enviar e-mail.");
+        }
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao salvar o link.");
     } finally {
       setLinkSaving(false);
+    }
+  };
+
+  const handleSendUploadLinkEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailUploadLinkTarget) return;
+    const cleanEmail = emailUploadInput.trim();
+    if (!cleanEmail) {
+      toast.error("Informe o e-mail do destinatário.");
+      return;
+    }
+
+    setSendingUploadEmail(true);
+    try {
+      const res = await sendUploadLinkEmail(emailUploadLinkTarget.id, cleanEmail);
+      qc.invalidateQueries({ queryKey: ["file-upload-links"] });
+      setEmailUploadLinkTarget(null);
+      if (res.sent) {
+        toast.success(res.message || `E-mail enviado para ${cleanEmail}.`);
+      } else {
+        toast.error(res.message || "Falha ao enviar e-mail.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao enviar e-mail.");
+    } finally {
+      setSendingUploadEmail(false);
     }
   };
 
@@ -2787,6 +2913,52 @@ export default function FilesHubPage() {
         onClose={() => setEditingUploadLink(null)}
         onSave={handleSaveUploadLink}
       />
+
+      {/* Modal: Enviar link de upload por e-mail */}
+      <Modal
+        open={Boolean(emailUploadLinkTarget)}
+        onClose={() => setEmailUploadLinkTarget(null)}
+        title="Enviar Link de Upload por E-mail"
+        maxWidth="max-w-md"
+      >
+        {emailUploadLinkTarget && (
+          <form onSubmit={handleSendUploadLinkEmail} className="space-y-3 text-sm">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 p-3 text-xs space-y-1">
+              <div className="font-medium text-slate-800 dark:text-slate-100">{emailUploadLinkTarget.title}</div>
+              <div className="font-mono text-slate-500 break-all">
+                {`${window.location.origin}/download/upload/${emailUploadLinkTarget.shortCode}`}
+              </div>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">E-mail do destinatário</span>
+              <input
+                type="email"
+                value={emailUploadInput}
+                onChange={(e) => setEmailUploadInput(e.target.value)}
+                placeholder="cliente@empresa.com.br"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent text-sm"
+                required
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEmailUploadLinkTarget(null)}
+                className={FILE_ACTION_BTN}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={sendingUploadEmail}
+                className={FILE_ACTION_BTN_PRIMARY}
+              >
+                {sendingUploadEmail ? "Enviando..." : "Enviar E-mail"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Confirmação de revogação (destrutiva) — task-32 */}
       <ConfirmDialog

@@ -95,6 +95,7 @@ import { getTicketPriorityMeta } from '@/utils/labels';
 import { triggerBlobDownload, isImageAttachment } from '@/utils/chatAttachment';
 import { upsertCommentPage, type CommentPage } from '@/utils/commentPages';
 import { TicketUploadLinksPanel } from './TicketUploadLinksPanel';
+import { summarizeAcceptedMimeTypes } from '@/utils/fileAcceptSummary';
 import {
   formatRelativeTime,
   groupTimelineByDay,
@@ -425,6 +426,7 @@ export default function TicketDetail() {
                   siteId={t.siteId}
                   clientId={t.clientId}
                   uploadedBy={currentUserName}
+                  defaultRecipientEmail={t.requesterUserId ? iamUsersById.get(t.requesterUserId)?.email ?? null : null}
                 />
               ) : (
                 <CommentsPanel
@@ -3595,11 +3597,13 @@ function AttachmentsPanel({
   siteId,
   clientId,
   uploadedBy,
+  defaultRecipientEmail,
 }: {
   ticketId: string
   siteId: string | null
   clientId: string | null
   uploadedBy: string
+  defaultRecipientEmail?: string | null
 }) {
   // Prioridade de herança: Site > Client > Server
   const siteSettings = useSiteTicketAttachmentSettings(siteId);
@@ -3762,7 +3766,18 @@ function AttachmentsPanel({
 
   // Allowlist ÚNICA (todos os contextos). O limite da aba Anexos/repositório
   // do chamado é o de arquivos grandes (maxLargeFileSizeBytes, 2 GB padrão).
-  const accept = cfg?.allowedContentTypes?.join(',') ?? 'image/jpeg,image/png,image/webp,application/pdf';
+  const allowedMimeList = useMemo(
+    () =>
+      cfg?.allowedContentTypes?.length
+        ? cfg.allowedContentTypes
+        : ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+    [cfg?.allowedContentTypes],
+  );
+  const accept = allowedMimeList.join(',');
+  const acceptSummary = useMemo(
+    () => summarizeAcceptedMimeTypes(allowedMimeList),
+    [allowedMimeList],
+  );
   const maxBytes = cfg?.maxLargeFileSizeBytes ?? 2147483648;
 
   const handleFiles = (files: FileList | null) => {
@@ -3879,7 +3894,7 @@ function AttachmentsPanel({
 
   return (
     <div className="space-y-4">
-      <TicketUploadLinksPanel ticketId={ticketId} />
+      <TicketUploadLinksPanel ticketId={ticketId} defaultRecipientEmail={defaultRecipientEmail} />
 
       {!isEnabled && (
         <div className="rounded-lg border border-warning/20 bg-warning/10 px-4 py-3 text-sm text-warning">
@@ -3889,41 +3904,91 @@ function AttachmentsPanel({
 
       {isEnabled && (
         <>
-          <div
-            role="button"
-            tabIndex={0}
-            aria-label="Selecionar ou arrastar arquivos para anexar"
-            className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed py-8 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
-              isDragging
-                ? 'border-primary bg-primary/5'
-                : 'border-border hover:border-border-strong'
-            }`}
-            onClick={() => fileRef.current?.click()}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+          <div className="space-y-2">
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label="Selecionar ou arrastar arquivos para anexar"
+              className={`group flex cursor-pointer flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed px-6 py-7 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+                isDragging
+                  ? 'border-primary bg-primary/5 scale-[1.005]'
+                  : 'border-border bg-surface-light/40 hover:border-border-strong hover:bg-surface-light/70'
+              }`}
+              onClick={() => fileRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileRef.current?.click();
+                }
+              }}
+              onDragOver={(e) => {
                 e.preventDefault();
-                fileRef.current?.click();
-              }
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              handleFiles(e.dataTransfer.files);
-            }}
-          >
-            <Icon name="attach_file" className="h-6 w-6 text-muted" />
-            <p className="text-sm text-muted">
-              Arraste arquivos aqui ou{' '}
-              <span className="text-primary underline">clique para selecionar</span>
-            </p>
-            <p className="text-xs text-muted">
-              Máx. {formatBytes(maxBytes)} · {accept}
-            </p>
+                setIsDragging(true);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setIsDragging(false);
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                handleFiles(e.dataTransfer.files);
+              }}
+            >
+              <div
+                className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
+                  isDragging
+                    ? 'bg-primary/15 text-primary'
+                    : 'bg-surface border border-border text-muted group-hover:text-foreground'
+                }`}
+              >
+                <Icon name="cloud_upload" className="h-5 w-5" />
+              </div>
+
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-foreground">
+                  {isDragging ? 'Solte os arquivos para anexar' : 'Arraste e solte arquivos aqui'}
+                </p>
+                <p className="text-xs text-muted">
+                  ou{' '}
+                  <span className="font-medium text-primary underline underline-offset-2">
+                    clique para selecionar
+                  </span>{' '}
+                  do computador
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 text-[11px] text-muted">
+                <span className="rounded-md border border-border bg-surface px-2 py-0.5 font-medium text-foreground/80">
+                  Máx. {formatBytes(maxBytes)}
+                </span>
+                {acceptSummary.categories.map((category) => (
+                  <span
+                    key={category}
+                    className="rounded-md border border-border/70 bg-surface px-2 py-0.5"
+                  >
+                    {category}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {acceptSummary.totalCount > 0 && (
+              <details className="rounded-lg border border-border/70 bg-surface-light/40 px-3 py-2 text-xs text-muted">
+                <summary className="cursor-pointer select-none font-medium text-foreground/80 hover:text-foreground">
+                  Ver formatos aceitos ({acceptSummary.totalCount})
+                </summary>
+                <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                  {acceptSummary.groups.map((group) => (
+                    <div key={group.category} className="flex items-baseline gap-1.5">
+                      <span className="font-medium text-foreground/80 shrink-0">{group.category}:</span>
+                      <span className="text-muted">{group.extensions.join(', ')}</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
           </div>
           <input
             ref={fileRef}

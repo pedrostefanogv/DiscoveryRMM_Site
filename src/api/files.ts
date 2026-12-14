@@ -83,16 +83,22 @@ function normalizeManagedFolder(f: ManagedFileFolderDto): ManagedFileFolderDto {
 }
 
 function normalizeShareLink(l: FileShareLinkDto): FileShareLinkDto {
+  const isDisabled = typeof l.isDisabled === "boolean" ? l.isDisabled : l.isActive === false;
   return {
     ...l,
+    isDisabled,
+    isActive: !isDisabled,
     passcodeMode: normalizePasscodeMode(l.passcodeMode),
     files: (l.files || []).map(normalizeManagedSummary),
   };
 }
 
 function normalizeUploadLink(l: FileUploadLinkDto): FileUploadLinkDto {
+  const isDisabled = typeof l.isDisabled === "boolean" ? l.isDisabled : l.isActive === false;
   return {
     ...l,
+    isDisabled,
+    isActive: !isDisabled,
     passcodeMode: normalizePasscodeMode(l.passcodeMode),
   };
 }
@@ -187,6 +193,7 @@ export interface FileShareLinkDto {
   downloadCount: number;
   isRevoked: boolean;
   isExpired: boolean;
+  isDisabled?: boolean;
   /**
    * Desativado temporariamente (task-31). Opcional de propósito: o backend que ainda
    * não expõe o campo devolve undefined, e o frontend trata como ativo — é o
@@ -225,6 +232,7 @@ export interface FileUploadLinkDto {
   notifyOnUpload: boolean;
   isRevoked: boolean;
   isExpired: boolean;
+  isDisabled?: boolean;
   /** Desativado temporariamente (task-31); ausente = ativo. Ver FileShareLinkDto. */
   isActive?: boolean;
   createdBy?: string | null;
@@ -664,6 +672,40 @@ export async function updateUploadLink(id: string, body: UpdateUploadLinkBody): 
   }
 }
 
+export async function setShareLinkDisabled(id: string, disabled: boolean): Promise<FileShareLinkDto> {
+  try {
+    const updated = await apiRequest<FileShareLinkDto>(
+      `/files/share-links/${id}/${disabled ? "disable" : "enable"}`,
+      { method: "PATCH" },
+    );
+    return normalizeShareLink(updated);
+  } catch (err) {
+    throw linkEndpointError(err, disabled ? "desativar o link de compartilhamento" : "reativar o link de compartilhamento");
+  }
+}
+
+export async function setUploadLinkDisabled(id: string, disabled: boolean): Promise<FileUploadLinkDto> {
+  try {
+    const updated = await apiRequest<FileUploadLinkDto>(
+      `/files/upload-links/${id}/${disabled ? "disable" : "enable"}`,
+      { method: "PATCH" },
+    );
+    return normalizeUploadLink(updated);
+  } catch (err) {
+    throw linkEndpointError(err, disabled ? "desativar o link de upload" : "reativar o link de upload");
+  }
+}
+
+export function sendUploadLinkEmail(
+  id: string,
+  recipientEmail?: string | null,
+): Promise<SendUploadLinkEmailResponse> {
+  return apiRequest<SendUploadLinkEmailResponse>(`/files/upload-links/${id}/send-email`, {
+    method: "POST",
+    body: JSON.stringify({ recipientEmail: recipientEmail ?? null }),
+  });
+}
+
 export async function listUploadLinks(params?: {
   clientId?: string;
   siteId?: string;
@@ -709,11 +751,18 @@ export function revokeUploadLink(id: string): Promise<void> {
   return apiRequest<void>(`/files/upload-links/${id}`, { method: "DELETE" });
 }
 
-export function listTicketUploadLinks(ticketId: string): Promise<FileUploadLinkDto[]> {
-  return apiRequest<FileUploadLinkDto[]>(`/tickets/${ticketId}/upload-links`);
+export interface SendUploadLinkEmailResponse {
+  sent: boolean;
+  message: string;
+  recipientEmail?: string | null;
 }
 
-export function createTicketUploadLink(
+export async function listTicketUploadLinks(ticketId: string): Promise<FileUploadLinkDto[]> {
+  const list = await apiRequest<FileUploadLinkDto[]>(`/tickets/${ticketId}/upload-links`);
+  return (list || []).map(normalizeUploadLink);
+}
+
+export async function createTicketUploadLink(
   ticketId: string,
   body: {
     title: string;
@@ -729,11 +778,50 @@ export function createTicketUploadLink(
     allowedMimeTypes?: string[];
     fileRetentionDays?: number | null;
     notifyOnUpload: boolean;
+    recipientEmail?: string | null;
+    notifyByEmail?: boolean;
+    passcodeMode?: FileLinkPasscodeMode;
   },
 ): Promise<FileUploadLinkDto> {
-  return apiRequest<FileUploadLinkDto>(`/tickets/${ticketId}/upload-links`, {
+  const created = await apiRequest<FileUploadLinkDto>(`/tickets/${ticketId}/upload-links`, {
     method: "POST",
     body: JSON.stringify(body),
+  });
+  return normalizeUploadLink(created);
+}
+
+export async function updateTicketUploadLink(
+  ticketId: string,
+  linkId: string,
+  body: UpdateUploadLinkBody,
+): Promise<FileUploadLinkDto> {
+  const updated = await apiRequest<FileUploadLinkDto>(`/tickets/${ticketId}/upload-links/${linkId}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+  return normalizeUploadLink(updated);
+}
+
+export async function setTicketUploadLinkDisabled(
+  ticketId: string,
+  linkId: string,
+  disabled: boolean,
+): Promise<FileUploadLinkDto> {
+  const updated = await apiRequest<FileUploadLinkDto>(
+    `/tickets/${ticketId}/upload-links/${linkId}/${disabled ? "disable" : "enable"}`,
+    { method: "PATCH" },
+  );
+  return normalizeUploadLink(updated);
+}
+
+export function sendTicketUploadLinkEmail(
+  ticketId: string,
+  linkId: string,
+  recipientEmail?: string | null,
+): Promise<SendUploadLinkEmailResponse> {
+  return apiRequest<SendUploadLinkEmailResponse>(`/tickets/${ticketId}/upload-links/${linkId}/send-email`, {
+    method: "POST",
+    body: JSON.stringify({ recipientEmail: recipientEmail ?? null }),
   });
 }
 
