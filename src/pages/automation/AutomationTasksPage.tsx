@@ -48,6 +48,7 @@ import {
   TASK_STATUS_FILTERS,
   TASK_TRIGGER_FILTERS,
   buildTaskScopeFilter,
+  isTaskInheritedForTarget,
   statusFilterToIsActive,
   toggleFilterValue,
   type TaskStatusFilterValue,
@@ -148,6 +149,7 @@ export default function AutomationTasksPage() {
   const [filterClientId, setFilterClientId] = useState("");
   const [filterSiteId, setFilterSiteId] = useState("");
   const [filterAgentId, setFilterAgentId] = useState("");
+  const [includeInherited, setIncludeInherited] = useState(true);
   const [filterActionTypes, setFilterActionTypes] = useState<string[]>([]);
   const [filterTriggers, setFilterTriggers] = useState<string[]>([]);
   const [filterStatus, setFilterStatus] = useState<TaskStatusFilterValue>(initialStatus);
@@ -193,6 +195,7 @@ export default function AutomationTasksPage() {
     filterClientId,
     filterSiteId,
     filterAgentId,
+    includeInherited,
   );
 
   const list = useAutomationTasks({
@@ -206,6 +209,7 @@ export default function AutomationTasksPage() {
     labels: filterLabels.length ? filterLabels : undefined,
     scopeType: scopeFilter.scopeType,
     scopeId: scopeFilter.scopeId,
+    includeInherited: scopeFilter.includeInherited,
     activeOnly: false,
     deletedOnly: listMode === "deleted" ? true : undefined,
     includeDeleted: listMode === "all" ? true : undefined,
@@ -262,6 +266,7 @@ export default function AutomationTasksPage() {
     setFilterClientId("");
     setFilterSiteId("");
     setFilterAgentId("");
+    setIncludeInherited(true);
     setFilterActionTypes([]);
     setFilterTriggers([]);
     setFilterStatus("");
@@ -560,14 +565,27 @@ export default function AutomationTasksPage() {
         key: "scope",
         header: "Escopo",
         sortValue: (item) => `${scopeLabel(item.scopeType)} ${scopeDisplayName(item)}`,
-        render: (item) => (
-          <div>
-            <p className="text-sm text-foreground">{scopeLabel(item.scopeType)}</p>
-            <p className="text-xs text-muted" title={item.scopeId || undefined}>
-              {scopeDisplayName(item)}
-            </p>
-          </div>
-        ),
+        render: (item) => {
+          const inherited = isTaskInheritedForTarget(
+            normalizeScopeType(item.scopeType),
+            scopeTypeFilter,
+            filterClientId,
+            filterSiteId,
+            filterAgentId,
+            includeInherited,
+          );
+          return (
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="text-sm text-foreground">{scopeLabel(item.scopeType)}</p>
+                {inherited && <Badge color="accent">Herdada</Badge>}
+              </div>
+              <p className="text-xs text-muted" title={item.scopeId || undefined}>
+                {scopeDisplayName(item)}
+              </p>
+            </div>
+          );
+        },
       },
       {
         key: "notify",
@@ -839,13 +857,38 @@ export default function AutomationTasksPage() {
               />
             </div>
 
-            <p className="mt-2 text-xs text-muted">
-              {scopeTypeFilter === String(AppApprovalScopeType.Global)
-                ? "Escopo global: as tarefas globais aparecem sem cliente/site/agente."
-                : scopeTypeFilter
-                  ? "O id do escopo é o do nível correspondente selecionado acima."
-                  : "Sem tipo de escopo, a lista mostra as tarefas que se aplicam ao cliente/site/agente selecionado (qualquer nível)."}
-            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <label
+                className={`inline-flex items-center gap-2 text-xs ${
+                  scopeTypeFilter === String(AppApprovalScopeType.Global) ||
+                  (!filterClientId && !filterSiteId && !filterAgentId)
+                    ? "cursor-not-allowed text-muted opacity-60"
+                    : "cursor-pointer text-foreground"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-border accent-primary"
+                  checked={includeInherited}
+                  disabled={
+                    scopeTypeFilter === String(AppApprovalScopeType.Global) ||
+                    (!filterClientId && !filterSiteId && !filterAgentId)
+                  }
+                  onChange={(e) => {
+                    setIncludeInherited(e.target.checked);
+                    resetPagination();
+                  }}
+                />
+                <span>Incluir tarefas herdadas (Global / Cliente / Site)</span>
+              </label>
+              <p className="text-xs text-muted">
+                {scopeTypeFilter === String(AppApprovalScopeType.Global)
+                  ? "Escopo global: exibe apenas tarefas globais."
+                  : includeInherited && (filterClientId || filterSiteId || filterAgentId)
+                    ? "Exibe as tarefas do alvo selecionado mais as herdadas da hierarquia acima."
+                    : "Exibe apenas as tarefas vinculadas exatamente ao nível selecionado."}
+              </p>
+            </div>
 
             <div className="space-y-2 rounded-lg border border-border bg-black/10 p-3">
               <Input

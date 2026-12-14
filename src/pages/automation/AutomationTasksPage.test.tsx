@@ -329,4 +329,18 @@ describe("AutomationTasksPage — filtros por ação, trigger e status", () => {
       screen.getAllByText("Selecione o alvo correspondente ao escopo escolhido.").length,
     ).toBeGreaterThan(0);
   });
+
+  it("permite alternar includeInherited e exibe badge Herdada para tarefas globais quando cliente está selecionado", () => {
+    tasks.length = 0;
+    tasks.push({ ...task, id: "t-global", name: "GlobalTask", scopeType: "Global" });
+
+    render(<AutomationTasksPage />);
+    fireEvent.click(screen.getByRole("button", { name: /Filtros avançados/ }));
+    const checkbox = screen.getByLabelText(/Incluir tarefas herdadas/i) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    expect(checkbox.disabled).toBe(true);
+
+    // Sem cliente selecionado, GlobalTask não é marcada como Herdada
+    expect(screen.queryByText("Herdada")).toBeNull();
+  });
 });

@@ -5,6 +5,7 @@ import {
   TASK_STATUS_FILTERS,
   TASK_TRIGGER_FILTERS,
   buildTaskScopeFilter,
+  isTaskInheritedForTarget,
   statusFilterToIsActive,
   toggleFilterValue,
 } from "./automationTaskFilters";
@@ -76,6 +77,54 @@ describe("buildTaskScopeFilter", () => {
       siteId: undefined,
       scopeId: undefined,
     });
+  });
+
+  it("envia includeInherited=true quando solicitado para cliente/site/agente", () => {
+    expect(
+      buildTaskScopeFilter(String(AppApprovalScopeType.Site), "c1", "s1", "", true),
+    ).toEqual({
+      scopeType: AppApprovalScopeType.Site,
+      clientId: "c1",
+      siteId: "s1",
+      scopeId: "s1",
+      includeInherited: true,
+    });
+    expect(
+      buildTaskScopeFilter(String(AppApprovalScopeType.Global), "c1", "s1", "", true),
+    ).toEqual({ scopeType: AppApprovalScopeType.Global });
+  });
+
+  it("isTaskInheritedForTarget identifica tarefas herdadas da hierarquia acima", () => {
+    expect(
+      isTaskInheritedForTarget(
+        AppApprovalScopeType.Global,
+        String(AppApprovalScopeType.Site),
+        "c1",
+        "s1",
+        "",
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      isTaskInheritedForTarget(
+        AppApprovalScopeType.Client,
+        String(AppApprovalScopeType.Site),
+        "c1",
+        "s1",
+        "",
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      isTaskInheritedForTarget(
+        AppApprovalScopeType.Site,
+        String(AppApprovalScopeType.Site),
+        "c1",
+        "s1",
+        "",
+        true,
+      ),
+    ).toBe(false);
   });
 });
 

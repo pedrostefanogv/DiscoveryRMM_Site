@@ -65,6 +65,7 @@ const KEYS = {
       activeOnly?: boolean;
       deletedOnly?: boolean;
       includeDeleted?: boolean;
+      includeInherited?: boolean;
       cursor?: string;
       limit?: number;
     }) => [...KEYS.tasks.all, "list", params] as const,
@@ -205,6 +206,7 @@ export function useAutomationTasks(params: {
   activeOnly?: boolean;
   deletedOnly?: boolean;
   includeDeleted?: boolean;
+  includeInherited?: boolean;
   cursor?: string;
   limit?: number;
 }) {

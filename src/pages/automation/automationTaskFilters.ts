@@ -48,28 +48,34 @@ export interface TaskScopeFilter {
   clientId?: string;
   siteId?: string;
   agentId?: string;
+  includeInherited?: boolean;
 }
 
 /**
  * Traduz o "Escopo" + o bloco único Cliente/Site/Agent nos parâmetros da API.
  *
- * Com um tipo de escopo escolhido, o id vem do nível correspondente (o backend
- * casa `ScopeType + ScopeId`). Sem tipo, os ids viram filtro das colunas
- * derivadas da tarefa (tarefas que se aplicam àquele cliente/site/agente,
- * qualquer que seja o nível do escopo).
+ * Quando `includeInherited` é true e há um alvo selecionado (Cliente, Site ou
+ * Agent), o backend resolve a hierarquia completa (Global → Client → Site → Agent)
+ * até o nível do alvo selecionado.
  */
 export function buildTaskScopeFilter(
   scopeType: string,
   clientId: string,
   siteId: string,
   agentId: string,
+  includeInherited = false,
 ): TaskScopeFilter {
   const type = scopeType ? (Number(scopeType) as AppApprovalScopeType) : undefined;
 
   if (type === AppApprovalScopeType.Global) return { scopeType: type };
 
   if (type === AppApprovalScopeType.Client) {
-    return { scopeType: type, clientId: clientId || undefined, scopeId: clientId || undefined };
+    return {
+      scopeType: type,
+      clientId: clientId || undefined,
+      scopeId: clientId || undefined,
+      ...(clientId && includeInherited ? { includeInherited: true } : {}),
+    };
   }
 
   if (type === AppApprovalScopeType.Site) {
@@ -78,6 +84,7 @@ export function buildTaskScopeFilter(
       clientId: clientId || undefined,
       siteId: siteId || undefined,
       scopeId: siteId || undefined,
+      ...(siteId && includeInherited ? { includeInherited: true } : {}),
     };
   }
 
@@ -88,15 +95,45 @@ export function buildTaskScopeFilter(
       siteId: siteId || undefined,
       agentId: agentId || undefined,
       scopeId: agentId || undefined,
+      ...(agentId && includeInherited ? { includeInherited: true } : {}),
     };
   }
 
-  // Sem tipo: filtro pelas colunas derivadas.
+  const hasAnyTarget = Boolean(agentId || siteId || clientId);
   return {
     clientId: clientId || undefined,
     siteId: siteId || undefined,
     agentId: agentId || undefined,
+    ...(hasAnyTarget && includeInherited ? { includeInherited: true } : {}),
   };
+}
+
+/**
+ * Indica se uma tarefa exibida está sendo herdada de um nível mais amplo
+ * em relação ao alvo selecionado nos filtros (ex.: Global/Client ao filtrar por Site).
+ */
+export function isTaskInheritedForTarget(
+  taskScopeType: AppApprovalScopeType,
+  scopeTypeFilter: string,
+  clientId: string,
+  siteId: string,
+  agentId: string,
+  includeInherited: boolean,
+): boolean {
+  if (!includeInherited || scopeTypeFilter === String(AppApprovalScopeType.Global)) {
+    return false;
+  }
+
+  const targetLevel = agentId
+    ? AppApprovalScopeType.Agent
+    : siteId
+      ? AppApprovalScopeType.Site
+      : clientId
+        ? AppApprovalScopeType.Client
+        : null;
+
+  if (targetLevel === null) return false;
+  return taskScopeType < targetLevel;
 }
 
 /** Traduz o status escolhido na UI para o parâmetro `isActive` do backend. */

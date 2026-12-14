@@ -88,6 +88,7 @@ export interface ListAutomationTasksParams {
   activeOnly?: boolean;
   deletedOnly?: boolean;
   includeDeleted?: boolean;
+  includeInherited?: boolean;
   cursor?: string;
   limit?: number;
 }
