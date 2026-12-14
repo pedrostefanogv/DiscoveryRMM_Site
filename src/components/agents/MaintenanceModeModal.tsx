@@ -87,13 +87,18 @@ function describeTarget(target: MaintenanceTarget): string {
   }
 }
 
-export function MaintenanceModeModal({
+export function MaintenanceModeModal(props: MaintenanceModeModalProps) {
+  if (!props.open || !props.target) return null;
+  return <MaintenanceModeModalContent {...props} target={props.target} />;
+}
+
+function MaintenanceModeModalContent({
   open,
   mode,
   target,
   onClose,
   onSuccess,
-}: MaintenanceModeModalProps) {
+}: Omit<MaintenanceModeModalProps, "target"> & { target: MaintenanceTarget }) {
   const [duration, setDuration] = useState<DurationPreset>("2h");
   const [customDateTime, setCustomDateTime] = useState("");
   const [reason, setReason] = useState("");
@@ -116,8 +121,6 @@ export function MaintenanceModeModal({
       setReason("");
     }
   }, [open, mode, target]);
-
-  if (!target) return null;
 
   const isEnable = mode === "enable";
   const customInvalid = isEnable && duration === "custom" && !computeUntilUtc("custom", customDateTime);

@@ -169,6 +169,7 @@ export default function AgentDetail() {
   // e reinicia o serviço — ação destrutiva, sempre com confirmação.
   const [recoveryConfirmOpen, setRecoveryConfirmOpen] = useState(false);
   const [isRecoveringAgent, setIsRecoveringAgent] = useState(false);
+  const [maintenanceModalMode, setMaintenanceModalMode] = useState<'enable' | 'disable' | null>(null);
   // A aba ativa é lida da querystring (?tab=aplicativos, ?tab=tarefas-agendadas...).
   // A troca de aba usa `replace` para NÃO empilhar entradas no histórico: a URL
   // continua compartilhável, mas o botão "Voltar" (e o voltar do navegador)
@@ -726,7 +727,6 @@ export default function AgentDetail() {
   // a energia imediata (restart/shutdown), que são disruptivas por natureza.
   const offlineQueueHint = 'agente offline — o comando entra na fila e é entregue quando ele reconectar';
   const isZeroTouchPending = aWithHeartbeat.zeroTouchPending === true;
-  const [maintenanceModalMode, setMaintenanceModalMode] = useState<'enable' | 'disable' | null>(null);
   const disks = hw.data?.disks ?? [];
   const totalDiskBytes = disks.reduce((acc, disk) => acc + (disk.totalSizeBytes ?? 0), 0);
   const freeDiskBytes = disks.reduce((acc, disk) => acc + (disk.freeSpaceBytes ?? 0), 0);
