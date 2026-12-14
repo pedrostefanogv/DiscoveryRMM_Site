@@ -195,17 +195,17 @@ export function MaintenanceModeModal({
 
         {isEnable ? (
           <>
-            <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-3 text-xs text-amber-200">
-              <p className="mb-1 flex items-center gap-1.5 font-semibold text-amber-300">
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+              <p className="mb-1 flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-300">
                 <Icon name="build" className="h-4 w-4" />
                 O que é pausado automaticamente:
               </p>
-              <ul className="list-disc space-y-0.5 pl-4 text-amber-200/90">
+              <ul className="list-disc space-y-0.5 pl-4 text-amber-900/90 dark:text-amber-200/90">
                 <li>Políticas e scripts agendados, sensores e coleta periódica de inventário</li>
                 <li>Instalação automática de patches, auto-update da loja e self-update do agente</li>
                 <li>Alertas de monitoramento e abertura automática de chamados (Auto-Ticket)</li>
               </ul>
-              <p className="mt-1.5 text-[11px] text-amber-200/80">
+              <p className="mt-1.5 text-[11px] text-amber-800 dark:text-amber-200/80">
                 Acesso remoto, chat de suporte, debug e comandos manuais continuam disponíveis.
               </p>
             </div>
