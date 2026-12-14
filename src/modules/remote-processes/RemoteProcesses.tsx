@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Icon } from '@/components/ui';
 import { useProcessesStream, type ProcessInfo, type SystemInfo } from './useProcessStream';
 import type { RemoteSessionResponse } from '@/api/remote-sessions';
 import { formatBytes, formatBytesPerSec, formatConnections, formatCpuPercent } from './format';
@@ -182,7 +183,10 @@ export function RemoteProcesses({ natsSubject, natsUrl, jwt, getFreshCredentials
         <div className="h-full flex flex-col min-h-0 bg-background" onContextMenu={(e) => e.preventDefault()}>
             {/* Barra de ações */}
             <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border">
-                <span className="text-sm text-muted-foreground">🗔 Processos ({processes.length})</span>
+                <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <Icon name="monitoring" className="h-4 w-4 text-muted" aria-hidden />
+                    Processos ({processes.length})
+                </span>
                 <div className="flex-1" />
                 {sysInfo && (
                     <span className="hidden md:inline-flex items-center gap-3 text-[11px] text-muted">
@@ -199,9 +203,10 @@ export function RemoteProcesses({ natsSubject, natsUrl, jwt, getFreshCredentials
                 <button
                     onClick={() => { loadProcesses(); loadSystemInfo(); }}
                     disabled={!connected || loading}
-                    className="px-2 py-1 bg-surface-hover hover:bg-border text-foreground rounded text-xs disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-2 py-1 bg-surface-hover hover:bg-border text-foreground rounded text-xs disabled:opacity-50"
                 >
-                    ⟳ Atualizar
+                    <Icon name="refresh" className="h-3.5 w-3.5" aria-hidden />
+                    Atualizar
                 </button>
             </div>
 

@@ -2,6 +2,7 @@ import {
   useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
   type FormEvent, type Ref,
 } from 'react';
+import { Icon, type MaterialSymbolName } from '@/components/ui';
 import {
   createNatsService,
   jwtExpiresAtUtc,
@@ -672,35 +673,35 @@ export default function RemoteRdp({
    * o último frame da sessão encerrada, dando a impressão de que ela segue
    * viva; (2) explicar o estado, em vez de deixar um retângulo preto mudo.
    */
-  const overlayState: { icon: string; title: string; detail?: string } = (() => {
+  const overlayState: { icon: MaterialSymbolName; title: string; detail?: string } = (() => {
     switch (ironStatus) {
       case 'loading':
         return {
-          icon: '⏳',
+          icon: 'progress_activity',
           title: 'Carregando cliente RDP…',
           detail: 'O binário do WebRDP (~5 MB) é baixado apenas na primeira conexão.',
         };
       case 'connecting':
         return {
-          icon: '🔗',
+          icon: 'link',
           title: 'Conectando à máquina remota…',
           detail: 'Negociando o túnel e a autenticação.',
         };
       case 'closed':
         return {
-          icon: '⏹',
+          icon: 'power_settings_new',
           title: 'Sessão remota encerrada',
           detail: 'Use Reconectar para abrir uma nova sessão.',
         };
       case 'error':
         return {
-          icon: '⛔',
+          icon: 'error',
           title: 'Falha na sessão RDP',
           detail: 'Veja a mensagem de erro acima para o motivo.',
         };
       default:
         return {
-          icon: '🖥',
+          icon: 'important_devices',
           title: 'Aguardando conexão',
           // Texto DELIBERADAMENTE diferente do formulário: repetir
           // "Informe as credenciais" aqui seria redundante na tela.
@@ -757,7 +758,9 @@ export default function RemoteRdp({
       <div className={`flex-1 min-h-0 bg-background ${isFullscreen ? 'p-0' : 'p-2'}`}>
         {!sessionId || !jwt ? (
           <div className="flex flex-col items-center justify-center h-full text-muted">
-            <div className="text-4xl mb-3">🖥</div>
+            <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-light ring-1 ring-border">
+              <Icon name="important_devices" className="h-8 w-8 text-muted" aria-hidden />
+            </div>
             <p className="text-sm mb-1">Sessão RDP não iniciada</p>
             <p className="text-muted-foreground">Conecte a sessão para abrir o WebRDP.</p>
           </div>
@@ -890,7 +893,9 @@ export default function RemoteRdp({
                   estivesse conectado. O overlay é opaco e cobre esse resíduo. */}
               {ironStatus !== 'connected' && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black text-white text-center px-4">
-                  <div className="text-4xl" aria-hidden>{overlayState.icon}</div>
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/15" aria-hidden>
+                    <Icon name={overlayState.icon} className={`h-7 w-7 text-white/90 ${ironStatus === 'loading' ? 'animate-spin' : ''}`} />
+                  </div>
                   <p className="text-sm font-medium">{overlayState.title}</p>
                   {overlayState.detail && (
                     <p className="text-xs text-white/70 max-w-md">{overlayState.detail}</p>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Icon } from '@/components/ui';
 import { useProcessesStream, type ServiceInfo } from './useProcessStream';
 import type { RemoteSessionResponse } from '@/api/remote-sessions';
 import { formatBytes, formatConnections, formatCpuPercent } from './format';
@@ -233,7 +234,10 @@ export function RemoteServices({ natsSubject, natsUrl, jwt, getFreshCredentials,
         <div className="h-full flex flex-col min-h-0 bg-background" onContextMenu={(e) => e.preventDefault()}>
             {/* Barra de ações: busca + atualizar */}
             <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border">
-                <span className="text-sm text-muted-foreground">⚙ Serviços ({services.length})</span>
+                <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <Icon name="settings" className="h-4 w-4 text-muted" aria-hidden />
+                    Serviços ({services.length})
+                </span>
                 <div className="flex-1" />
                 <input
                     value={search}
@@ -244,9 +248,10 @@ export function RemoteServices({ natsSubject, natsUrl, jwt, getFreshCredentials,
                 <button
                     onClick={() => loadServices()}
                     disabled={!connected || loading}
-                    className="px-2 py-1 bg-surface-hover hover:bg-border text-foreground rounded text-xs disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-2 py-1 bg-surface-hover hover:bg-border text-foreground rounded text-xs disabled:opacity-50"
                 >
-                    ⟳ Atualizar
+                    <Icon name="refresh" className="h-3.5 w-3.5" aria-hidden />
+                    Atualizar
                 </button>
             </div>
 

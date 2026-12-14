@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Icon } from '@/components/ui';
 import {
   bytesFromBase64,
   useProxyStream,
@@ -420,7 +421,9 @@ export default function RemoteProxy({
           ) : (
             pageStatus !== 'loading' && !pageError && (
               <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-muted">
-                <div className="text-4xl">🔗</div>
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-light ring-1 ring-border">
+                  <Icon name="link" className="h-8 w-8 text-muted" aria-hidden />
+                </div>
 
                 {destinations.length > 0 ? (
                   <>

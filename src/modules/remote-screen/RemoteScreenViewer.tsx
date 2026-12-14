@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import toast from 'react-hot-toast';
+import { Icon } from '@/components/ui';
 import { fullscreenApi } from '@/utils/fullscreen';
 import type { RemoteSessionResponse } from '@/api/remote-sessions';
 import { RemoteWebRtcPeer } from '@/modules/remote-shared/webrtcPeer';
@@ -2130,18 +2131,21 @@ export default function RemoteScreenViewer({
       {/* Overlay de sessão encerrada (evita tela congelada sem explicação) */}
       {sessionEnded && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/80 backdrop-blur-sm z-10">
-          <div className="text-3xl">⏹</div>
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/15">
+            <Icon name="power_settings_new" className="h-7 w-7 text-slate-300" aria-hidden />
+          </div>
           <div className="text-slate-200 font-medium">Sessão encerrada</div>
           <div className="text-xs text-slate-400 max-w-xs text-center break-words px-4">{sessionEnded}</div>
           <button
-            className="mt-1 bg-slate-700 hover:bg-slate-600 text-white rounded px-3 py-1.5 text-xs font-medium"
+            className="mt-1 inline-flex items-center gap-1 bg-slate-700 hover:bg-slate-600 text-white rounded px-3 py-1.5 text-xs font-medium"
             onClick={() => {
               setSessionEnded(null);
               handleReconnect();
             }}
             title="Reiniciar a sessão remota"
           >
-            ⟳ Reconectar
+            <Icon name="refresh" className="h-3.5 w-3.5" aria-hidden />
+            Reconectar
           </button>
         </div>
       )}
@@ -2150,11 +2154,12 @@ export default function RemoteScreenViewer({
       <div className="absolute bottom-2 right-2 flex gap-1">
         {connectionState === 'error' && !sessionEnded && (
           <button
-            className="bg-danger/90 hover:bg-danger text-white rounded px-2 py-1 text-xs backdrop-blur-sm font-medium"
+            className="inline-flex items-center gap-1 bg-danger/90 hover:bg-danger text-white rounded px-2 py-1 text-xs backdrop-blur-sm font-medium"
             onClick={handleReconnect}
             title="Reconectar ao servidor NATS"
           >
-            ⟳ Reconectar
+            <Icon name="refresh" className="h-3.5 w-3.5" aria-hidden />
+            Reconectar
           </button>
         )}
       </div>

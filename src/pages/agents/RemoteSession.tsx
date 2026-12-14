@@ -1,5 +1,5 @@
 import { useSearchParams } from 'react-router-dom';
-import { Icon, Button, Card } from '@/components/ui';
+import { Icon, Button, Card, type MaterialSymbolName } from '@/components/ui';
 import { ThemeToggle } from '@/components/auth/ThemeToggle';
 
 import { toast } from 'react-hot-toast';
@@ -66,6 +66,16 @@ import RemoteConsentNotice from '@/modules/remote-screen/RemoteConsentNotice';
 import { openAgentSupportChatWindow } from './agentSupportChatLauncher';
 
 type Tab = 'screen' | 'terminal' | 'files' | 'proxy' | 'rdp' | 'processes' | 'services' | 'registry';
+const TAB_ICONS: Record<Tab, MaterialSymbolName> = {
+  screen: 'desktop_windows',
+  terminal: 'terminal',
+  files: 'folder',
+  rdp: 'important_devices',
+  processes: 'monitoring',
+  services: 'settings',
+  registry: 'key',
+  proxy: 'link',
+};
 type QualityMode = 'auto' | 'hd' | 'manual';
 
 // Modo HD: fidelidade máxima de imagem. O perfil "ultra" do backend é
@@ -1919,7 +1929,7 @@ export default function RemoteSession() {
               className="inline-flex min-w-0 items-center gap-1 px-2 py-0.5 rounded bg-surface-hover text-foreground/80 text-xs font-medium truncate max-w-[28vw]"
               title={`${agentIdentity.hostname} — ${agentIdentity.site}`}
             >
-              <span className="text-muted">🖥</span>
+              <Icon name="desktop_windows" className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
               {/* Em janelas estreitas (~1024px) mostra só o hostname; a cadeia
                   completa Cliente → Site fica visível a partir de xl. */}
               <span className="hidden text-muted xl:inline">{agentIdentity.client || '—'}</span>
@@ -1949,7 +1959,7 @@ export default function RemoteSession() {
               >
                 <span className={`inline-block w-1.5 h-1.5 rounded-full ${livenessTone}`} aria-hidden />
                 Sessões ({activeLivenessTabs.length})
-                {livenessTone !== 'bg-success' && <span aria-hidden>⚠</span>}
+                {livenessTone !== 'bg-success' && <Icon name="warning" className="h-3.5 w-3.5 text-warning" aria-hidden />}
               </button>
               {/* O popover fica SEMPRE montado (só oculto quando fechado):
                   cada SessionLivenessBadge mantém a conexão de liveness ativa
@@ -2018,14 +2028,14 @@ export default function RemoteSession() {
                       (que estouravam a largura em janelas de 1024px). */}
                   <button
                     type="button"
-                    className="px-2 py-0.5 rounded bg-surface border border-border text-muted-foreground hover:text-foreground"
+                    className="inline-flex items-center justify-center px-2 py-0.5 rounded bg-surface border border-border text-muted-foreground hover:text-foreground"
                     onClick={() => setQualitySettingsOpen((open) => !open)}
                     aria-expanded={qualitySettingsOpen}
                     aria-haspopup="dialog"
                     title="Ajustes finos de imagem (codec, compressão, FPS e banda)"
                     aria-label="Ajustes finos de imagem"
                   >
-                    ⚙
+                    <Icon name="settings" className="h-3.5 w-3.5" aria-hidden />
                   </button>
                   {qualitySettingsOpen && (
                     <div
@@ -2143,7 +2153,7 @@ export default function RemoteSession() {
               indica que a aba já tem sessão ativa. */}
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-0.5">
-              <Icon name="dashboard" className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
+              <Icon name={TAB_ICONS[activeTab]} className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
               <select
                 className="bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong"
                 value={activeTab}
@@ -2247,7 +2257,7 @@ export default function RemoteSession() {
         ) : activeTab === 'screen' ? (
           <ConnectPlaceholder
             label="Tela"
-            icon="🖥"
+            icon={TAB_ICONS.screen}
             connecting={connectingTab === 'screen'}
             onConnect={() => startTabSession('screen')}
             conflict={sessionConflict}
@@ -2297,7 +2307,7 @@ export default function RemoteSession() {
         {activeTab === 'terminal' && !sessions.terminal && (
           <ConnectPlaceholder
             label="Terminal"
-            icon="⌨️"
+            icon={TAB_ICONS.terminal}
             connecting={connectingTab === 'terminal'}
             onConnect={() => startTabSession('terminal')}
             conflict={sessionConflict}
@@ -2331,7 +2341,7 @@ export default function RemoteSession() {
           ) : (
             <ConnectPlaceholder
               label="Arquivos"
-              icon="📁"
+              icon={TAB_ICONS.files}
               connecting={connectingTab === 'files'}
               onConnect={() => startTabSession('files')}
               conflict={sessionConflict}
@@ -2364,7 +2374,7 @@ export default function RemoteSession() {
           ) : (
             <ConnectPlaceholder
               label="Processos"
-              icon="🗔"
+              icon={TAB_ICONS.processes}
               connecting={connectingTab === 'processes'}
               onConnect={() => startTabSession('processes')}
               conflict={sessionConflict}
@@ -2396,7 +2406,7 @@ export default function RemoteSession() {
         {activeTab === 'registry' && !registrySession && (
           <ConnectPlaceholder
             label="Registro"
-            icon="🗝"
+            icon={TAB_ICONS.registry}
             connecting={connectingTab === 'registry'}
             onConnect={() => startTabSession('registry')}
             conflict={sessionConflict}
@@ -2428,7 +2438,7 @@ export default function RemoteSession() {
           ) : (
             <ConnectPlaceholder
               label="Serviços"
-              icon="⚙"
+              icon={TAB_ICONS.services}
               connecting={connectingTab === 'services'}
               onConnect={() => startTabSession('services')}
               conflict={sessionConflict}
@@ -2460,7 +2470,7 @@ export default function RemoteSession() {
           ) : (
             <ConnectPlaceholder
               label="Proxy"
-              icon="🔗"
+              icon={TAB_ICONS.proxy}
               connecting={connectingTab === 'proxy'}
               onConnect={() => startTabSession('proxy')}
               conflict={sessionConflict}
@@ -2498,7 +2508,7 @@ export default function RemoteSession() {
           ) : (
             <ConnectPlaceholder
               label="RDP"
-              icon="🖥"
+              icon={TAB_ICONS.rdp}
               connecting={connectingTab === 'rdp'}
               onConnect={() => startTabSession('rdp')}
               conflict={sessionConflict}
@@ -2515,20 +2525,20 @@ export default function RemoteSession() {
         {activeSession && (
           <>
             <button
-              className="px-2 py-1 bg-surface-hover hover:bg-border text-foreground rounded"
+              className="inline-flex items-center justify-center px-2 py-1 bg-surface-hover hover:bg-border text-foreground rounded"
               onClick={() => handleReconnect(activeTab)}
               title={`Reconectar a sessão de ${activeTab}`}
               aria-label={`Reconectar a sessão de ${activeTab}`}
             >
-              ⟳
+              <Icon name="refresh" className="h-3.5 w-3.5" aria-hidden />
             </button>
             <button
-              className="px-2 py-1 bg-danger/70 hover:bg-danger text-white rounded"
+              className="inline-flex items-center justify-center px-2 py-1 bg-danger/70 hover:bg-danger text-white rounded"
               onClick={() => stopTabSession(activeTab)}
               title={`Encerrar a sessão de ${activeTab}`}
               aria-label={`Encerrar a sessão de ${activeTab}`}
             >
-              ⏹
+              <Icon name="power_settings_new" className="h-3.5 w-3.5" aria-hidden />
             </button>
             <span className="mx-1 h-4 w-px bg-border" />
           </>
@@ -2780,7 +2790,8 @@ export default function RemoteSession() {
                       onClick={() => { void rdpViewerRef.current?.grantClipboard(); }}
                       title={rdpClipboardNote}
                     >
-                      🔓 Permitir área de transferência
+                      <Icon name="lock_open" className="h-3.5 w-3.5" aria-hidden />
+                      <span>Permitir área de transferência</span>
                     </button>
                   )
                   : <span className="text-muted-foreground" title="Copiar no Windows remoto e colar no seu PC, e vice-versa">Área de transferência sincronizada</span>
@@ -2806,7 +2817,9 @@ export default function RemoteSession() {
       {forcePromptTab && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-background/60 backdrop-blur-[2px]">
           <div className="bg-surface border border-border rounded-lg shadow-lg p-6 max-w-md mx-4 text-center">
-            <div className="text-4xl mb-3">🔌</div>
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-warning/15 ring-1 ring-warning/30">
+              <Icon name="cable" className="h-6 w-6 text-warning" aria-hidden />
+            </div>
             <h2 className="text-base font-semibold text-foreground mb-2">
               Já existe uma conexão aberta
             </h2>
@@ -2816,11 +2829,12 @@ export default function RemoteSession() {
             </p>
             <div className="flex items-center justify-center gap-2">
               <button
-                className="px-4 py-2 bg-warning/70 hover:bg-warning text-white text-sm rounded disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-warning/70 hover:bg-warning text-white text-sm rounded disabled:opacity-50"
                 onClick={() => confirmForce(forcePromptTab)}
                 disabled={forcePromptConnecting}
               >
-                {forcePromptConnecting ? 'Forçando…' : '⚡ Forçar reconexão'}
+                {!forcePromptConnecting && <Icon name="bolt" className="h-4 w-4" aria-hidden />}
+                {forcePromptConnecting ? 'Forçando…' : 'Forçar reconexão'}
               </button>
               <button
                 className="px-4 py-2 bg-surface-hover hover:bg-border text-foreground text-sm rounded disabled:opacity-50"
@@ -2892,7 +2906,7 @@ function ConnectPlaceholder({
   forcing = false,
 }: {
   label: string;
-  icon: string;
+  icon: MaterialSymbolName;
   connecting: boolean;
   onConnect: () => void;
   /** Existe sessão ativa no agent que impede a conexão (mesmo sem sessão local). */
@@ -2903,27 +2917,31 @@ function ConnectPlaceholder({
 }) {
   return (
     <div className="flex flex-col items-center justify-center h-full bg-background text-muted-foreground">
-      <div className="text-5xl mb-4">{icon}</div>
+      <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-light ring-1 ring-border">
+        <Icon name={icon} className="h-8 w-8 text-muted" aria-hidden />
+      </div>
       <p className="text-sm mb-1">Sessão de {label} não iniciada</p>
       <p className="text-xs text-muted mb-5">
         Clique em Conectar para iniciar a sessão sob demanda (não consome recursos do agent até iniciar).
       </p>
       <div className="flex items-center gap-2">
         <button
-          className="px-4 py-2 bg-primary/20 text-primary text-sm rounded hover:bg-primary/30 transition-colors disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary/20 text-primary text-sm rounded hover:bg-primary/30 transition-colors disabled:opacity-50"
           onClick={onConnect}
           disabled={connecting || forcing}
         >
-          {connecting ? 'Conectando…' : `▶ Conectar ${label}`}
+          {!connecting && <Icon name="play_arrow" className="h-4 w-4" aria-hidden />}
+          {connecting ? 'Conectando…' : `Conectar ${label}`}
         </button>
         {conflict && onForce && (
           <button
-            className="px-4 py-2 bg-warning/70 hover:bg-warning text-white text-sm rounded disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-warning/70 hover:bg-warning text-white text-sm rounded disabled:opacity-50"
             onClick={onForce}
             disabled={connecting || forcing}
             title="Encerra a sessão remota existente do agente e inicia uma nova conexão. Use se a sessão anterior estiver presa/órfã em outra janela."
           >
-            {forcing ? 'Forçando…' : '⚡ Forçar conexão'}
+            {!forcing && <Icon name="bolt" className="h-4 w-4" aria-hidden />}
+            {forcing ? 'Forçando…' : 'Forçar conexão'}
           </button>
         )}
       </div>

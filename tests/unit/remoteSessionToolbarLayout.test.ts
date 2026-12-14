@@ -46,7 +46,7 @@ describe('barra superior da conexão remota', () => {
     expect(SESSION_SRC).toContain(
       '<div className="flex items-center gap-2">\n' +
         '            <div className="flex items-center gap-0.5">\n' +
-        '              <Icon name="dashboard"',
+        '              <Icon name={TAB_ICONS[activeTab]}',
     );
   });
 
