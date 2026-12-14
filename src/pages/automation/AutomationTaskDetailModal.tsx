@@ -1,14 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
-import { Badge, Button, ErrorDisplay, Icon, Loading, Modal } from "@/components/ui";
+import { Badge, Button, ErrorDisplay, Icon, Loading, Modal, Pagination, Select } from "@/components/ui";
 import {
   AutomationNotificationMode,
+  getCustomFieldRuntimeAccessModeLabel,
+  getCustomFieldScopeLabel,
   type AutomationTaskDetail,
   type AutomationTaskSummary,
 } from "@/api";
 import { formatDateTime } from "@/utils/format";
-import { useAutomationTaskExecutions, useAutomationTaskTargetPreview } from "@/hooks/useAutomation";
+import {
+  useAutomationScript,
+  useAutomationTaskExecutions,
+  useAutomationTaskTargetPreview,
+} from "@/hooks/useAutomation";
+import { useAgentCustomFieldMap, useCustomFieldsBoundToExecution } from "@/hooks/useCustomFields";
 import { executionStatusMeta, executionSourceLabel } from "@/modules/automation/executionUtils";
+import { extractCustomFieldKeysFromScript } from "./automationScriptUtils";
 import {
   actionDisplayLabel,
   installationTypeLabel,
@@ -34,7 +42,7 @@ interface AutomationTaskDetailModalProps {
   isTaskDeleted: (task: AutomationTaskSummary | null | undefined) => boolean;
 }
 
-type DetailTab = "summary" | "targets" | "executions";
+type DetailTab = "summary" | "targets" | "executions" | "fields";
 
 export function AutomationTaskDetailModal({
   taskId,
@@ -52,20 +60,71 @@ export function AutomationTaskDetailModal({
 }: AutomationTaskDetailModalProps) {
   const inRouter = useInRouterContext();
   const [activeTab, setActiveTab] = useState<DetailTab>("summary");
+  const [execStatus, setExecStatus] = useState("");
+  const [execPage, setExecPage] = useState(1);
+  const [execCursors, setExecCursors] = useState<Array<string | undefined>>([undefined]);
 
   useEffect(() => {
     setActiveTab("summary");
+    setExecStatus("");
+    setExecPage(1);
+    setExecCursors([undefined]);
   }, [taskId]);
 
+  const execCursor = execCursors[execPage - 1];
   const targetsQuery = useAutomationTaskTargetPreview(
     taskId ?? "",
     Boolean(taskId) && activeTab === "targets",
   );
   const executionsQuery = useAutomationTaskExecutions(
     taskId ?? "",
-    50,
+    {
+      cursor: execCursor,
+      limit: 10,
+      status: execStatus || undefined,
+    },
     Boolean(taskId) && activeTab === "executions",
   );
+
+  const agentFieldMap = useAgentCustomFieldMap(Boolean(taskId));
+  const linkedScript = useAutomationScript(task?.scriptId ?? "");
+  const taskBoundFields = useCustomFieldsBoundToExecution({
+    taskId: taskId && activeTab === "fields" ? taskId : undefined,
+  });
+  const scriptBoundFields = useCustomFieldsBoundToExecution({
+    scriptId: task?.scriptId && activeTab === "fields" ? task.scriptId : undefined,
+  });
+
+  const collectorFieldLabel = useMemo(() => {
+    const defId = task?.collectorFieldDefinitionId;
+    if (!defId) return null;
+    const def = agentFieldMap.data?.definitions?.find((d) => d.definitionId === defId);
+    return def ? `${def.label} (${def.name})` : defId;
+  }, [task?.collectorFieldDefinitionId, agentFieldMap.data]);
+
+  const scriptCodeKeys = useMemo(
+    () => extractCustomFieldKeysFromScript(linkedScript.data?.content),
+    [linkedScript.data?.content],
+  );
+
+  const canPrevExec = execPage > 1 && !executionsQuery.isFetching;
+  const canNextExec =
+    Boolean(executionsQuery.data?.hasMore && executionsQuery.data?.nextCursor) &&
+    !executionsQuery.isFetching;
+
+  const goToNextExecPage = () => {
+    if (!executionsQuery.data?.nextCursor) return;
+    setExecCursors((prev) => {
+      const next = [...prev];
+      next[execPage] = executionsQuery.data!.nextCursor!;
+      return next;
+    });
+    setExecPage((p) => p + 1);
+  };
+
+  const goToPrevExecPage = () => {
+    setExecPage((p) => Math.max(1, p - 1));
+  };
 
   const handleClose = () => {
     setActiveTab("summary");
@@ -86,6 +145,7 @@ export function AutomationTaskDetailModal({
         const detailIsDeleted = isTaskDeleted(d);
         const detailNotificationMode = notificationModeFromTask(d.notificationMode, d.requiresApproval);
         const detailPackageNotice = packageNoticeFrom(d);
+        const execItems = executionsQuery.data?.items ?? [];
 
         return (
           <div className="space-y-4">
@@ -93,7 +153,7 @@ export function AutomationTaskDetailModal({
               <div className="flex-1 space-y-1">
                 <h3 className="text-lg font-semibold text-foreground">{d.name}</h3>
                 {d.key && (
-                  <p className="font-mono text-xs text-muted">Chave: {d.key}</p>
+                  <p className="font-mono text-xs text-muted">Identificador (slug): {d.key}</p>
                 )}
                 {d.description && <p className="text-sm text-muted">{d.description}</p>}
               </div>
@@ -122,6 +182,7 @@ export function AutomationTaskDetailModal({
                   { id: "summary", label: "Resumo", icon: "info" },
                   { id: "targets", label: "Agentes Alvo (Prévia)", icon: "devices" },
                   { id: "executions", label: "Execuções Recentes", icon: "history" },
+                  { id: "fields", label: "Campos customizados", icon: "tune" },
                 ] as const
               ).map((tab) => (
                 <button
@@ -165,15 +226,24 @@ export function AutomationTaskDetailModal({
                     {d.packageId && (
                       <p className="font-mono text-xs text-muted-foreground mt-1 truncate">{d.packageId}</p>
                     )}
-                    {d.scriptId && inRouter && (
-                      <Link
-                        to={`/automation/scripts/${d.scriptId}`}
-                        onClick={handleClose}
-                        className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                      >
-                        <Icon name="open_in_new" className="h-3 w-3" />
-                        Abrir script vinculado
-                      </Link>
+                    {d.scriptId && (
+                      <div className="mt-1.5 space-y-0.5">
+                        {linkedScript.data?.name && (
+                          <p className="text-xs font-medium text-foreground truncate">
+                            {linkedScript.data.name}
+                          </p>
+                        )}
+                        {inRouter && (
+                          <Link
+                            to={`/automation/scripts/${d.scriptId}`}
+                            onClick={handleClose}
+                            className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                          >
+                            <Icon name="open_in_new" className="h-3 w-3" />
+                            Abrir script vinculado
+                          </Link>
+                        )}
+                      </div>
                     )}
                     {d.commandPayload && (
                       <pre className="mt-1.5 max-h-20 overflow-auto rounded bg-black/20 p-1.5 font-mono text-[11px] text-foreground">
@@ -251,9 +321,9 @@ export function AutomationTaskDetailModal({
                         {d.writeOutputToNote && (
                           <p>Grava saída como nota no agent</p>
                         )}
-                        {d.collectorFieldDefinitionId && (
-                          <p className="font-mono text-muted truncate" title={d.collectorFieldDefinitionId}>
-                            Campo coletor: {d.collectorFieldDefinitionId}
+                        {collectorFieldLabel && (
+                          <p className="text-muted truncate" title={collectorFieldLabel}>
+                            Campo coletor (stdout): <span className="font-medium text-foreground">{collectorFieldLabel}</span>
                           </p>
                         )}
                       </div>
@@ -340,51 +410,170 @@ export function AutomationTaskDetailModal({
 
             {activeTab === "executions" && (
               <div className="space-y-3">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div className="w-48">
+                    <Select
+                      label="Filtrar por status"
+                      options={[
+                        { value: "", label: "Todos" },
+                        { value: "Completed", label: "Concluído" },
+                        { value: "Failed", label: "Falhou" },
+                        { value: "Acknowledged", label: "Recebido" },
+                        { value: "Dispatched", label: "Enviado" },
+                        { value: "Cancelled", label: "Cancelado" },
+                      ]}
+                      value={execStatus}
+                      onChange={(e) => {
+                        setExecStatus(e.target.value);
+                        setExecPage(1);
+                        setExecCursors([undefined]);
+                      }}
+                    />
+                  </div>
+                </div>
+
                 {executionsQuery.isLoading && <Loading message="Carregando execuções da tarefa..." />}
                 {executionsQuery.isError && <ErrorDisplay onRetry={() => void executionsQuery.refetch()} />}
                 {executionsQuery.data && (
-                  executionsQuery.data.length === 0 ? (
+                  execItems.length === 0 ? (
                     <p className="text-sm text-muted">Nenhuma execução registrada para esta tarefa.</p>
                   ) : (
-                    <div className="max-h-72 space-y-2 overflow-y-auto">
-                      {executionsQuery.data.map((exec) => {
-                        const meta = executionStatusMeta(exec.status);
-                        return (
-                          <div
-                            key={exec.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-light px-3 py-2 text-xs"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge color={meta.color}>{meta.label}</Badge>
-                                <Badge color="accent">{executionSourceLabel(exec.sourceType)}</Badge>
-                                <span className="font-mono text-muted">Exit: {exec.exitCode ?? "-"}</span>
-                              </div>
-                              <p className="text-muted">
-                                Agent: <span className="font-mono">{exec.agentId.slice(0, 8)}</span> · {formatDateTime(exec.createdAt)}
-                              </p>
-                              {exec.errorMessage && <p className="text-danger">{exec.errorMessage}</p>}
-                              {exec.skipReason && (
-                                <p className="text-warning">
-                                  Ignorado: {exec.skipReason}{exec.decidedBy ? ` (${exec.decidedBy})` : ""}
+                    <>
+                      <div className="max-h-72 space-y-2 overflow-y-auto">
+                        {execItems.map((exec) => {
+                          const meta = executionStatusMeta(exec.status);
+                          return (
+                            <div
+                              key={exec.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-light px-3 py-2 text-xs"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge color={meta.color}>{meta.label}</Badge>
+                                  <Badge color="accent">{executionSourceLabel(exec.sourceType)}</Badge>
+                                  <span className="font-mono text-muted">Exit: {exec.exitCode ?? "-"}</span>
+                                </div>
+                                <p className="text-muted">
+                                  Agent: <span className="font-medium text-foreground">{exec.agentHostname || exec.agentId.slice(0, 8)}</span> · {formatDateTime(exec.createdAt)}
                                 </p>
+                                {exec.errorMessage && <p className="text-danger">{exec.errorMessage}</p>}
+                                {exec.skipReason && (
+                                  <p className="text-warning">
+                                    Ignorado: {exec.skipReason}{exec.decidedBy ? ` (${exec.decidedBy})` : ""}
+                                  </p>
+                                )}
+                              </div>
+                              {inRouter && (
+                                <Link
+                                  to={`/automation/operations?agentId=${exec.agentId}`}
+                                  className="text-primary hover:underline shrink-0"
+                                  onClick={handleClose}
+                                >
+                                  Ver no agent
+                                </Link>
                               )}
                             </div>
-                            {inRouter && (
-                              <Link
-                                to={`/automation/operations?agentId=${exec.agentId}`}
-                                className="text-primary hover:underline shrink-0"
-                                onClick={handleClose}
-                              >
-                                Ver no agent
-                              </Link>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                          );
+                        })}
+                      </div>
+                      <Pagination
+                        page={execPage}
+                        totalPages={1}
+                        onPageChange={() => {}}
+                        itemLabel={`${execItems.length} execução(ões)`}
+                        cursor={{
+                          hasPrev: canPrevExec,
+                          hasNext: canNextExec,
+                          onPrev: goToPrevExecPage,
+                          onNext: goToNextExecPage,
+                          loading: executionsQuery.isFetching,
+                        }}
+                      />
+                    </>
                   )
                 )}
+              </div>
+            )}
+
+            {activeTab === "fields" && (
+              <div className="space-y-3 text-xs">
+                {collectorFieldLabel && (
+                  <div className="rounded-lg border border-border bg-surface-light p-3">
+                    <p className="font-medium text-foreground">Campo coletor simples (última linha do stdout)</p>
+                    <p className="mt-1 text-muted">
+                      Esta tarefa grava a última linha da saída do script em:{' '}
+                      <strong className="text-foreground">{collectorFieldLabel}</strong>.
+                    </p>
+                  </div>
+                )}
+
+                {d.scriptId && (scriptCodeKeys.readKeys.length > 0 || scriptCodeKeys.writeKeys.length > 0) && (
+                  <div className="rounded-lg border border-border bg-surface-light p-3">
+                    <p className="font-medium text-foreground">Campos usados no código do script vinculado</p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {scriptCodeKeys.writeKeys.map((k) => (
+                        <Badge key={`sw-${k}`} color="accent">MDZ_COLLECT: {k}</Badge>
+                      ))}
+                      {scriptCodeKeys.readKeys.map((k) => (
+                        <Badge key={`sr-${k}`} color="slate">MDZ_CUSTOM_FIELDS: {k}</Badge>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(taskBoundFields.data?.length ?? 0) > 0 && (
+                  <div className="rounded-lg border border-border bg-surface-light p-3 space-y-2">
+                    <p className="font-medium text-foreground">Vínculos restritos desta tarefa</p>
+                    <ul className="space-y-1.5">
+                      {taskBoundFields.data!.map((field) => {
+                        const binding = field.accessBindings.find((item) => item.taskId === d.id);
+                        return (
+                          <li key={field.id} className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-foreground">{field.label}</span>
+                            <span className="font-mono text-[11px] text-muted">{field.name}</span>
+                            <Badge color="slate">{getCustomFieldScopeLabel(field.scopeType)}</Badge>
+                            {binding?.canRead && <Badge color="accent">Pode ler</Badge>}
+                            {binding?.canWrite && <Badge color="accent">Pode gravar</Badge>}
+                            <span className="text-muted">
+                              {getCustomFieldRuntimeAccessModeLabel(field.runtimeAccessMode)}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {(scriptBoundFields.data?.length ?? 0) > 0 && (
+                  <div className="rounded-lg border border-border bg-surface-light p-3 space-y-2">
+                    <p className="font-medium text-foreground">Vínculos restritos do script vinculado</p>
+                    <ul className="space-y-1.5">
+                      {scriptBoundFields.data!.map((field) => {
+                        const binding = field.accessBindings.find((item) => item.scriptId === d.scriptId);
+                        return (
+                          <li key={field.id} className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-foreground">{field.label}</span>
+                            <span className="font-mono text-[11px] text-muted">{field.name}</span>
+                            <Badge color="slate">{getCustomFieldScopeLabel(field.scopeType)}</Badge>
+                            {binding?.canRead && <Badge color="accent">Pode ler</Badge>}
+                            {binding?.canWrite && <Badge color="accent">Pode gravar</Badge>}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {!collectorFieldLabel &&
+                  scriptCodeKeys.readKeys.length === 0 &&
+                  scriptCodeKeys.writeKeys.length === 0 &&
+                  (taskBoundFields.data?.length ?? 0) === 0 &&
+                  (scriptBoundFields.data?.length ?? 0) === 0 && (
+                    <div className="rounded-lg border border-dashed border-border bg-surface-light/40 p-4 text-muted">
+                      Esta tarefa não possui campo coletor simples nem vínculos restritos de campos customizados.
+                      {d.scriptId && ' Campos em modo Público utilizados via MDZ_COLLECT/MDZ_CUSTOM_FIELDS no script funcionam automaticamente.'}
+                    </div>
+                  )}
               </div>
             )}
 

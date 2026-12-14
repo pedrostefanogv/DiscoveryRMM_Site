@@ -38,6 +38,7 @@ import {
   normalizeActionType,
   normalizeInstallationType,
   normalizeScopeType,
+  normalizeToastTiming,
   notificationModeFromTask,
   scopeLabel,
   toastTimingLabel,
@@ -399,6 +400,7 @@ export default function AutomationTasksPage() {
     const nextActive = !item.isActive;
     try {
       const detail = await automationApi.getTask(item.id);
+      const mode = notificationModeFromTask(detail.notificationMode, detail.requiresApproval);
       updateMutation.mutate(
         {
           id: item.id,
@@ -422,7 +424,17 @@ export default function AutomationTasksPage() {
             triggerOnUserLogin: detail.triggerOnUserLogin,
             triggerOnAgentCheckIn: detail.triggerOnAgentCheckIn,
             scheduleCron: detail.scheduleCron,
-            requiresApproval: detail.requiresApproval,
+            requiresApproval: mode === AutomationNotificationMode.Prompt,
+            notificationMode: mode,
+            toastTiming: normalizeToastTiming(detail.toastTiming),
+            allowDefer: detail.allowDefer ?? true,
+            closeProcesses: detail.closeProcesses ?? [],
+            promptTimeoutSeconds: detail.promptTimeoutSeconds ?? 60,
+            collectorFieldDefinitionId: detail.collectorFieldDefinitionId ?? null,
+            writeOutputToNote: detail.writeOutputToNote ?? false,
+            taskRespectMaintenanceWindow: detail.taskRespectMaintenanceWindow ?? false,
+            key: detail.key ?? null,
+            executionOrder: detail.executionOrder ?? 50,
             isActive: nextActive,
           },
           correlationId: buildCorrelationId("task-toggle"),

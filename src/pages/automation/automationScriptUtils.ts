@@ -63,3 +63,64 @@ export function prettyJson(value: string | null | undefined): string {
     return text;
   }
 }
+
+/**
+ * Extrai chaves de campos customizados referenciadas no conteúdo do script:
+ * - Gravação: `MDZ_COLLECT: {"name":"chave","value":...}` (ou aspas simples / PowerShell)
+ * - Leitura: acessos em `MDZ_CUSTOM_FIELDS` ou variáveis derivadas (`$cf["chave"]`, `$cf.chave`, `cf["chave"]`, `cf.get("chave")`)
+ */
+export function extractCustomFieldKeysFromScript(content: string | null | undefined): {
+  readKeys: string[];
+  writeKeys: string[];
+} {
+  if (!content) return { readKeys: [], writeKeys: [] };
+
+  const writeSet = new Set<string>();
+  const readSet = new Set<string>();
+
+  try {
+    // 1. MDZ_COLLECT: ... "name":"chave" / 'name':'chave'
+    const collectRegex = /MDZ_COLLECT[^\r\n]*?["']name["']\s*:\s*["']([a-zA-Z0-9_-]+)["']/gi;
+    let m: RegExpExecArray | null;
+    while ((m = collectRegex.exec(content)) !== null) {
+      if (m[1]) writeSet.add(m[1].toLowerCase());
+    }
+
+    // Também suporta ConvertTo-Json / hashtable PS: name = "chave" próximo a MDZ_COLLECT
+    const collectBlockRegex = /MDZ_COLLECT[^\r\n]*?\bname\s*=\s*["']([a-zA-Z0-9_-]+)["']/gi;
+    while ((m = collectBlockRegex.exec(content)) !== null) {
+      if (m[1]) writeSet.add(m[1].toLowerCase());
+    }
+
+    // 2. Leituras de MDZ_CUSTOM_FIELDS
+    if (content.includes("MDZ_CUSTOM_FIELDS")) {
+      const bracketRegex = /(?:\$cf|cf|\$customFields|custom_fields|MDZ_CUSTOM_FIELDS)\s*\[\s*["']([a-zA-Z0-9_-]+)["']\s*\]/gi;
+      while ((m = bracketRegex.exec(content)) !== null) {
+        if (m[1]) readSet.add(m[1].toLowerCase());
+      }
+
+      const dotGetRegex = /(?:\$cf|cf|\$customFields|custom_fields)\.get\(\s*["']([a-zA-Z0-9_-]+)["']/gi;
+      while ((m = dotGetRegex.exec(content)) !== null) {
+        if (m[1]) readSet.add(m[1].toLowerCase());
+      }
+
+      const propRegex = /(?:\$cf|\$customFields)\.([a-zA-Z_][a-zA-Z0-9_-]*)/g;
+      while ((m = propRegex.exec(content)) !== null) {
+        if (m[1]) readSet.add(m[1].toLowerCase());
+      }
+
+      // jq: .chave junto a MDZ_CUSTOM_FIELDS
+      const jqRegex = /MDZ_CUSTOM_FIELDS[^\r\n]*?jq\s+[^\r\n]*?\.([a-zA-Z_][a-zA-Z0-9_-]*)/g;
+      while ((m = jqRegex.exec(content)) !== null) {
+        if (m[1] && m[1] !== "raw") readSet.add(m[1].toLowerCase());
+      }
+    }
+  } catch {
+    // Ignora conteúdo malformado sem quebrar a UI.
+  }
+
+  return {
+    readKeys: Array.from(readSet).sort(),
+    writeKeys: Array.from(writeSet).sort(),
+  };
+}

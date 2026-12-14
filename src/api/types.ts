@@ -4754,6 +4754,7 @@ export interface AutomationTaskExecution {
   id: string;
   commandId?: string | null;
   agentId: string;
+  agentHostname?: string | null;
   sourceType: string;
   status: string;
   correlationId?: string | null;

@@ -53,10 +53,17 @@ vi.mock("@/hooks/useAutomation", () => ({
     };
   },
   useAutomationScripts: () => ({ data: { items: [] }, isLoading: false, isError: false }),
+  useAutomationScript: () => ({ data: undefined, isLoading: false, isError: false }),
   useAutomationKnownTags: () => ({ data: [], isLoading: false }),
   useAutomationTask: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
   useAutomationTaskAudit: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
-  useAutomationTaskExecutions: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
+  useAutomationTaskExecutions: () => ({
+    data: { items: [], returnedItems: 0, cursor: null, nextCursor: null, hasMore: false, limit: 10 },
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
   useAutomationTaskTargetPreview: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
   useCreateAutomationTask: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateAutomationTask: () => ({ mutate: vi.fn(), isPending: false }),
@@ -68,7 +75,10 @@ vi.mock("@/hooks/useClients", () => ({ useClients: () => ({ data: [] }) }));
 vi.mock("@/hooks/useSites", () => ({ useSites: () => ({ data: [] }) }));
 vi.mock("@/hooks/useAgents", () => ({ useAgentsBySite: () => ({ data: [] }) }));
 vi.mock("@/hooks/useAppStore", () => ({ useAppStoreCatalog: () => ({ data: { items: [] } }) }));
-vi.mock("@/hooks/useCustomFields", () => ({ useAgentCustomFieldMap: () => ({ data: { definitions: [] } }) }));
+vi.mock("@/hooks/useCustomFields", () => ({
+  useAgentCustomFieldMap: () => ({ data: { definitions: [] } }),
+  useCustomFieldsBoundToExecution: () => ({ data: [], isLoading: false, isError: false }),
+}));
 vi.mock("@/hooks/useAutoKey", () => ({
   useAutoKey: () => ({
     keyForTitle: (title: string) => title,
@@ -180,6 +190,7 @@ describe("AutomationTasksPage — filtros por ação, trigger e status", () => {
     render(<AutomationTasksPage />);
 
     fireEvent.click(screen.getByRole("button", { name: "Nova tarefa" }));
+    fireEvent.click(screen.getByRole("tab", { name: /Notificação & Avançado/i }));
 
     const field = screen.getByLabelText("Ordem de execução (0–99)") as HTMLInputElement;
     expect(field.value).toBe("40");
@@ -190,6 +201,7 @@ describe("AutomationTasksPage — filtros por ação, trigger e status", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Nova tarefa" }));
     fireEvent.change(screen.getByLabelText("Tipo de ação"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("tab", { name: /Notificação & Avançado/i }));
 
     const field = screen.getByLabelText("Ordem de execução (0–99)") as HTMLInputElement;
     expect(field.value).toBe("10");
@@ -257,11 +269,14 @@ describe("AutomationTasksPage — filtros por ação, trigger e status", () => {
     render(<AutomationTasksPage />);
 
     fireEvent.click(screen.getByRole("button", { name: "Nova tarefa" }));
+    fireEvent.click(screen.getByRole("tab", { name: /Notificação & Avançado/i }));
     const field = screen.getByLabelText("Ordem de execução (0–99)") as HTMLInputElement;
     fireEvent.change(field, { target: { value: "55" } });
+    fireEvent.click(screen.getByRole("tab", { name: /Ação & Coleta/i }));
     fireEvent.change(screen.getByLabelText("Tipo de ação"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("tab", { name: /Notificação & Avançado/i }));
 
-    expect(field.value).toBe("55");
+    expect((screen.getByLabelText("Ordem de execução (0–99)") as HTMLInputElement).value).toBe("55");
   });
 
   it("Limpar filtros reseta também visão e itens por página (zera contador avançado)", () => {
@@ -285,6 +300,7 @@ describe("AutomationTasksPage — filtros por ação, trigger e status", () => {
     render(<AutomationTasksPage />);
 
     fireEvent.click(screen.getByRole("button", { name: "Nova tarefa" }));
+    fireEvent.click(screen.getByRole("tab", { name: /Gatilhos & Agenda/i }));
     const helpBtn = screen.getByRole("button", { name: /Como funcionam\?/ });
     expect(helpBtn.getAttribute("aria-expanded")).toBe("false");
 
@@ -304,6 +320,7 @@ describe("AutomationTasksPage — filtros por ação, trigger e status", () => {
     render(<AutomationTasksPage />);
 
     fireEvent.click(screen.getByRole("button", { name: "Nova tarefa" }));
+    fireEvent.click(screen.getByRole("tab", { name: /Escopo & Tags/i }));
     fireEvent.change(screen.getByLabelText("Escopo"), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "Criar tarefa" }));
 

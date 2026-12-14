@@ -290,6 +290,13 @@ export function useAuthorization() {
       "settings.read",
       "admin.*",
     ]),
+    canCreateSettings: authz.hasAnyPermission([
+      "settings.*",
+      "settings.create",
+      "serverconfig.*",
+      "serverconfig.create",
+      "admin.*",
+    ]),
     // A heurística anterior liberava "admin" para qualquer role cujo nome contivesse
     // "admin" (ex.: "AdminReadOnly"). Agora vale apenas a permissão efetiva.
     canManageIdentity: authz.hasAnyPermission([

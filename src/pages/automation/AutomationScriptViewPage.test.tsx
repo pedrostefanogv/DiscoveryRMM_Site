@@ -53,11 +53,21 @@ vi.mock("@/hooks/useAgents", () => ({
   useAgentsBySite: () => ({ data: [] }),
 }));
 
+vi.mock("@/hooks/useCustomFields", () => ({
+  useCustomFieldsBoundToExecution: () => ({ data: [], isLoading: false, isError: false }),
+}));
+
 vi.mock("@/hooks/useAutomation", () => ({
   useAutomationScript: () => ({ data: detail, isLoading: false, isError: false, refetch: vi.fn() }),
   useConsumeAutomationScript: () => ({ mutateAsync, isPending: false }),
   useAutomationScriptAudit: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
-  useAutomationScriptExecutions: () => ({ data: [], isLoading: false, isError: false }),
+  useAutomationScriptExecutions: () => ({
+    data: { items: [], returnedItems: 0, cursor: null, nextCursor: null, hasMore: false, limit: 10 },
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
   useTestAutomationScript: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useScriptTestResult: () => ({ data: undefined, isLoading: false }),
 }));
@@ -87,9 +97,9 @@ describe("AutomationScriptViewPage", () => {
     renderAt("/automation/scripts/s1");
 
     expect(screen.getByText("Limpar temporarios")).toBeTruthy();
-    expect((screen.getByLabelText("Cliente") as HTMLInputElement).value).toBe("Cliente A");
-    expect((screen.getByLabelText("ScriptType") as HTMLInputElement).value).toBe("PowerShell");
-    expect((screen.getByLabelText("Versão") as HTMLInputElement).value).toBe("2.0.0");
+    expect(screen.getByText("Cliente A")).toBeTruthy();
+    expect(screen.getAllByText("PowerShell").length).toBeGreaterThan(0);
+    expect(screen.getByText("v2.0.0")).toBeTruthy();
     expect((screen.getByLabelText("Conteúdo do script") as HTMLTextAreaElement).value).toBe(
       'Write-Output "ok"',
     );
@@ -101,10 +111,11 @@ describe("AutomationScriptViewPage", () => {
     expect(await screen.findByText("editor de script")).toBeTruthy();
   });
 
-  it("não permite consumir script inativo", () => {
+  it("não permite consumir script inativo na aba Auditoria & Consumo", () => {
     detail.isActive = false;
     try {
       renderAt("/automation/scripts/s1");
+      fireEvent.click(screen.getByRole("tab", { name: /Auditoria & Consumo/i }));
 
       expect(
         (screen.getByRole("button", { name: /registrar consumo/i }) as HTMLButtonElement).disabled,
@@ -119,10 +130,22 @@ describe("AutomationScriptViewPage", () => {
     // Hash ausente: o consumo deve continuar sendo reportado como sucesso.
     mutateAsync.mockResolvedValueOnce({ ...detail, scriptId: detail.id, contentHashSha256: "" });
     renderAt("/automation/scripts/s1");
+    fireEvent.click(screen.getByRole("tab", { name: /Auditoria & Consumo/i }));
 
     fireEvent.click(screen.getByRole("button", { name: /registrar consumo/i }));
 
     expect(await screen.findByText(/"scriptId": "s1"/)).toBeTruthy();
     expect(mutateAsync).toHaveBeenCalledWith("s1");
+  });
+
+  it("exibe campos detectados no código na aba Campos customizados", () => {
+    detail.content = 'Write-Output \'MDZ_COLLECT: {"name":"teamviewer_id","value":"123"}\'';
+    try {
+      renderAt("/automation/scripts/s1");
+      fireEvent.click(screen.getByRole("tab", { name: /Campos customizados/i }));
+      expect(screen.getByText("teamviewer_id")).toBeTruthy();
+    } finally {
+      detail.content = 'Write-Output "ok"';
+    }
   });
 });

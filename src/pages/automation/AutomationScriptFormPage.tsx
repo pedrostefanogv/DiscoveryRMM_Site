@@ -22,7 +22,6 @@ import {
   type ScriptParameterDefinition,
   type UpdateAutomationScriptRequest,
 } from '@/api';
-import { CustomFieldsUsedByPanel } from '@/components/custom-fields/CustomFieldsUsedByPanel';
 import { useClients } from '@/hooks/useClients';
 import {
   useAutomationScript,
@@ -481,21 +480,20 @@ function ScriptForm({ editId, initial }: { editId: string | null; initial: Scrip
             )}
 
             {activeConfigTab === 'fields' && (
-              <div className="space-y-4">
-                <ScriptCustomFieldsHelper
-                  scriptId={editId ?? undefined}
-                  onInsertRead={(field) =>
-                    insertSnippet(snippetReadCustomField(field.name, languageId), `ler ${field.name}`)
-                  }
-                  onInsertWrite={(field) =>
-                    insertSnippet(
-                      snippetWriteCustomField(field.name, field.dataType, languageId),
-                      `gravar ${field.name}`,
-                    )
-                  }
-                />
-                {editId && <CustomFieldsUsedByPanel scriptId={editId} />}
-              </div>
+              <ScriptCustomFieldsHelper
+                scriptId={editId ?? undefined}
+                scriptName={form.name}
+                scriptContent={form.content}
+                onInsertRead={(field) =>
+                  insertSnippet(snippetReadCustomField(field.name, languageId), `ler ${field.name}`)
+                }
+                onInsertWrite={(field) =>
+                  insertSnippet(
+                    snippetWriteCustomField(field.name, field.dataType, languageId),
+                    `gravar ${field.name}`,
+                  )
+                }
+              />
             )}
 
             {activeConfigTab === 'logging' && (

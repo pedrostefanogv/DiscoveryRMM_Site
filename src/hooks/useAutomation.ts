@@ -33,10 +33,18 @@ const KEYS = {
     detail: (id: string) => [...KEYS.scripts.all, "detail", id] as const,
     audit: (id: string, limit: number) =>
       [...KEYS.scripts.all, "audit", id, limit] as const,
-    executions: (id: string, limit: number) =>
-      [...KEYS.scripts.all, "executions", id, limit] as const,
-    availableCustomFields: (scriptId?: string) =>
-      [...KEYS.scripts.all, "availableCustomFields", scriptId ?? ""] as const,
+    executions: (
+      id: string,
+      params?: { cursor?: string; limit?: number; status?: string; search?: string },
+    ) => [...KEYS.scripts.all, "executions", id, params ?? {}] as const,
+    availableCustomFields: (params?: {
+      scriptId?: string;
+      cursor?: string;
+      limit?: number;
+      search?: string;
+      capability?: "read" | "write";
+      boundOnly?: boolean;
+    }) => [...KEYS.scripts.all, "availableCustomFields", params ?? {}] as const,
     testResult: (commandId: string, scriptId?: string) =>
       [...KEYS.scripts.all, "testResult", commandId, scriptId ?? ""] as const,
   },
@@ -63,8 +71,10 @@ const KEYS = {
     detail: (id: string) => [...KEYS.tasks.all, "detail", id] as const,
     audit: (id: string, limit: number) =>
       [...KEYS.tasks.all, "audit", id, limit] as const,
-    executions: (id: string, limit: number) =>
-      [...KEYS.tasks.all, "executions", id, limit] as const,
+    executions: (
+      id: string,
+      params?: { cursor?: string; limit?: number; status?: string },
+    ) => [...KEYS.tasks.all, "executions", id, params ?? {}] as const,
     previewTargets: (id: string, limit: number, offset: number) =>
       [...KEYS.tasks.all, "previewTargets", id, limit, offset] as const,
   },
@@ -226,11 +236,16 @@ export function useAutomationTaskAudit(id: string, limit = 50, enabled = true) {
   });
 }
 
-export function useAutomationTaskExecutions(id: string, limit = 50, enabled = true) {
+export function useAutomationTaskExecutions(
+  id: string,
+  params?: { cursor?: string; limit?: number; status?: string },
+  enabled = true,
+) {
   return useQuery({
-    queryKey: KEYS.tasks.executions(id, limit),
-    queryFn: () => automationApi.getTaskExecutions(id, limit),
+    queryKey: KEYS.tasks.executions(id, params),
+    queryFn: () => automationApi.getTaskExecutions(id, params),
     enabled: !!id && enabled,
+    placeholderData: (prev) => prev,
   });
 }
 
@@ -501,20 +516,36 @@ export function useAgentAutomationPolicies(agentId: string, enabled = true) {
   });
 }
 
-export function useAvailableScriptCustomFields(scriptId?: string, enabled = true) {
+export function useAvailableScriptCustomFields(
+  params?: {
+    scriptId?: string;
+    cursor?: string;
+    limit?: number;
+    search?: string;
+    capability?: "read" | "write";
+    boundOnly?: boolean;
+  },
+  enabled = true,
+) {
   return useQuery({
-    queryKey: KEYS.scripts.availableCustomFields(scriptId),
-    queryFn: () => automationApi.getAvailableScriptCustomFields(scriptId),
+    queryKey: KEYS.scripts.availableCustomFields(params),
+    queryFn: () => automationApi.getAvailableScriptCustomFields(params),
     enabled,
     staleTime: 30_000,
+    placeholderData: (prev) => prev,
   });
 }
 
-export function useAutomationScriptExecutions(id: string, limit = 50, enabled = true) {
+export function useAutomationScriptExecutions(
+  id: string,
+  params?: { cursor?: string; limit?: number; status?: string; search?: string },
+  enabled = true,
+) {
   return useQuery({
-    queryKey: KEYS.scripts.executions(id, limit),
-    queryFn: () => automationApi.getScriptExecutions(id, limit),
+    queryKey: KEYS.scripts.executions(id, params),
+    queryFn: () => automationApi.getScriptExecutions(id, params),
     enabled: !!id && enabled,
+    placeholderData: (prev) => prev,
   });
 }
 

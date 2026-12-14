@@ -144,14 +144,32 @@ export const automationApi = {
   getScriptAudit: (id: string, limit = 50) =>
     api.get<AutomationScriptAudit[]>(`${SCRIPTS_BASE}/${id}/audit`, { limit }),
 
-  getAvailableScriptCustomFields: (scriptId?: string) =>
-    api.get<AvailableScriptCustomField[]>(
+  getAvailableScriptCustomFields: (params?: {
+    scriptId?: string;
+    cursor?: string;
+    limit?: number;
+    search?: string;
+    capability?: "read" | "write";
+    boundOnly?: boolean;
+  }) =>
+    api.get<CursorPageDto<AvailableScriptCustomField>>(
       `${SCRIPTS_BASE}/available-custom-fields`,
-      scriptId ? { scriptId } : undefined,
+      params as Record<string, unknown> | undefined,
     ),
 
-  getScriptExecutions: (id: string, limit = 50) =>
-    api.get<ScriptExecutionHistoryItem[]>(`${SCRIPTS_BASE}/${id}/executions`, { limit }),
+  getScriptExecutions: (
+    id: string,
+    params?: {
+      cursor?: string;
+      limit?: number;
+      status?: string;
+      search?: string;
+    },
+  ) =>
+    api.get<CursorPageDto<ScriptExecutionHistoryItem>>(
+      `${SCRIPTS_BASE}/${id}/executions`,
+      params as Record<string, unknown> | undefined,
+    ),
 
   testScript: (data: TestAutomationScriptRequest) =>
     api.post<TestAutomationScriptDispatch>(`${SCRIPTS_BASE}/test`, data),
@@ -208,8 +226,18 @@ export const automationApi = {
   getTaskAudit: (id: string, limit = 50) =>
     api.get<AutomationTaskAudit[]>(`${TASKS_BASE}/${id}/audit`, { limit }),
 
-  getTaskExecutions: (id: string, limit = 50) =>
-    api.get<AutomationTaskExecution[]>(`${TASKS_BASE}/${id}/executions`, { limit }),
+  getTaskExecutions: (
+    id: string,
+    params?: {
+      cursor?: string;
+      limit?: number;
+      status?: string;
+    },
+  ) =>
+    api.get<CursorPageDto<AutomationTaskExecution>>(
+      `${TASKS_BASE}/${id}/executions`,
+      params as Record<string, unknown> | undefined,
+    ),
 
   previewTaskTargets: (id: string, limit = 50, offset = 0) =>
     api.get<AutomationTaskTargetPreviewPage>(`${TASKS_BASE}/${id}/preview-targets`, { limit, offset }),
