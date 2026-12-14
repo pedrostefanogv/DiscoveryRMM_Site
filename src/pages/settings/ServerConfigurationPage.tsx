@@ -635,12 +635,13 @@ export default function ServerConfigurationPage() {
   const saveEmailSettings = async (payload: {
     emailSettingsJson: string;
     scalars?: Record<string, unknown>;
+    secrets?: { password?: string };
   }) => {
     const partial = (payload.scalars ?? {}) as Record<string, unknown>;
     const pick = <T,>(key: string, fallback: T): T =>
       (partial[key] !== undefined ? partial[key] : fallback) as T;
 
-    await patchMutation.mutateAsync({
+    const patchBody: Record<string, unknown> = {
       emailSettingsJson: payload.emailSettingsJson,
       EmailEnabled: pick("enabled", emailScalars.enabled),
       EmailTestModeEnabled: pick("testModeEnabled", emailScalars.testModeEnabled),
@@ -651,7 +652,12 @@ export default function ServerConfigurationPage() {
         "allowInsecureTransport",
         emailScalars.allowInsecureTransport,
       ),
-    } as never);
+    };
+    if (payload.secrets?.password) {
+      patchBody.EmailPasswordEncrypted = payload.secrets.password;
+    }
+
+    await patchMutation.mutateAsync(patchBody as never);
     clearPending(["emailSettingsJson"]);
     serverQuery.refetch();
   };

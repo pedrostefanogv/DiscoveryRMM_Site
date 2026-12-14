@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * preserve os argumentos (sem isso o TS infere tupla vazia e o payload do save
  * fica inacessível no assert).
  */
-type SavePayload = { emailSettingsJson: string; scalars?: Record<string, unknown> };
+type SavePayload = { emailSettingsJson: string; scalars?: Record<string, unknown>; secrets?: { password?: string } };
 
 const {
   autoconfigServer,
@@ -137,6 +137,49 @@ describe("EmailSettingsCard", () => {
     expect(select?.value).toBe("StartTls");
   });
 
+  it("envia senha em secrets separado do blob emailSettingsJson ao salvar", async () => {
+    render(<EmailSettingsCard mode="server" settings={null} onSave={onSaveMock} />);
+
+    fireEvent.change(screen.getByLabelText("Usuário"), {
+      target: { value: "tupa@pstefano.com.br" },
+    });
+    fireEvent.change(screen.getByLabelText("Senha"), {
+      target: { value: "minha-senha-secreta" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Salvar configuração de e-mail/i }));
+
+    await waitFor(() => expect(onSaveMock).toHaveBeenCalledTimes(1));
+    const payload = onSaveMock.mock.calls[0][0] as {
+      emailSettingsJson: string;
+      secrets?: { password?: string };
+    };
+    expect(payload.secrets?.password).toBe("minha-senha-secreta");
+    expect(JSON.parse(payload.emailSettingsJson).password).toBeUndefined();
+  });
+
+  it("mostra alerta explícito quando test-send cai em filedrop", async () => {
+    sendTestEmail.mockResolvedValue({
+      sent: true,
+      transport: "filedrop",
+      messageId: null,
+      error: null,
+      retryable: false,
+      fallbackReason: "O usuário SMTP foi informado sem a senha.",
+    });
+
+    render(<EmailSettingsCard mode="server" settings={null} onSave={onSaveMock} />);
+
+    fireEvent.change(screen.getByLabelText(/Enviar e-mail de teste para/i), {
+      target: { value: "destino@empresa.com.br" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar e-mail de teste/i }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/Não enviado por SMTP — gravado na caixa de saída/i)).toBeTruthy(),
+    );
+    expect(screen.getByText(/O usuário SMTP foi informado sem a senha/i)).toBeTruthy();
+  });
+
   it("nunca renderiza a senha recebida e envia string vazia quando inalterada", async () => {
     render(
       <EmailSettingsCard
@@ -168,7 +211,8 @@ describe("EmailSettingsCard", () => {
     fireEvent.click(screen.getByRole("button", { name: /Salvar configuração de e-mail/i }));
 
     await waitFor(() => expect(onSaveMock).toHaveBeenCalledTimes(1));
-    expect(savedBlob().password).toBe("nova-senha");
+    expect(onSaveMock.mock.calls[0][0].secrets?.password).toBe("nova-senha");
+    expect(savedBlob().password).toBeUndefined();
   });
 
   it("avisa em vermelho no modo Sem TLS e exige confirmação para salvar", async () => {

@@ -9,9 +9,12 @@ import {
   type EmailAutoconfigStep,
   type EmailConnectionTestResult,
   type EmailDomainVerification,
+  type EmailHistoryItem,
+  type EmailHistoryResponse,
   type EmailOutboxItem,
   type EmailSendResult,
   type EmailSettingsDraft,
+  type EmailTemplatePreviewResult,
   type EmailTransportSecurity,
 } from "@/api/email";
 import { InheritableFieldToggle } from "./InheritableFieldToggle";
@@ -73,6 +76,7 @@ export interface EmailSettingsCardProps {
   onSave: (payload: {
     emailSettingsJson: string;
     scalars?: Partial<EmailScalarValues>;
+    secrets?: { password?: string };
   }) => Promise<void>;
 }
 
@@ -237,9 +241,22 @@ export function EmailSettingsCard({
   const [outboxOpen, setOutboxOpen] = useState(false);
   const [outbox, setOutbox] = useState<EmailOutboxItem[]>([]);
   const [outboxLoading, setOutboxLoading] = useState(false);
+  const [outboxClearing, setOutboxClearing] = useState(false);
+  const [resendingOutboxId, setResendingOutboxId] = useState<string | null>(null);
   const [outboxError, setOutboxError] = useState<string | null>(null);
   const [openMail, setOpenMail] = useState<EmailOutboxItem | null>(null);
   const [outboxViewMode, setOutboxViewMode] = useState<"text" | "html">("text");
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<EmailHistoryResponse | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [retryingHistoryId, setRetryingHistoryId] = useState<string | null>(null);
+
+  const [previewKey, setPreviewKey] = useState("ticket-created");
+  const [previewResult, setPreviewResult] = useState<EmailTemplatePreviewResult | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewViewMode, setPreviewViewMode] = useState<"html" | "text">("html");
 
   const [overrides, setOverrides] = useState<Set<string>>(new Set());
 
@@ -457,6 +474,82 @@ export function EmailSettingsCard({
     }
   }
 
+  async function handleClearOutbox() {
+    if (!window.confirm("Limpar todos os arquivos .eml da caixa de saída?")) return;
+    setOutboxClearing(true);
+    try {
+      const res = await emailApi.clearServerOutbox();
+      setOutbox([]);
+      setOpenMail(null);
+      toast.success(`${res.deleted} arquivo(s) removido(s) da caixa de saída.`);
+    } catch (error) {
+      toast.error("Falha ao limpar caixa de saída: " + readError(error));
+    } finally {
+      setOutboxClearing(false);
+    }
+  }
+
+  async function handleResendOutbox(id: string) {
+    setResendingOutboxId(id);
+    try {
+      const res = await emailApi.resendOutboxItem(id);
+      if (res.sent && res.transport !== "filedrop") {
+        toast.success("E-mail reenviado via SMTP.");
+        await loadOutbox();
+      } else if (res.transport === "filedrop") {
+        toast.error(res.fallbackReason ?? "Envio caiu novamente na caixa de saída (.eml).");
+      } else {
+        toast.error(res.error ?? "Falha ao reenviar e-mail.");
+      }
+      if (historyOpen) void loadHistory();
+    } catch (error) {
+      toast.error("Erro ao reenviar: " + readError(error));
+    } finally {
+      setResendingOutboxId(null);
+    }
+  }
+
+  async function loadHistory() {
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      setHistory(await emailApi.getServerEmailHistory(50));
+    } catch (error) {
+      setHistoryError(readError(error));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function handleRetryHistory(item: EmailHistoryItem) {
+    setRetryingHistoryId(item.id);
+    try {
+      const updated = await emailApi.retryEmailHistoryItem(item.id);
+      if (updated.status === "sent") {
+        toast.success("E-mail reenviado com sucesso.");
+      } else {
+        toast.error(updated.lastError ?? updated.fallbackReason ?? `Status: ${updated.status}`);
+      }
+      await loadHistory();
+    } catch (error) {
+      toast.error("Falha ao reenviar: " + readError(error));
+    } finally {
+      setRetryingHistoryId(null);
+    }
+  }
+
+  async function handlePreviewTemplate() {
+    setPreviewLoading(true);
+    try {
+      setPreviewResult(await emailApi.previewEmailTemplate(previewKey));
+    } catch (error) {
+      toast.error("Falha ao gerar preview: " + readError(error));
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
   function toggleOverride(key: string) {
     setOverrides((current) => {
       const next = new Set(current);
@@ -530,12 +623,11 @@ export function EmailSettingsCard({
       replyTo: replyTo.trim(),
       timeoutSeconds: Number.isFinite(timeoutSeconds) ? timeoutSeconds : 30,
     };
-    if (password) blob.password = password;
-
     try {
       await onSave({
         emailSettingsJson: JSON.stringify(blob),
         scalars: scalarPayload(),
+        secrets: password ? { password } : undefined,
       });
       setPassword("");
       toast.success("Configuração de e-mail salva.");
@@ -1045,10 +1137,21 @@ export function EmailSettingsCard({
 
           {sendResult && (
             <ResultBox
-              ok={sendResult.sent}
-              title={sendResult.sent ? "E-mail de teste enviado" : "Envio falhou"}
+              ok={sendResult.sent && sendResult.transport !== "filedrop"}
+              title={
+                sendResult.transport === "filedrop"
+                  ? "Não enviado por SMTP — gravado na caixa de saída (.eml)"
+                  : sendResult.sent
+                    ? "E-mail de teste enviado"
+                    : "Envio falhou"
+              }
               lines={[
                 sendResult.transport ? "Transporte: " + sendResult.transport : "",
+                sendResult.transport === "filedrop"
+                  ? "Motivo: " +
+                    (sendResult.fallbackReason ??
+                      "Envio real desabilitado ou configuração SMTP incompleta.")
+                  : "",
                 sendResult.messageId ? "Message-Id: " + sendResult.messageId : "",
                 sendResult.error ?? "",
                 sendResult.retryable ? "Erro temporário: pode ser reenviado." : "",
@@ -1081,16 +1184,30 @@ export function EmailSettingsCard({
                 Com o envio real desligado, os e-mails são gravados em arquivo (.eml) para inspeção.
               </p>
             </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              loading={outboxLoading}
-              disabled={!canManage || outboxLoading}
-              onClick={loadOutbox}
-            >
-              <Icon name="refresh" className="h-4 w-4" /> Carregar caixa de saída
-            </Button>
+            <div className="flex shrink-0 items-center gap-2">
+              {!isInheritable && outbox.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  loading={outboxClearing}
+                  disabled={!canManage || outboxClearing}
+                  onClick={handleClearOutbox}
+                >
+                  <Icon name="delete" className="h-4 w-4" /> Limpar
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                loading={outboxLoading}
+                disabled={!canManage || outboxLoading}
+                onClick={loadOutbox}
+              >
+                <Icon name="refresh" className="h-4 w-4" /> Carregar caixa de saída
+              </Button>
+            </div>
           </div>
 
           {outboxOpen && (
@@ -1123,17 +1240,31 @@ export function EmailSettingsCard({
                         : ""}
                     </p>
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setOpenMail(openMail?.id === mail.id ? null : mail);
-                      setOutboxViewMode("text");
-                    }}
-                  >
-                    {openMail?.id === mail.id ? "Fechar" : "Abrir"}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {!isInheritable && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        loading={resendingOutboxId === mail.id}
+                        disabled={!canManage || resendingOutboxId === mail.id}
+                        onClick={() => handleResendOutbox(mail.id)}
+                      >
+                        Reenviar via SMTP
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setOpenMail(openMail?.id === mail.id ? null : mail);
+                        setOutboxViewMode("text");
+                      }}
+                    >
+                      {openMail?.id === mail.id ? "Fechar" : "Abrir"}
+                    </Button>
+                  </div>
                 </div>
               ))}
 
@@ -1184,6 +1315,185 @@ export function EmailSettingsCard({
             </div>
           )}
         </section>
+
+        {!isInheritable && (
+          <>
+            {/* Histórico e Fila de Envios */}
+            <section className="space-y-2 rounded-lg border border-border bg-surface-light p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                    Histórico e fila de envios
+                  </p>
+                  <p className="text-[11px] leading-snug text-muted">
+                    Envios persistidos com retry automático (a cada 15s, backoff exponencial) e reenvio manual.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  loading={historyLoading}
+                  disabled={!canManage || historyLoading}
+                  onClick={loadHistory}
+                >
+                  <Icon name="refresh" className="h-4 w-4" /> Atualizar
+                </Button>
+              </div>
+
+              {historyOpen && (
+                <div className="space-y-2">
+                  {history?.summary && (
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      <Badge color="success">Enviados: {history.summary.sent}</Badge>
+                      <Badge color="slate">Na fila: {history.summary.pending}</Badge>
+                      <Badge color="warning">Falhas (retry): {history.summary.failed}</Badge>
+                      <Badge color="danger">Dead-letter: {history.summary.deadLetter}</Badge>
+                      <Badge color="slate">Filedrop: {history.summary.filedrop}</Badge>
+                    </div>
+                  )}
+                  {historyError && <p className="text-[11px] text-danger">{historyError}</p>}
+                  {!historyError && (!history || history.items.length === 0) && !historyLoading && (
+                    <p className="py-3 text-center text-[11px] text-muted">
+                      Nenhum registro de envio encontrado.
+                    </p>
+                  )}
+                  {history?.items.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-start justify-between gap-2 rounded-lg border border-border bg-surface p-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            color={
+                              item.status === "sent"
+                                ? "success"
+                                : item.status === "dead_letter"
+                                  ? "danger"
+                                  : item.status === "failed" || item.status === "filedrop"
+                                    ? "warning"
+                                    : "slate"
+                            }
+                          >
+                            {item.status}
+                          </Badge>
+                          <p className="truncate text-xs font-medium text-foreground">
+                            {item.subject}
+                          </p>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-muted">
+                          Para: {item.toAddress} · Tentativas: {item.attemptCount}/{item.maxAttempts} ·{" "}
+                          {formatDate(item.createdAtUtc)}
+                        </p>
+                        {(item.lastError || item.fallbackReason) && (
+                          <p className="mt-0.5 truncate text-[11px] text-danger">
+                            {item.lastError ?? item.fallbackReason}
+                          </p>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        loading={retryingHistoryId === item.id}
+                        disabled={!canManage || retryingHistoryId === item.id}
+                        onClick={() => handleRetryHistory(item)}
+                      >
+                        Reenviar
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Preview de Templates com Branding */}
+            <section className="space-y-3 rounded-lg border border-border bg-surface-light p-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Preview de templates com branding
+                </p>
+                <p className="text-[11px] leading-snug text-muted">
+                  Visualize como os e-mails transacionais serão renderizados com o branding atual do servidor.
+                </p>
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                <div className="min-w-0 flex-1">
+                  <Select
+                    label="Template"
+                    value={previewKey}
+                    onChange={(e) => setPreviewKey(e.target.value)}
+                    options={[
+                      { value: "ticket-created", label: "Chamado aberto" },
+                      { value: "ticket-updated", label: "Chamado atualizado" },
+                      { value: "sensor-alert", label: "Alerta de sensor" },
+                      { value: "file-share", label: "Compartilhamento de arquivo" },
+                      { value: "test", label: "E-mail de teste" },
+                    ]}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={previewLoading}
+                  disabled={!canManage || previewLoading}
+                  onClick={handlePreviewTemplate}
+                >
+                  <Icon name="visibility" className="h-4 w-4" /> Visualizar preview
+                </Button>
+              </div>
+
+              {previewResult && (
+                <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+                    <p className="truncate text-xs font-medium text-foreground">
+                      Assunto: {previewResult.subject}
+                    </p>
+                    <div className="flex items-center gap-1 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewViewMode("html")}
+                        className={
+                          "rounded px-2 py-0.5 font-medium " +
+                          (previewViewMode === "html"
+                            ? "bg-primary/15 text-primary"
+                            : "text-muted hover:text-foreground")
+                        }
+                      >
+                        HTML
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewViewMode("text")}
+                        className={
+                          "rounded px-2 py-0.5 font-medium " +
+                          (previewViewMode === "text"
+                            ? "bg-primary/15 text-primary"
+                            : "text-muted hover:text-foreground")
+                        }
+                      >
+                        Texto
+                      </button>
+                    </div>
+                  </div>
+                  {previewViewMode === "html" ? (
+                    <iframe
+                      title="Preview do e-mail"
+                      sandbox=""
+                      srcDoc={previewResult.html}
+                      className="h-96 w-full rounded-lg border border-border bg-white"
+                    />
+                  ) : (
+                    <pre className="max-h-96 overflow-auto whitespace-pre-wrap text-[11px] text-foreground">
+                      {previewResult.text}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </section>
+          </>
+        )}
       </div>
     </Wrapper>
   );

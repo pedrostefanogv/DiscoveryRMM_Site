@@ -564,6 +564,11 @@ export interface StoredAiKeyTestResult {
   ok: boolean;
   provider?: string | null;
   error?: string | null;
+  model?: string | null;
+  latencyMs?: number | null;
+  chatOk?: boolean | null;
+  embeddingOk?: boolean | null;
+  embeddingError?: string | null;
 }
 
 export function getServerLocksImpact(fields: string[]) {

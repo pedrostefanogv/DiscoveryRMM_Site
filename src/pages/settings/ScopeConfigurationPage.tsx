@@ -858,19 +858,21 @@ function ClientScopePanel({
               passwordConfigured={Boolean((localQuery.data as Record<string, unknown> | undefined)?.emailPasswordConfigured)}
               usernameConfigured={Boolean((localQuery.data as Record<string, unknown> | undefined)?.emailUsernameConfigured)}
               saving={patchMutation.isPending}
-              onSave={async ({ emailSettingsJson, scalars }) => {
+              onSave={async ({ emailSettingsJson, scalars, secrets }) => {
                 const partial = scalars ?? {};
+                const payload: Record<string, unknown> = {
+                  emailSettingsJson,
+                  EmailEnabled: partial.enabled,
+                  EmailTestModeEnabled: partial.testModeEnabled,
+                  EmailTestRecipients: partial.testRecipients,
+                  EmailDefaultFromAddress: partial.defaultFromAddress,
+                  EmailRateLimitPerMinute: partial.rateLimitPerMinute,
+                  EmailAllowInsecureTransport: partial.allowInsecureTransport,
+                };
+                if (secrets?.password) payload.EmailPasswordEncrypted = secrets.password;
                 await patchMutation.mutateAsync({
                   clientId,
-                  payload: {
-                    emailSettingsJson,
-                    EmailEnabled: partial.enabled,
-                    EmailTestModeEnabled: partial.testModeEnabled,
-                    EmailTestRecipients: partial.testRecipients,
-                    EmailDefaultFromAddress: partial.defaultFromAddress,
-                    EmailRateLimitPerMinute: partial.rateLimitPerMinute,
-                    EmailAllowInsecureTransport: partial.allowInsecureTransport,
-                  } as never,
+                  payload: payload as never,
                 });
                 await localQuery.refetch();
               }}
@@ -1412,19 +1414,21 @@ function SiteScopePanel({
               passwordConfigured={Boolean((localSiteQuery.data as Record<string, unknown> | undefined)?.emailPasswordConfigured)}
               usernameConfigured={Boolean((localSiteQuery.data as Record<string, unknown> | undefined)?.emailUsernameConfigured)}
               saving={patchMutation.isPending}
-              onSave={async ({ emailSettingsJson, scalars }) => {
+              onSave={async ({ emailSettingsJson, scalars, secrets }) => {
                 const partial = scalars ?? {};
+                const payload: Record<string, unknown> = {
+                  emailSettingsJson,
+                  EmailEnabled: partial.enabled,
+                  EmailTestModeEnabled: partial.testModeEnabled,
+                  EmailTestRecipients: partial.testRecipients,
+                  EmailDefaultFromAddress: partial.defaultFromAddress,
+                  EmailRateLimitPerMinute: partial.rateLimitPerMinute,
+                  EmailAllowInsecureTransport: partial.allowInsecureTransport,
+                };
+                if (secrets?.password) payload.EmailPasswordEncrypted = secrets.password;
                 await patchMutation.mutateAsync({
                   siteId,
-                  payload: {
-                    emailSettingsJson,
-                    EmailEnabled: partial.enabled,
-                    EmailTestModeEnabled: partial.testModeEnabled,
-                    EmailTestRecipients: partial.testRecipients,
-                    EmailDefaultFromAddress: partial.defaultFromAddress,
-                    EmailRateLimitPerMinute: partial.rateLimitPerMinute,
-                    EmailAllowInsecureTransport: partial.allowInsecureTransport,
-                  } as never,
+                  payload: payload as never,
                 });
                 await localSiteQuery.refetch();
               }}

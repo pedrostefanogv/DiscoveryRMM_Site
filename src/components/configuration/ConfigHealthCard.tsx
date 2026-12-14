@@ -13,6 +13,7 @@ import {
   useTestStoredAiKey,
 } from "@/hooks/useConfigurationApi";
 import { statusSurface } from "@/theme/statusStyles";
+import { emailApi, type EmailConnectionTestResult } from "@/api/email";
 
 type HealthStatus = "ok" | "warn" | "error" | "unknown";
 
@@ -57,6 +58,8 @@ export function ConfigHealthCard({ config }: { config: ServerConfiguration | und
   const [storageResult, setStorageResult] = useState<ObjectStorageTestResult | null>(null);
   const [natsResult, setNatsResult] = useState<NatsTestResult | null>(null);
   const [aiResult, setAiResult] = useState<StoredAiKeyTestResult | null>(null);
+  const [emailResult, setEmailResult] = useState<EmailConnectionTestResult | null>(null);
+  const [emailTesting, setEmailTesting] = useState(false);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
 
@@ -65,6 +68,7 @@ export function ConfigHealthCard({ config }: { config: ServerConfiguration | und
   const natsEnabled = config?.natsEnabled === true;
   const natsHost = (config?.natsServerHostExternal || config?.natsServerHostInternal || "").trim();
   const aiConfigured = Boolean(config?.aiApiKeyConfigured);
+  const emailEnabled = (config as Record<string, unknown> | undefined)?.emailEnabled === true;
 
   const runStorage = async () => {
     try {
@@ -103,10 +107,28 @@ export function ConfigHealthCard({ config }: { config: ServerConfiguration | und
     }
   };
 
+  const runEmail = async () => {
+    setEmailTesting(true);
+    try {
+      const result = await emailApi.testServerConnection();
+      setEmailResult(result);
+    } catch (error) {
+      setEmailResult({
+        ok: false,
+        transport: null,
+        server: null,
+        auth: null,
+        error: error instanceof Error ? error.message : "Falha ao testar SMTP",
+      });
+    } finally {
+      setEmailTesting(false);
+    }
+  };
+
   const runAll = async () => {
     setRunning(true);
     try {
-      await Promise.allSettled([runStorage(), runNats(), runAi()]);
+      await Promise.allSettled([runStorage(), runNats(), runAi(), runEmail()]);
       setLastRunAt(new Date().toLocaleString());
     } finally {
       setRunning(false);
@@ -152,14 +174,63 @@ export function ConfigHealthCard({ config }: { config: ServerConfiguration | und
       key: "ai",
       label: "Inteligência Artificial",
       icon: <Icon name="smart_toy" className="h-4 w-4" />,
-      status: aiResult ? (aiResult.ok ? "ok" : "error") : aiConfigured ? "unknown" : "warn",
+      status: aiResult
+        ? !aiResult.ok
+          ? "error"
+          : aiResult.embeddingOk === false
+            ? "warn"
+            : "ok"
+        : aiConfigured
+          ? "unknown"
+          : "warn",
       detail: aiResult
         ? aiResult.ok
-          ? `API key válida (${aiResult.provider ?? "provider"})`
-          : aiResult.error ?? "API key inválida"
+          ? (() => {
+              const parts: string[] = [];
+              if (aiResult.chatOk) {
+                const target = [aiResult.provider ?? "provider", aiResult.model].filter(Boolean).join(" · ");
+                const latency = typeof aiResult.latencyMs === "number" ? ` · ${aiResult.latencyMs}ms` : "";
+                parts.push(`Chat OK (${target}${latency})`);
+              } else {
+                parts.push(`API key válida (${aiResult.provider ?? "provider"})`);
+              }
+              if (aiResult.embeddingOk === true) parts.push("Embeddings OK");
+              if (aiResult.embeddingOk === false) {
+                parts.push(`Embeddings falhou: ${aiResult.embeddingError ?? "erro"}`);
+              }
+              return parts.join(" · ");
+            })()
+          : aiResult.error ?? "Falha no teste de IA"
         : aiConfigured
           ? "API key configurada — clique em testar"
           : "Nenhuma API key configurada",
+    },
+    {
+      key: "email",
+      label: "E-mail / SMTP",
+      icon: <Icon name="send" className="h-4 w-4" />,
+      status: emailResult
+        ? emailResult.ok
+          ? emailResult.auth === false
+            ? "warn"
+            : "ok"
+          : "error"
+        : emailEnabled
+          ? "unknown"
+          : "warn",
+      detail: emailResult
+        ? emailResult.ok
+          ? `Conectado (${emailResult.server ?? emailResult.transport ?? "SMTP"})${
+              emailResult.auth === true
+                ? " · Autenticação OK"
+                : emailResult.auth === false
+                  ? " · Sem credencial"
+                  : ""
+            }`
+          : emailResult.error ?? "Falha na conexão SMTP"
+        : emailEnabled
+          ? "Habilitado — clique em testar"
+          : "Envio de e-mail desabilitado",
     },
     {
       key: "attachments",
@@ -174,7 +245,7 @@ export function ConfigHealthCard({ config }: { config: ServerConfiguration | und
     },
   ];
 
-  const isBusy = running || storageTest.isPending || natsTest.isPending || aiTest.isPending;
+  const isBusy = running || storageTest.isPending || natsTest.isPending || aiTest.isPending || emailTesting;
 
   return (
     <Card>

@@ -332,6 +332,8 @@ export function AiIntegrationCard({ aiSettings, onSave, saving }: Props) {
   const [validating, setValidating] = useState(false);
   const [keyValid, setKeyValid] = useState<boolean | null>(null);
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [keyDetail, setKeyDetail] = useState<string | null>(null);
+  const [keyEmbeddingWarning, setKeyEmbeddingWarning] = useState<string | null>(null);
 
   const loadCatalog = async (isCancelled?: () => boolean) => {
     if (provider === "ollama") {
@@ -424,7 +426,7 @@ export function AiIntegrationCard({ aiSettings, onSave, saving }: Props) {
 
   async function handleValidateKey() {
     if (!apiKey.trim()) return;
-    setValidating(true); setKeyValid(null); setKeyError(null);
+    setValidating(true); setKeyValid(null); setKeyError(null); setKeyDetail(null); setKeyEmbeddingWarning(null);
     try {
       const data = await validateApiKey({
         apiKey: apiKey.trim(), provider, baseUrl: getBaseUrl(),
@@ -438,12 +440,28 @@ export function AiIntegrationCard({ aiSettings, onSave, saving }: Props) {
   }
 
   async function handleTestStoredKey() {
-    setValidating(true); setKeyValid(null); setKeyError(null);
+    setValidating(true); setKeyValid(null); setKeyError(null); setKeyDetail(null); setKeyEmbeddingWarning(null);
     try {
-      const data = await testStoredAiKey() as unknown as { valid?: boolean; ok?: boolean; error?: string };
-      const ok = data.valid === true || data.ok === true;
+      const data = await testStoredAiKey();
+      const ok = data.ok === true;
       setKeyValid(ok);
-      if (!ok) setKeyError(data.error ?? "Chave salva inválida ou ausente");
+      if (ok) {
+        const parts: string[] = [];
+        if (data.chatOk) {
+          const target = [data.provider ?? "provider", data.model].filter(Boolean).join(" · ");
+          const latency = typeof data.latencyMs === "number" ? ` · ${data.latencyMs}ms` : "";
+          parts.push(`Chat OK (${target}${latency})`);
+        } else {
+          parts.push(`API key válida (${data.provider ?? "provider"})`);
+        }
+        if (data.embeddingOk === true) parts.push("Embeddings OK");
+        setKeyDetail(parts.join(" · "));
+        if (data.embeddingOk === false) {
+          setKeyEmbeddingWarning(`Embeddings falhou: ${data.embeddingError ?? "erro"}`);
+        }
+      } else {
+        setKeyError(data.error ?? "Chave salva inválida ou ausente");
+      }
     } catch (e: unknown) {
       setKeyValid(false);
       setKeyError(e instanceof Error ? e.message : "Erro ao testar chave salva");
@@ -561,8 +579,11 @@ export function AiIntegrationCard({ aiSettings, onSave, saving }: Props) {
               <div className="flex gap-2">
                 <Input
                   type="password"
+                  name="ai-provider-api-key"
+                  autoComplete="new-password"
+                  data-lpignore="true"
                   value={apiKey}
-                  onChange={(e) => { setApiKey(e.target.value); setKeyValid(null); }}
+                  onChange={(e) => { setApiKey(e.target.value); setKeyValid(null); setKeyDetail(null); setKeyEmbeddingWarning(null); }}
                   placeholder="sk-or-v1-..."
                   className="flex-1"
                 />
@@ -581,6 +602,12 @@ export function AiIntegrationCard({ aiSettings, onSave, saving }: Props) {
                   </span>
                 )}
               </div>
+              {keyValid === true && keyDetail && (
+                <p className="mt-1 text-xs text-green-600 dark:text-green-400">{keyDetail}</p>
+              )}
+              {keyValid === true && keyEmbeddingWarning && (
+                <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">{keyEmbeddingWarning}</p>
+              )}
               {keyValid === false && keyError && (
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{keyError}</p>
               )}

@@ -103,6 +103,46 @@ export interface EmailSendResult {
   messageId: string | null;
   error: string | null;
   retryable: boolean;
+  fallbackReason?: string | null;
+}
+
+export interface EmailHistoryItem {
+  id: string;
+  toAddress: string;
+  fromAddress: string | null;
+  subject: string;
+  status: "pending" | "processing" | "sent" | "failed" | "dead_letter" | "filedrop" | string;
+  transport: string | null;
+  messageId: string | null;
+  attemptCount: number;
+  maxAttempts: number;
+  nextAttemptAtUtc: string;
+  lastAttemptAtUtc: string | null;
+  sentAtUtc: string | null;
+  lastError: string | null;
+  fallbackReason: string | null;
+  source: string | null;
+  createdAtUtc: string;
+}
+
+export interface EmailHistorySummary {
+  pending: number;
+  sent: number;
+  failed: number;
+  deadLetter: number;
+  filedrop: number;
+}
+
+export interface EmailHistoryResponse {
+  items: EmailHistoryItem[];
+  summary: EmailHistorySummary;
+}
+
+export interface EmailTemplatePreviewResult {
+  templateKey: string;
+  subject: string;
+  html: string;
+  text: string;
 }
 
 /** Verificação de autenticação do domínio do remetente. */
@@ -233,6 +273,37 @@ export const emailApi = {
     const rawItems = Array.isArray(resp) ? resp : Array.isArray(resp?.items) ? resp.items : [];
     return rawItems.map(normalizeOutboxItem);
   },
+
+  clearServerOutbox: (init?: ApiRequestInit) =>
+    api.del<{ deleted: number }>(`${BASE}/server/email/outbox`, init),
+
+  resendOutboxItem: (id: string, init?: ApiRequestInit) =>
+    api.post<EmailSendResult>(
+      `${BASE}/server/email/outbox/${encodeURIComponent(id)}/resend`,
+      {},
+      init,
+    ),
+
+  getServerEmailHistory: (take = 50, status?: string, init?: ApiRequestInit) =>
+    api.get<EmailHistoryResponse>(
+      `${BASE}/server/email/history`,
+      status ? { take, status } : { take },
+      init,
+    ),
+
+  retryEmailHistoryItem: (id: string, init?: ApiRequestInit) =>
+    api.post<EmailHistoryItem>(
+      `${BASE}/server/email/history/${encodeURIComponent(id)}/retry`,
+      {},
+      init,
+    ),
+
+  previewEmailTemplate: (templateKey: string, init?: ApiRequestInit) =>
+    api.post<EmailTemplatePreviewResult>(
+      `${BASE}/server/email/preview-template`,
+      { templateKey },
+      init,
+    ),
 };
 
 /** Aliases soltos, no estilo das demais telas de configuração. */

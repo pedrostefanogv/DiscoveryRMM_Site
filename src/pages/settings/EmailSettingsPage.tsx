@@ -50,6 +50,7 @@ export default function EmailSettingsPage() {
   async function handleSave(payload: {
     emailSettingsJson: string;
     scalars?: PartialEmailScalars;
+    secrets?: { password?: string };
   }) {
     const partial = payload.scalars ?? {};
     const merged: ServerConfigurationPayload = buildServerEmailPayload({
@@ -62,6 +63,9 @@ export default function EmailSettingsPage() {
       EmailAllowInsecureTransport:
         partial.allowInsecureTransport ?? scalars.allowInsecureTransport,
     });
+    if (payload.secrets?.password) {
+      (merged as Record<string, unknown>).EmailPasswordEncrypted = payload.secrets.password;
+    }
 
     await patchMutation.mutateAsync(merged);
     await serverQuery.refetch();
