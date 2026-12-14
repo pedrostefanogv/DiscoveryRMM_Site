@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { ApiError, agentUpdatesApi, type PowerActionKind } from '@/api';
 import { Icon, ConfirmDialog, ContextMenu, type ContextMenuItem } from '@/components/ui';
 import { TransferAgentModal } from '@/components/agents/TransferAgentModal';
+import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import PowerActionModal from '@/components/agents/PowerActionModal';
 import UpdatePowerActionModal from '@/components/agents/UpdatePowerActionModal';
 import AgentNotificationModal, { type AgentNotificationPayload } from '@/components/agents/AgentNotificationModal';
@@ -96,6 +97,7 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   // Recuperação de fábrica é destrutiva (apaga a config local do agente): exige
   // confirmação explícita antes de despachar o comando.
   const [recoveryConfirmOpen, setRecoveryConfirmOpen] = useState(false);
+  const [maintenanceModalMode, setMaintenanceModalMode] = useState<'enable' | 'disable' | null>(null);
 
   const openRemoteControl = () => {
     openRemoteSessionPopup({ agentId: agent.id, kind: 'screen', transport: 'nats' });
@@ -527,6 +529,14 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   });
 
   if (canManageAgent) {
+    const inMaintenance = agent.maintenanceEnabled === true;
+    items.push({
+      key: 'maintenance',
+      label: inMaintenance ? 'Desativar modo de manutenção' : 'Ativar modo de manutenção',
+      icon: <Icon name="build" className="h-4 w-4" />,
+      separatorBefore: true,
+      onClick: () => setMaintenanceModalMode(inMaintenance ? 'disable' : 'enable'),
+    });
     items.push({
       key: 'transfer',
       label: 'Transferir agente',
@@ -589,6 +599,13 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
         open={!!transferAgent}
         onClose={() => setTransferAgent(null)}
         agent={transferAgent ? { id: transferAgent.id, siteId: transferAgent.siteId, hostname: transferAgent.hostname, displayName: transferAgent.displayName } as AgentCardAgent : null}
+      />
+
+      <MaintenanceModeModal
+        open={maintenanceModalMode !== null}
+        mode={maintenanceModalMode ?? 'enable'}
+        target={{ scope: 'agent', id: agent.id, name: agent.displayName ?? agent.hostname }}
+        onClose={() => setMaintenanceModalMode(null)}
       />
 
       {powerActionAgent && (

@@ -756,37 +756,92 @@ export function useAgentStatusNats(
       if (isStatusChangedType(normalizedType)) {
         if (!safeData) return;
 
+        const hasMaintenanceField =
+          typeof safeData.maintenanceEnabled === "boolean" ||
+          typeof safeData.maintenance_enabled === "boolean";
+        const maintenanceEnabled =
+          typeof safeData.maintenanceEnabled === "boolean"
+            ? safeData.maintenanceEnabled
+            : typeof safeData.maintenance_enabled === "boolean"
+              ? safeData.maintenance_enabled
+              : undefined;
+        const maintenanceReason = getStringField(safeData, [
+          "maintenanceReason",
+          "maintenance_reason",
+        ]);
+        const maintenanceUntilUtc = getStringField(safeData, [
+          "maintenanceUntilUtc",
+          "maintenance_until_utc",
+        ]);
+        const maintenanceChangedAt = getStringField(safeData, [
+          "maintenanceChangedAt",
+          "maintenance_changed_at",
+          "changedAtUtc",
+        ]);
+
         const statusPayload = toStatusChangedPayload(safeData);
-        if (!statusPayload) return;
+        const targetAgentId =
+          statusPayload?.agentId ?? getStringField(safeData, ["agentId", "agent_id"]);
 
-        const { agentId, status } = statusPayload;
+        if (!targetAgentId) return;
 
-        queryClient.setQueryData<Agent | undefined>(
-          ["agents", "detail", agentId],
-          (current) => {
-            if (!current) return current;
-            return applyStatusUpdate(current, status);
-          },
-        );
+        const patchMaintenance = (agent: Agent): Agent => {
+          if (!hasMaintenanceField || maintenanceEnabled === undefined) return agent;
+          return {
+            ...agent,
+            maintenanceEnabled,
+            maintenanceReason: maintenanceReason ?? (maintenanceEnabled ? agent.maintenanceReason : null),
+            maintenanceUntilUtc: maintenanceEnabled ? (maintenanceUntilUtc ?? null) : null,
+            maintenanceChangedAt: maintenanceChangedAt ?? agent.maintenanceChangedAt,
+          };
+        };
 
-        queryClient.setQueriesData<Agent[]>(
-          { queryKey: ["agents", "byClient"] },
-          (current) => updateAgentInCollection(current, agentId, status),
-        );
+        if (statusPayload || hasMaintenanceField) {
+          queryClient.setQueryData<Agent | undefined>(
+            ["agents", "detail", targetAgentId],
+            (current) => {
+              if (!current) return current;
+              const next = statusPayload ? applyStatusUpdate(current, statusPayload.status) : current;
+              return patchMaintenance(next);
+            },
+          );
 
-        queryClient.setQueriesData<Agent[]>(
-          { queryKey: ["agents", "bySite"] },
-          (current) => updateAgentInCollection(current, agentId, status),
-        );
+          queryClient.setQueriesData<Agent[]>(
+            { queryKey: ["agents", "byClient"] },
+            (current) => {
+              const afterStatus = statusPayload
+                ? updateAgentInCollection(current, targetAgentId, statusPayload.status)
+                : current;
+              if (!afterStatus || !hasMaintenanceField) return afterStatus;
+              return afterStatus.map((a) => (a.id === targetAgentId ? patchMaintenance(a) : a));
+            },
+          );
 
+          queryClient.setQueriesData<Agent[]>(
+            { queryKey: ["agents", "bySite"] },
+            (current) => {
+              const afterStatus = statusPayload
+                ? updateAgentInCollection(current, targetAgentId, statusPayload.status)
+                : current;
+              if (!afterStatus || !hasMaintenanceField) return afterStatus;
+              return afterStatus.map((a) => (a.id === targetAgentId ? patchMaintenance(a) : a));
+            },
+          );
+        }
+
+        if (hasMaintenanceField) {
+          invalidateThrottled(["sites"], 2_000);
+        }
+
+        const status = statusPayload?.status;
         if (status === "Offline") {
           heartbeatStore.removeHeartbeatIfStale(
-            agentId,
+            targetAgentId,
             HEARTBEAT_METRICS_TTL_MS,
           );
         }
 
-        if (isMissingFromLoadedClientLists(queryClient, agentId)) {
+        if (isMissingFromLoadedClientLists(queryClient, targetAgentId)) {
           const statusClientId =
             getStringField(safeData, ["clientId", "client_id"]) ??
             getStringField(eventEnvelope, ["clientId", "client_id"]);
@@ -805,7 +860,7 @@ export function useAgentStatusNats(
 
         // Status change é raro (online↔offline): reconcilia só o detail do
         // agente afetado — nunca o prefixo ["agents"] inteiro.
-        invalidateThrottled(["agents", "detail", agentId], 5_000);
+        invalidateThrottled(["agents", "detail", targetAgentId], 5_000);
         invalidateEventQueries(normalizedType, invalidateThrottled);
         return;
       }

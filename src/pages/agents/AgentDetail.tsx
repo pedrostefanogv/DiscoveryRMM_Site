@@ -53,6 +53,7 @@ import type { LogEntry, PowerActionKind, ScheduledTaskInfo, SensorUpsertRequest,
 import { ApiError, agentUpdatesApi, agentsApi, describeSensorsError } from '@/api';
 import { requestFullInventory } from '@/utils/agentInventoryRefresh';
 import InventoryRefreshModal from '@/components/agents/InventoryRefreshModal';
+import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import { getLogLevelMeta, getTicketPriorityMeta } from '@/utils/labels';
 import { isAgentOnlineNow, isAgentPossiblyOnline } from '@/utils/agentStatus';
 import { useNowTick } from '@/hooks/useNowTick';
@@ -725,6 +726,7 @@ export default function AgentDetail() {
   // a energia imediata (restart/shutdown), que são disruptivas por natureza.
   const offlineQueueHint = 'agente offline — o comando entra na fila e é entregue quando ele reconectar';
   const isZeroTouchPending = aWithHeartbeat.zeroTouchPending === true;
+  const [maintenanceModalMode, setMaintenanceModalMode] = useState<'enable' | 'disable' | null>(null);
   const disks = hw.data?.disks ?? [];
   const totalDiskBytes = disks.reduce((acc, disk) => acc + (disk.totalSizeBytes ?? 0), 0);
   const freeDiskBytes = disks.reduce((acc, disk) => acc + (disk.freeSpaceBytes ?? 0), 0);
@@ -1169,6 +1171,14 @@ export default function AgentDetail() {
             <Badge color="warning">Zero-Touch: aguardando aprovação</Badge>
           </>
         )}
+        {a.maintenanceEnabled && (
+          <Badge color="warning">
+            <span className="flex items-center gap-1">
+              <Icon name="build" className="h-3 w-3" />
+              Em manutenção
+            </span>
+          </Badge>
+        )}
         <div className="relative" ref={powerMenuRef}>
           <Button
             size="sm"
@@ -1431,6 +1441,20 @@ export default function AgentDetail() {
               {canManageAgent && (
                 <button
                   type="button"
+                  className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
+                  onClick={() => {
+                    setIsPowerMenuOpen(false);
+                    setMaintenanceModalMode(a.maintenanceEnabled ? 'disable' : 'enable');
+                  }}
+                >
+                  <Icon name="build" className="h-4 w-4" />
+                  {a.maintenanceEnabled ? 'Desativar modo de manutenção' : 'Ativar modo de manutenção'}
+                </button>
+              )}
+
+              {canManageAgent && (
+                <button
+                  type="button"
                   className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
                   onClick={() => {
                     setIsPowerMenuOpen(false);
@@ -1446,6 +1470,31 @@ export default function AgentDetail() {
           )}
         </div>
       </PageHeader>
+
+      {a.maintenanceEnabled && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/35 bg-warning/10 px-4 py-3 text-sm">
+          <div className="flex items-start gap-2.5">
+            <Icon name="build" className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+            <div>
+              <p className="font-semibold text-warning">Agente em modo de manutenção</p>
+              <p className="text-xs text-muted-foreground">
+                Políticas, sensores, coleta periódica, patches automáticos e abertura automática de chamados estão pausados.
+                {a.maintenanceReason ? ` Motivo: ${a.maintenanceReason}.` : ''}
+                {a.maintenanceUntilUtc ? ` Término previsto: ${new Date(a.maintenanceUntilUtc).toLocaleString()}.` : ''}
+              </p>
+            </div>
+          </div>
+          {canManageAgent && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setMaintenanceModalMode('disable')}
+            >
+              Sair da manutenção
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Live Heartbeat Metrics */}
       <LiveAgentHeartbeatCard agentId={a.id} fallbackMetrics={a.heartbeatMetrics} />
@@ -2530,6 +2579,13 @@ export default function AgentDetail() {
         isLoading={isApprovingZeroTouch}
         onConfirm={() => void handleConfirmApproveZeroTouch()}
         onClose={() => { if (!isApprovingZeroTouch) setZeroTouchConfirmOpen(false); }}
+      />
+
+      <MaintenanceModeModal
+        open={maintenanceModalMode !== null}
+        mode={maintenanceModalMode ?? 'enable'}
+        target={{ scope: 'agent', id: a.id, name: a.displayName ?? a.hostname }}
+        onClose={() => setMaintenanceModalMode(null)}
       />
     </div>
   );

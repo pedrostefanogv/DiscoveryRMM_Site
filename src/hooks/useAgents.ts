@@ -794,3 +794,28 @@ export function useWakeOnLan() {
       agentsApi.wakeOnLan(id, data),
   });
 }
+
+export function useSetAgentMaintenance() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, enabled, reason, untilUtc }: { id: string; enabled: boolean; reason?: string | null; untilUtc?: string | null }) =>
+      agentsApi.setMaintenance(id, { enabled, reason, untilUtc }),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: KEYS.all });
+      qc.invalidateQueries({ queryKey: KEYS.detail(vars.id) });
+      qc.invalidateQueries({ queryKey: ["sites"] });
+    },
+  });
+}
+
+export function useSetBulkAgentsMaintenance() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { agentIds: string[]; enabled: boolean; reason?: string | null; untilUtc?: string | null }) =>
+      agentsApi.setMaintenanceBulk(data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: KEYS.all });
+      qc.invalidateQueries({ queryKey: ["sites"] });
+    },
+  });
+}

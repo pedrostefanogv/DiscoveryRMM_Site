@@ -17,6 +17,7 @@ import { getDeleteAgentErrorMessage, getPurgeAgentErrorMessage, useApproveZeroTo
 import { ApiError, agentUpdatesApi, agentsApi } from '@/api';
 import { Icon, Badge, ErrorDisplay, Input, Select, StatCard, Modal, PageHeader, SkeletonCard, EmptyState, Button, ConfirmDialog, Pagination } from '@/components/ui';
 import { TransferAgentModal } from '@/components/agents/TransferAgentModal';
+import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import { AgentCard, formatDateBrazil } from '@/components/agents/AgentCard';
 import { AgentListView } from '@/components/agents/AgentListView';
 import PowerActionModal from '@/components/agents/PowerActionModal';
@@ -194,9 +195,9 @@ export default function AgentList() {
   const deferredSearch = useDeferredValue(search);
   const [filterClient, setFilterClient] = useState(() => searchParams.get('client') ?? '');
   const [filterSite, setFilterSite] = useState(() => searchParams.get('site') ?? '');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'online' | 'offline'>(() => {
+  const [filterStatus, setFilterStatus] = useState<'all' | 'online' | 'offline' | 'maintenance'>(() => {
     const raw = searchParams.get('status');
-    return raw === 'online' || raw === 'offline' ? raw : 'all';
+    return raw === 'online' || raw === 'offline' || raw === 'maintenance' ? raw : 'all';
   });
   const [filterProvisioning, setFilterProvisioning] = useState<ProvisioningFilter>(() => {
     const raw = searchParams.get('prov');
@@ -279,6 +280,7 @@ export default function AgentList() {
   const [decommissioningAgentId, setDecommissioningAgentId] = useState<string | null>(null);
   const [updatingAgentId, setUpdatingAgentId] = useState<string | null>(null);
   const [transferAgent, setTransferAgent] = useState<AgentWithClient | null>(null);
+  const [maintenanceModal, setMaintenanceModal] = useState<{ agent: AgentWithClient; mode: 'enable' | 'disable' } | null>(null);
   const [powerActionAgent, setPowerActionAgent] = useState<{ agent: AgentWithClient; action: "restart" | "shutdown" } | null>(null);
   const [updatePowerAction, setUpdatePowerAction] = useState<{ agent: AgentWithClient; action: "restart" | "shutdown" } | null>(null);
   // Verbo de energia genérico pendente de confirmação (BIOS/UEFI, Opções
@@ -1096,6 +1098,7 @@ export default function AgentList() {
     const online = isAgentOnlineNow(a, now);
     if (filterStatus === 'online' && !online) return false;
     if (filterStatus === 'offline' && online) return false;
+    if (filterStatus === 'maintenance' && !a.maintenanceEnabled) return false;
     if (filterClient && a.clientId !== filterClient) return false;
     if (filterSite && a.siteId !== filterSite) return false;
     // "Todos" lista o catálogo ativo (nunca inclui excluídos, que têm visão própria).
@@ -1292,6 +1295,7 @@ export default function AgentList() {
     { value: 'all', label: 'Todos os status' },
     { value: 'online', label: 'Online' },
     { value: 'offline', label: 'Offline' },
+    { value: 'maintenance', label: 'Em manutenção' },
   ];
 
   const provisioningOptions = [
@@ -1493,7 +1497,7 @@ export default function AgentList() {
             options={statusOptions}
             value={filterStatus}
             disabled={showDeleted}
-            onChange={e => setFilterStatus(e.target.value as 'all' | 'online' | 'offline')}
+            onChange={e => setFilterStatus(e.target.value as 'all' | 'online' | 'offline' | 'maintenance')}
           />
           <Select
             fullWidth={false}
@@ -2188,6 +2192,22 @@ export default function AgentList() {
             )}
             {canManageAgent && (
               <button
+                className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
+                onClick={() => {
+                  const target = contextMenu.agent;
+                  setContextMenu(null);
+                  setMaintenanceModal({
+                    agent: target,
+                    mode: target.maintenanceEnabled ? 'disable' : 'enable',
+                  });
+                }}
+              >
+                <Icon name="build" className="h-4 w-4" />
+                {contextMenu.agent.maintenanceEnabled ? 'Desativar modo de manutenção' : 'Ativar modo de manutenção'}
+              </button>
+            )}
+            {canManageAgent && (
+              <button
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
                 onClick={() => {
                   openTransferAgentModal(contextMenu.agent);
@@ -2411,6 +2431,21 @@ export default function AgentList() {
         isLoading={approveZeroTouch.isPending}
         onClose={() => { if (!approveZeroTouch.isPending) setZeroTouchConfirmAgent(null); }}
         onConfirm={() => { void handleConfirmApproveZeroTouch(); }}
+      />
+
+      <MaintenanceModeModal
+        open={maintenanceModal !== null}
+        mode={maintenanceModal?.mode ?? 'enable'}
+        target={
+          maintenanceModal
+            ? {
+                scope: 'agent',
+                id: maintenanceModal.agent.id,
+                name: maintenanceModal.agent.displayName ?? maintenanceModal.agent.hostname,
+              }
+            : null
+        }
+        onClose={() => setMaintenanceModal(null)}
       />
     </div>
   );

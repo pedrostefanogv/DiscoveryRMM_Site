@@ -140,6 +140,8 @@ export interface SiteWithClient extends Site {
   agentCount?: number;
   /** Agentes com status online no site. */
   agentOnlineCount?: number;
+  /** Agentes em modo de manutenção no site. */
+  agentMaintenanceCount?: number;
 }
 
 export interface AgentHeartbeatMetrics {
@@ -232,6 +234,35 @@ export interface Agent {
    * 'unknown'. null/ausente = não reportado.
    */
   machineType?: string | null;
+  /** Modo de manutenção ativo no agente. */
+  maintenanceEnabled?: boolean;
+  /** Motivo informado para o modo de manutenção. */
+  maintenanceReason?: string | null;
+  /** Data/hora da última alteração do modo de manutenção (ISO 8601). */
+  maintenanceChangedAt?: string | null;
+  /** ID do usuário que alterou o modo de manutenção. */
+  maintenanceChangedByUserId?: string | null;
+  /** Expiração automática da manutenção (ISO 8601), quando definida. */
+  maintenanceUntilUtc?: string | null;
+}
+
+export interface SetMaintenanceRequest {
+  enabled: boolean;
+  reason?: string | null;
+  untilUtc?: string | null;
+}
+
+export interface SetBulkAgentsMaintenanceRequest extends SetMaintenanceRequest {
+  agentIds: string[];
+}
+
+export interface BulkMaintenanceResult {
+  affectedCount: number;
+  agentIds: string[];
+  maintenanceEnabled: boolean;
+  changedAtUtc: string;
+  untilUtc?: string | null;
+  reason?: string | null;
 }
 
 /** Página da lixeira de agentes (GET /agents/deleted). */

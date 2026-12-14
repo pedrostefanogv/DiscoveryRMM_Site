@@ -13,6 +13,7 @@ import NotificationComposerModal, {
   type NotificationPayload,
 } from '@/components/notifications/NotificationComposerModal';
 import BulkPowerActionModal, { type BulkPowerAction } from './BulkPowerActionModal';
+import { MaintenanceModeModal } from './MaintenanceModeModal';
 import type { AgentCardAgent } from './AgentCard';
 
 interface AgentBulkActionsBarProps {
@@ -54,6 +55,7 @@ export function AgentBulkActionsBar({
   // escopo no cabeçalho da página). Patches/energia/notificação/WoL/refresh-data
   // caem todos nessa permissão no servidor.
   const canExecute = hasAnyPermission(['Agents.Execute', 'Agents.Edit', 'agents.*', 'admin.*']);
+  const canManageMaintenance = hasAnyPermission(['Agents.Edit', 'agents.*', 'admin.*']);
   // "Atualizar agente" NÃO é Agents.*: o force-update é do domínio Deployment
   // (POST /agent-updates/agents/{id}/force-update exige Deployment.Edit). Sem
   // este gate o botão apareceria para quem só pode ler e o fan-out inteiro
@@ -67,6 +69,7 @@ export function AgentBulkActionsBar({
 
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [powerAction, setPowerAction] = useState<BulkPowerAction | null>(null);
+  const [maintenanceMode, setMaintenanceMode] = useState<'enable' | 'disable' | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   // Uma única passada separa online/offline: os dois conjuntos são usados
@@ -90,6 +93,7 @@ export function AgentBulkActionsBar({
     if (agents.length > 0) return;
     setNotifyOpen(false);
     setPowerAction(null);
+    setMaintenanceMode(null);
   }, [agents.length]);
 
   if (agents.length === 0) return null;
@@ -272,6 +276,16 @@ export function AgentBulkActionsBar({
         <Button
           size="sm"
           variant="ghost"
+          onClick={() => setMaintenanceMode('enable')}
+          disabled={!canManageMaintenance || busyAction !== null}
+          title={!canManageMaintenance ? 'Sem permissão para gerenciar manutenção' : 'Colocar selecionados em modo de manutenção'}
+        >
+          <Icon name="build" className="h-4 w-4" /> Manutenção
+        </Button>
+
+        <Button
+          size="sm"
+          variant="ghost"
           onClick={() => { void handleRefreshInventory(); }}
           disabled={!canExecute || busyAction !== null}
           title={noPermissionHint ?? 'Pedir re-coleta de hardware, software, portas e conexões (sem varredura de Windows Update)'}
@@ -309,6 +323,14 @@ export function AgentBulkActionsBar({
           isLoading={powerPending}
         />
       )}
+
+      <MaintenanceModeModal
+        open={maintenanceMode !== null}
+        mode={maintenanceMode ?? 'enable'}
+        target={{ scope: 'bulk', ids: agents.map((a) => a.id), label: `${agents.length} agente(s) selecionado(s)` }}
+        onClose={() => setMaintenanceMode(null)}
+        onSuccess={onClear}
+      />
     </>
   );
 }

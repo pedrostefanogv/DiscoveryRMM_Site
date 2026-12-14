@@ -7,6 +7,8 @@ export type SiteContextAction =
   | "wake-on-lan"
   | "shutdown"
   | "restart"
+  | "maintenance-enable"
+  | "maintenance-disable"
   | "transfer-agents"
   | "delete";
 
@@ -68,6 +70,26 @@ export default function SiteContextMenu({
               <Icon name="desktop_windows" className="h-4 w-4" />
             ),
           onClick: () => onAction("restart"),
+        },
+      ],
+    },
+    {
+      key: "maintenance",
+      label: "Modo de manutenção",
+      icon: <Icon name="build" className="h-4 w-4" />,
+      separatorBefore: true,
+      children: [
+        {
+          key: "maintenance-enable",
+          label: "Ativar para todos os agentes",
+          icon: <Icon name="block" className="h-4 w-4" />,
+          onClick: () => onAction("maintenance-enable"),
+        },
+        {
+          key: "maintenance-disable",
+          label: "Desativar para todos os agentes",
+          icon: <Icon name="play_circle" className="h-4 w-4" />,
+          onClick: () => onAction("maintenance-disable"),
         },
       ],
     },

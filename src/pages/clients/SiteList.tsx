@@ -15,6 +15,7 @@ import SiteTransferAgentsModal from '@/components/sites/SiteTransferAgentsModal'
 import SitePowerConfirmationModal, { type SitePowerAction } from '@/components/sites/SitePowerConfirmationModal';
 import SiteWakeOnLanModal from '@/components/sites/SiteWakeOnLanModal';
 import { TransferBeforeDeleteModal } from '@/components/agents/TransferBeforeDeleteModal';
+import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import { SiteFormModal } from '@/components/entity/SiteFormModal';
 
 type SiteWithClient = Site & {
@@ -24,6 +25,8 @@ type SiteWithClient = Site & {
   agentCount?: number;
   /** Agentes com status online no site. */
   agentOnlineCount?: number;
+  /** Agentes em modo de manutenção no site. */
+  agentMaintenanceCount?: number;
 };
 
 type SiteStatusFilter = 'active' | 'all' | 'inactive';
@@ -48,6 +51,7 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
   const [wakeSite, setWakeSite] = useState<SiteWithClient | null>(null);
   const [deleteSiteModal, setDeleteSiteModal] = useState<SiteWithClient | null>(null);
   const [editSite, setEditSite] = useState<SiteWithClient | null>(null);
+  const [maintenanceModal, setMaintenanceModal] = useState<{ site: SiteWithClient; mode: 'enable' | 'disable' } | null>(null);
 
   useEffect(() => {
     setFilterClient(searchParams.get('client') ?? '');
@@ -164,13 +168,22 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
       render: (site) => {
         const total = site.agentCount ?? 0;
         const online = site.agentOnlineCount ?? 0;
+        const maintenance = site.agentMaintenanceCount ?? 0;
         if (total === 0) {
           return <span className="text-muted">—</span>;
         }
         return (
-          <div>
+          <div className="space-y-0.5">
             <p className="text-foreground">{total} agente{total !== 1 ? 's' : ''}</p>
             <p className="text-xs text-muted">{online} online</p>
+            {maintenance > 0 && (
+              <Badge color="warning">
+                <span className="flex items-center gap-1">
+                  <Icon name="build" className="h-2.5 w-2.5" />
+                  {maintenance} em manutenção
+                </span>
+              </Badge>
+            )}
           </div>
         );
       },
@@ -261,6 +274,12 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
       case 'restart':
         setPowerSite(site);
         setPowerAction('restart');
+        break;
+      case 'maintenance-enable':
+        setMaintenanceModal({ site, mode: 'enable' });
+        break;
+      case 'maintenance-disable':
+        setMaintenanceModal({ site, mode: 'disable' });
         break;
       case 'transfer-agents':
         setTransferSite(site);
@@ -539,6 +558,21 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
         onConfirm={handleConfirmDeleteNoAgents}
         onClose={() => setDeleteSiteModal(null)}
         isLoading={deleteSiteMutation.isPending}
+      />
+      <MaintenanceModeModal
+        open={maintenanceModal !== null}
+        mode={maintenanceModal?.mode ?? 'enable'}
+        target={
+          maintenanceModal
+            ? {
+                scope: 'site',
+                id: maintenanceModal.site.id,
+                name: maintenanceModal.site.name,
+                agentCount: maintenanceModal.site.agentCount,
+              }
+            : null
+        }
+        onClose={() => setMaintenanceModal(null)}
       />
     </div>
   );

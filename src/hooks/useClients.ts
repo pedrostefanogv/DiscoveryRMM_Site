@@ -67,3 +67,26 @@ export function useDeleteClient() {
     },
   });
 }
+
+export function useSetClientMaintenance() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      clientId,
+      enabled,
+      reason,
+      untilUtc,
+    }: {
+      clientId: string;
+      enabled: boolean;
+      reason?: string | null;
+      untilUtc?: string | null;
+    }) => clientsApi.setMaintenance(clientId, { enabled, reason, untilUtc }),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: KEYS.all });
+      qc.invalidateQueries({ queryKey: KEYS.detail(vars.clientId) });
+      qc.invalidateQueries({ queryKey: ["sites"] });
+      qc.invalidateQueries({ queryKey: ["agents"] });
+    },
+  });
+}

@@ -37,6 +37,8 @@ vi.mock('@/hooks/useAgents', () => ({
   usePowerAction: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useWakeOnLan: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useRecoverAgent: () => ({ mutateAsync: recoverSpy, isPending: false }),
+  useSetAgentMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSetBulkAgentsMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('@/hooks/useAgentAlerts', () => ({

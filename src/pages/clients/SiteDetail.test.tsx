@@ -28,6 +28,7 @@ vi.mock('@/hooks/useClients', () => ({
     isError: false,
     refetch: vi.fn(),
   }),
+  useSetClientMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('@/hooks/useSites', () => ({
@@ -46,6 +47,7 @@ vi.mock('@/hooks/useSites', () => ({
     refetch: vi.fn(),
   }),
   useDeleteSite: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetSiteMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('@/hooks/useAgents', () => ({
@@ -69,6 +71,8 @@ vi.mock('@/hooks/useAgents', () => ({
   useRestartAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useShutdownAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useWakeOnLan: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSetAgentMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSetBulkAgentsMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('@/hooks/useTickets', () => ({

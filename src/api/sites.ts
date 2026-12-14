@@ -39,4 +39,14 @@ export const sitesApi = {
 
   wakeOnLanSite: (clientId: string, siteId: string) =>
     api.post<SiteWakeOnLanResponse>(`/api/v1/clients/${clientId}/sites/${siteId}/power/wake-on-lan`),
+
+  setMaintenance: (siteId: string, data: { enabled: boolean; reason?: string | null; untilUtc?: string | null }) =>
+    api.patch<{
+      affectedCount: number;
+      agentIds: string[];
+      maintenanceEnabled: boolean;
+      changedAtUtc: string;
+      untilUtc?: string | null;
+      reason?: string | null;
+    }>(`/api/v1/sites/${siteId}/maintenance`, data),
 };

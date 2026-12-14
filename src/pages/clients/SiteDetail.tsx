@@ -29,6 +29,7 @@ import { WindowSelector, normalizeDashboardWindow } from '@/components/entity/Wi
 import { SiteFormModal } from '@/components/entity/SiteFormModal';
 import NotificationComposerModal, { type NotificationPayload } from '@/components/notifications/NotificationComposerModal';
 import { TransferBeforeDeleteModal } from '@/components/agents/TransferBeforeDeleteModal';
+import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import { isAgentOnlineNow } from '@/utils/agentStatus';
 import { ensureArray } from '@/utils/ensureArray';
 import { AlertScopeType } from '@/api';
@@ -64,6 +65,7 @@ export default function SiteDetail() {
   const [deployModalOpen, setDeployModalOpen] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
+  const [maintenanceModalMode, setMaintenanceModalMode] = useState<'enable' | 'disable' | null>(null);
   const [agentMenu, setAgentMenu] = useState<{ x: number; y: number; agent: AgentCardAgent } | null>(null);
   // Seleção múltipla da aba Agentes (ações em massa).
   const [selectedAgentIds, setSelectedAgentIds] = useState<ReadonlySet<string>>(
@@ -88,6 +90,7 @@ export default function SiteDetail() {
   const now = useNowTick(5_000);
   const sendScopeNotification = useSendScopeNotification();
   const { hasAnyPermission } = useAuthorization();
+  const canManageMaintenance = hasAnyPermission(['Agents.Edit', 'agents.*', 'admin.*']);
   // Enviar notificação é uma ação de execução no endpoint (Agents.Execute).
   const canNotifyAgents = hasAnyPermission(['Agents.Execute', 'Agents.Edit', 'agents.*', 'admin.*']);
   const canEditSite = hasAnyPermission(['Sites.Edit', 'sites.*', 'admin.*']);
@@ -361,6 +364,17 @@ export default function SiteDetail() {
         >
           <Icon name="notifications" className="h-4 w-4" /> Notificar
         </Button>
+        {canManageMaintenance && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setMaintenanceModalMode('enable')}
+            disabled={totalAgents === 0}
+            title={totalAgents === 0 ? 'Nenhum agente neste site' : 'Colocar todos os agentes do site em modo de manutenção'}
+          >
+            <Icon name="build" className="h-4 w-4" /> Manutenção
+          </Button>
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -685,6 +699,17 @@ export default function SiteDetail() {
           onClose={() => setAgentMenu(null)}
         />
       )}
+
+      <MaintenanceModeModal
+        open={maintenanceModalMode !== null}
+        mode={maintenanceModalMode ?? 'enable'}
+        target={
+          currentSite
+            ? { scope: 'site', id: currentSite.id, name: currentSite.name, agentCount: totalAgents }
+            : null
+        }
+        onClose={() => setMaintenanceModalMode(null)}
+      />
     </div>
   );
 }

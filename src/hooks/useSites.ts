@@ -132,3 +132,24 @@ export function useWakeOnLanSite() {
     },
   });
 }
+
+export function useSetSiteMaintenance() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      siteId,
+      enabled,
+      reason,
+      untilUtc,
+    }: {
+      siteId: string;
+      enabled: boolean;
+      reason?: string | null;
+      untilUtc?: string | null;
+    }) => sitesApi.setMaintenance(siteId, { enabled, reason, untilUtc }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: KEYS.all });
+      qc.invalidateQueries({ queryKey: ["agents"] });
+    },
+  });
+}

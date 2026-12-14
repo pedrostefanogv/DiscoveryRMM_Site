@@ -1,5 +1,5 @@
 ﻿import { api } from "./client";
-import type { Client, CreateClientRequest, UpdateClientRequest } from "./types";
+import type { BulkMaintenanceResult, Client, CreateClientRequest, SetMaintenanceRequest, UpdateClientRequest } from "./types";
 
 const BASE = "/api/v1/clients";
 
@@ -15,4 +15,7 @@ export const clientsApi = {
     api.put<Client>(`${BASE}/${id}`, data),
 
   delete: (id: string) => api.del<void>(`${BASE}/${id}`),
+
+  setMaintenance: (id: string, data: SetMaintenanceRequest) =>
+    api.patch<BulkMaintenanceResult>(`${BASE}/${id}/maintenance`, data),
 };

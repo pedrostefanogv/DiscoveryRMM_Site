@@ -618,6 +618,22 @@ export const serverEditableFields: EditableField[] = [
       "Exibe no agent a aba Arquivos com download de arquivos públicos e distribuídos (Global → Cliente → Site). Desligado, a aba Arquivos fica oculta no painel do agent.",
   },
   {
+    key: "maintenanceBannerEnabled",
+    label: "Banner de Manutenção na UI do Agente",
+    kind: "boolean",
+    group: "features",
+    description:
+      "Exibe um banner discreto na interface local do agente Windows informando quando o equipamento está em modo de manutenção (Global → Cliente → Site).",
+  },
+  {
+    key: "maintenanceBannerMessage",
+    label: "Mensagem do Banner de Manutenção",
+    kind: "string",
+    group: "agent",
+    description:
+      "Texto exibido no banner local do agente Windows durante o modo de manutenção. Vazio utiliza a mensagem padrão do sistema.",
+  },
+  {
     key: "publicDownloadPageEnabled",
     label: "Portal Público (/download)",
     kind: "boolean",
@@ -987,6 +1003,22 @@ export const clientEditableFields: EditableField[] = [
       "Exibe no agent a aba Arquivos (Global → Cliente → Site). Vazio herda do servidor.",
   },
   {
+    key: "maintenanceBannerEnabled",
+    label: "Banner de Manutenção na UI do Agente",
+    kind: "boolean",
+    group: "features",
+    description:
+      "Exibe um banner discreto na interface local do agente Windows durante o modo de manutenção. Vazio herda do servidor.",
+  },
+  {
+    key: "maintenanceBannerMessage",
+    label: "Mensagem do Banner de Manutenção",
+    kind: "string",
+    group: "agent",
+    description:
+      "Mensagem personalizada do banner de manutenção na UI do agente Windows. Vazio herda do servidor.",
+  },
+  {
     // Teto GLOBAL herdável de chamadas de ferramentas MCP por minuto do chat IA.
     // 0 = SEM LIMITE (sentinela do backend); vazio (null) = herda do servidor.
     key: "McpToolCallsPerMinute",
@@ -1217,6 +1249,22 @@ export const siteEditableFields: EditableField[] = [
     group: "features",
     description:
       "Exibe no agent a aba Arquivos (Global → Cliente → Site). Vazio herda do cliente/servidor.",
+  },
+  {
+    key: "maintenanceBannerEnabled",
+    label: "Banner de Manutenção na UI do Agente",
+    kind: "boolean",
+    group: "features",
+    description:
+      "Exibe um banner discreto na interface local do agente Windows durante o modo de manutenção. Vazio herda do cliente/servidor.",
+  },
+  {
+    key: "maintenanceBannerMessage",
+    label: "Mensagem do Banner de Manutenção",
+    kind: "string",
+    group: "agent",
+    description:
+      "Mensagem personalizada do banner de manutenção na UI do agente Windows. Vazio herda do cliente/servidor.",
   },
   {
     // Teto GLOBAL herdável de chamadas de ferramentas MCP por minuto do chat IA.

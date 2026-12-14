@@ -47,6 +47,9 @@ import type {
   WakeOnLanRequest,
   WakeOnLanResponse,
   PowerCommandResponse,
+  SetMaintenanceRequest,
+  SetBulkAgentsMaintenanceRequest,
+  BulkMaintenanceResult,
 } from "./types";
 
 const BASE = "/api/v1/agents";
@@ -468,4 +471,10 @@ export const agentsApi = {
       `${BASE}/${id}/scheduled-tasks/action`,
       data,
     ),
+
+  setMaintenance: (id: string, data: SetMaintenanceRequest) =>
+    api.patch<Agent>(`${BASE}/${id}/maintenance`, data),
+
+  setMaintenanceBulk: (data: SetBulkAgentsMaintenanceRequest) =>
+    api.patch<BulkMaintenanceResult>(`${BASE}/maintenance/bulk`, data),
 };

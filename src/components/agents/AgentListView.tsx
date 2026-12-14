@@ -199,6 +199,25 @@ export function AgentListView({
                       </Badge>
                     </span>
                   )}
+                  {a.maintenanceEnabled && (
+                    <span
+                      className="mr-1 inline-flex"
+                      title={[
+                        'Em modo de manutenção',
+                        a.maintenanceReason ? `Motivo: ${a.maintenanceReason}` : null,
+                        a.maintenanceUntilUtc ? `Até: ${new Date(a.maintenanceUntilUtc).toLocaleString()}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    >
+                      <Badge color="warning">
+                        <span className="flex items-center gap-1">
+                          <Icon name="build" className="h-2.5 w-2.5" />
+                          Em manutenção
+                        </span>
+                      </Badge>
+                    </span>
+                  )}
                   {isZeroTouchPending && canApprove && onApprove ? (
                     <button
                       type="button"
