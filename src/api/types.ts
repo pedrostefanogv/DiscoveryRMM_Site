@@ -4712,6 +4712,12 @@ export interface AgentPreloadPackage {
   inLocalCache?: boolean;
   sitePeerCount?: number;
   localCacheLastSeenAt?: string | null;
+  source?: 'policy' | 'campaign' | 'both' | string | null;
+  campaignId?: string | null;
+  campaignName?: string | null;
+  scopeType?: string | null;
+  pinArtifact?: boolean;
+  respectMaintenanceWindow?: boolean;
 }
 
 export interface AgentCachedArtifact {

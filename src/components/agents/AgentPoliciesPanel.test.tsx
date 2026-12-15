@@ -226,4 +226,36 @@ describe('AgentPoliciesPanel', () => {
 
     expect(onRunBatchPolicies).toHaveBeenCalledWith('failed', ['t2']);
   });
+
+  it('exibe pacotes de campanha global e separa arquivos internos de self-update', () => {
+    renderPanel({
+      canExecute: true,
+      onOpenCampaigns: vi.fn(),
+      policies: preview({
+        preloadPackages: [
+          {
+            packageId: 'Google.Chrome',
+            actionType: 'UpdateOrInstallPackage',
+            source: 'campaign',
+            campaignName: 'Rollout Google Chrome',
+            scopeType: 'global',
+            pinArtifact: true,
+            inLocalCache: false,
+          },
+        ],
+        cachedArtifacts: [
+          { artifactId: '1', artifactName: 'chrome-setup.msi', lastSeenAt: '2026-12-15T12:00:00Z' },
+          { artifactId: '2', artifactName: 'selfupdate-123.exe', lastSeenAt: '2026-12-15T12:00:00Z' },
+          { artifactId: '3', artifactName: 'pending-install.json', lastSeenAt: '2026-12-15T12:00:00Z' },
+        ],
+      }),
+    });
+
+    expect(screen.getByText('Campanha: Rollout Google Chrome')).toBeTruthy();
+    expect(screen.getByText('Pin')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Ver campanhas/ })).toBeTruthy();
+    expect(screen.getByText('Instaladores em cache P2P neste agent (1)')).toBeTruthy();
+    expect(screen.getByText('chrome-setup.msi')).toBeTruthy();
+    expect(screen.getByText('Arquivos internos de self-update e controle (2)')).toBeTruthy();
+  });
 });

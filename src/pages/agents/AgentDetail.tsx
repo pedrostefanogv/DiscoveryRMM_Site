@@ -2472,6 +2472,7 @@ export default function AgentDetail() {
                   onRunBatchPolicies={handleRunBatchPolicies}
                   isRunningBatch={isRunningBatchPolicies}
                   onOpenPreloadModal={() => setPreloadModalOpen(true)}
+                  onOpenCampaigns={() => navigate('/automation/operations')}
                   onOpenTaskInAutomation={(taskId) =>
                     navigate(`/automation/tasks?taskId=${encodeURIComponent(taskId)}`)
                   }

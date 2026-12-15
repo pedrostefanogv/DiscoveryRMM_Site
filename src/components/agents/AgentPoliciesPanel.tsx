@@ -77,6 +77,33 @@ function normalizeInstallTypeKind(value: unknown): 'winget' | 'custom' {
   return 'winget';
 }
 
+function campaignScopeLabel(value: string | null | undefined): string {
+  switch ((value ?? '').trim().toLowerCase()) {
+    case 'global':
+      return 'Global';
+    case 'client':
+      return 'Cliente';
+    case 'site':
+      return 'Site';
+    case 'agents':
+      return 'Seleção';
+    default:
+      return value ?? '';
+  }
+}
+
+function isInternalControlArtifact(name: string | null | undefined): boolean {
+  const n = (name ?? '').trim().toLowerCase();
+  if (!n) return false;
+  return (
+    n.startsWith('selfupdate-') ||
+    n.startsWith('pending-install') ||
+    n.endsWith('.json') ||
+    n.endsWith('.meta') ||
+    n.endsWith('.pin')
+  );
+}
+
 function isFailedStatus(status: AgentAutomationTaskPolicy['lastExecutionStatus']): boolean {
   if (status === undefined || status === null) return false;
   return (
@@ -167,6 +194,7 @@ interface AgentPoliciesPanelProps {
   onRunBatchPolicies?: (mode: 'all' | 'failed', taskIds: string[]) => Promise<void> | void;
   isRunningBatch?: boolean;
   onOpenPreloadModal?: () => void;
+  onOpenCampaigns?: () => void;
   onOpenTaskInAutomation?: (taskId: string) => void;
 }
 
@@ -197,6 +225,7 @@ export default function AgentPoliciesPanel({
   onRunBatchPolicies,
   isRunningBatch = false,
   onOpenPreloadModal,
+  onOpenCampaigns,
   onOpenTaskInAutomation,
 }: AgentPoliciesPanelProps) {
   const [search, setSearch] = useState('');
@@ -478,6 +507,13 @@ export default function AgentPoliciesPanel({
 
   const taskCount = policies?.taskCount ?? tasks.length;
   const pendingPreload = preload.filter((p) => !p.inLocalCache);
+  const hasCampaignPreloads = preload.some((p) => p.source === 'campaign' || p.source === 'both');
+  const installerArtifacts = cachedArtifacts.filter(
+    (a) => !isInternalControlArtifact(a.artifactName),
+  );
+  const internalArtifacts = cachedArtifacts.filter((a) =>
+    isInternalControlArtifact(a.artifactName),
+  );
   const showPreloadSection =
     canView && (preload.length > 0 || cachedArtifacts.length > 0 || (executeEnabled && Boolean(onOpenPreloadModal)));
 
@@ -638,11 +674,17 @@ export default function AgentPoliciesPanel({
                 Pré-carga P2P ({preload.length})
               </p>
               <p className='mt-0.5 text-xs text-muted'>
-                Instaladores que o agent baixa antecipadamente para o cache P2P local (sem instalar)
-                para acelerar futuras execuções de políticas.
+                Instaladores das políticas ou campanhas aplicáveis que o agent baixa
+                antecipadamente para o cache P2P local (sem instalar).
               </p>
             </div>
             <div className='flex flex-wrap items-center gap-2'>
+              {hasCampaignPreloads && onOpenCampaigns && (
+                <Button size='sm' variant='ghost' onClick={onOpenCampaigns}>
+                  <Icon name='open_in_new' className='h-4 w-4' />
+                  Ver campanhas
+                </Button>
+              )}
               {executeEnabled && onPreloadPackages && pendingPreload.length > 0 && (
                 <Button
                   size='sm'
@@ -655,6 +697,8 @@ export default function AgentPoliciesPanel({
                         actionType: String(item.actionType),
                         installationType: normalizeInstallTypeKind(item.installationType),
                         version: item.version ?? undefined,
+                        pin: item.pinArtifact,
+                        respectMaintenanceWindow: item.respectMaintenanceWindow,
                       })),
                     )
                   }
@@ -685,10 +729,24 @@ export default function AgentPoliciesPanel({
                     <div className='flex min-w-0 flex-wrap items-center gap-2'>
                       <span className='truncate font-mono text-xs font-medium text-foreground'>
                         {item.packageId}
+                        {item.version ? ` v${item.version}` : ''}
                       </span>
                       <Badge color={instKind === 'custom' ? 'primary' : 'slate'}>
                         {instKind === 'custom' ? 'Custom' : 'Winget'}
                       </Badge>
+                      {(item.source === 'campaign' || item.source === 'both') && (
+                        <Badge color='primary'>
+                          {item.source === 'both' ? 'Política + Campanha' : 'Campanha'}
+                          {item.campaignName ? `: ${item.campaignName}` : ''}
+                        </Badge>
+                      )}
+                      {item.scopeType && (
+                        <Badge color='slate'>{campaignScopeLabel(item.scopeType)}</Badge>
+                      )}
+                      {item.pinArtifact && <Badge color='primary'>Pin</Badge>}
+                      {item.respectMaintenanceWindow && (
+                        <Badge color='slate'>Janela de manutenção</Badge>
+                      )}
                       <span className='text-xs text-muted'>
                         {actionDisplayLabel(item.actionType)}
                       </span>
@@ -756,6 +814,8 @@ export default function AgentPoliciesPanel({
                                 actionType: String(item.actionType),
                                 installationType: instKind,
                                 version: item.version ?? undefined,
+                                pin: item.pinArtifact,
+                                respectMaintenanceWindow: item.respectMaintenanceWindow,
                               },
                             ])
                           }
@@ -771,19 +831,34 @@ export default function AgentPoliciesPanel({
             </div>
           )}
 
-          {cachedArtifacts.length > 0 && (
+          {installerArtifacts.length > 0 && (
             <div className='mt-3 border-t border-border pt-2.5'>
               <p className='text-[11px] font-medium uppercase tracking-wide text-muted'>
-                Artefatos em cache P2P neste agent ({cachedArtifacts.length})
+                Instaladores em cache P2P neste agent ({installerArtifacts.length})
               </p>
               <div className='mt-1.5 flex flex-wrap gap-1.5'>
-                {cachedArtifacts.map((art) => (
+                {installerArtifacts.map((art) => (
                   <Badge key={art.artifactId} color='success'>
                     {art.artifactName || art.artifactId}
                   </Badge>
                 ))}
               </div>
             </div>
+          )}
+
+          {internalArtifacts.length > 0 && (
+            <details className='mt-2.5 border-t border-border pt-2 text-xs text-muted'>
+              <summary className='cursor-pointer select-none hover:text-foreground'>
+                Arquivos internos de self-update e controle ({internalArtifacts.length})
+              </summary>
+              <div className='mt-1.5 flex flex-wrap gap-1.5'>
+                {internalArtifacts.map((art) => (
+                  <Badge key={art.artifactId} color='slate'>
+                    {art.artifactName || art.artifactId}
+                  </Badge>
+                ))}
+              </div>
+            </details>
           )}
         </div>
       )}

@@ -3,10 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { P2pCampaignsPanel } from './P2pCampaignsPanel';
 
-const { listCampaignsMock, retryMock, convertMock } = vi.hoisted(() => ({
+const { listCampaignsMock, retryMock, convertMock, updateMock } = vi.hoisted(() => ({
   listCampaignsMock: vi.fn(),
   retryMock: vi.fn(),
   convertMock: vi.fn(),
+  updateMock: vi.fn(),
 }));
 
 vi.mock('@/api/p2p', async (importOriginal) => {
@@ -18,6 +19,7 @@ vi.mock('@/api/p2p', async (importOriginal) => {
       listCampaigns: listCampaignsMock,
       retryCampaignPending: retryMock,
       convertCampaignToPolicy: convertMock,
+      updateCampaign: updateMock,
     },
   };
 });
@@ -88,5 +90,58 @@ describe('P2pCampaignsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /Converter em Política/ }));
     await waitFor(() => expect(convertMock).toHaveBeenCalledWith('camp-1'));
     expect(onPolicyCreated).toHaveBeenCalledWith('task-99');
+  });
+
+  it('permite editar nome, limiar e flags de uma campanha ativa', async () => {
+    listCampaignsMock.mockResolvedValue([
+      {
+        id: 'camp-2',
+        name: 'Rollout Inicial',
+        packageId: '7zip.7zip',
+        installationType: 'winget',
+        actionType: 'UpdateOrInstallPackage',
+        forceCache: false,
+        pinArtifact: false,
+        respectMaintenanceWindow: false,
+        readinessThresholdPercent: 80,
+        scopeType: 'global',
+        includeTags: ['ti'],
+        excludeTags: [],
+        totalTargeted: 5,
+        dispatchedCount: 5,
+        queuedCount: 0,
+        cachedCount: 3,
+        pendingCount: 2,
+        readinessPercent: 60,
+        thresholdReached: false,
+        status: 'active',
+        createdAtUtc: '2026-12-15T12:00:00Z',
+        updatedAtUtc: '2026-12-15T12:00:00Z',
+      },
+    ]);
+    updateMock.mockResolvedValue({ id: 'camp-2', name: 'Rollout Editado' });
+
+    renderPanel();
+
+    expect(await screen.findByText('Rollout Inicial')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Editar/ }));
+
+    const nameInput = screen.getByPlaceholderText('Nome da campanha');
+    fireEvent.change(nameInput, { target: { value: 'Rollout Editado' } });
+
+    const thresholdInput = screen.getByDisplayValue('80');
+    fireEvent.change(thresholdInput, { target: { value: '95' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }));
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
+    expect(updateMock).toHaveBeenCalledWith(
+      'camp-2',
+      expect.objectContaining({
+        name: 'Rollout Editado',
+        readinessThresholdPercent: 95,
+        includeTags: ['ti'],
+      }),
+    );
   });
 });

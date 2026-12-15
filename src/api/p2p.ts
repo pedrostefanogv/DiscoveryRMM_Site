@@ -148,6 +148,17 @@ export interface P2pPreloadScopeRequest extends P2pPreloadRequest {
   respectMaintenanceWindow?: boolean;
 }
 
+export interface UpdateP2pPreloadCampaignRequest {
+  name?: string;
+  actionType?: string;
+  forceCache?: boolean;
+  pinArtifact?: boolean;
+  respectMaintenanceWindow?: boolean;
+  readinessThresholdPercent?: number;
+  includeTags?: string[];
+  excludeTags?: string[];
+}
+
 export interface P2pPreloadCampaign {
   id: string;
   name: string;
@@ -263,4 +274,7 @@ export const p2pApi = {
     campaignId: string,
     body?: { policyName?: string; triggerImmediate?: boolean; triggerOnAgentCheckIn?: boolean },
   ) => api.post<AutomationTaskDetail>(`${BASE}/campaigns/${campaignId}/convert-to-policy`, body ?? {}),
+
+  updateCampaign: (campaignId: string, body: UpdateP2pPreloadCampaignRequest) =>
+    api.put<P2pPreloadCampaign>(`${BASE}/campaigns/${campaignId}`, body),
 };
