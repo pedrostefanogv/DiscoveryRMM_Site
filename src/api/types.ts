@@ -4579,6 +4579,9 @@ export interface AutomationScriptAudit {
   oldValueJson: string | null;
   newValueJson: string | null;
   changedBy: string | null;
+  changedByName?: string | null;
+  changedByLogin?: string | null;
+  changedByEmail?: string | null;
   ipAddress: string | null;
   correlationId: string | null;
   changedAt: string;
@@ -4684,6 +4687,9 @@ export interface AgentAutomationTaskPolicy {
   promptTimeoutSeconds: number;
   notificationMode: AutomationNotificationMode | string | number;
   toastTiming: AutomationToastTiming | string | number;
+  taskRespectMaintenanceWindow?: boolean;
+  executionOrder?: number;
+  writeOutputToNote?: boolean;
   triggerImmediate: boolean;
   triggerRecurring: boolean;
   triggerOnUserLogin: boolean;
@@ -4699,6 +4705,17 @@ export interface AgentAutomationTaskPolicy {
 export interface AgentPreloadPackage {
   packageId: string;
   actionType: AutomationTaskActionType | string | number;
+  installationType?: AppInstallationType | string | number | null;
+  version?: string | null;
+  inLocalCache?: boolean;
+  sitePeerCount?: number;
+  localCacheLastSeenAt?: string | null;
+}
+
+export interface AgentCachedArtifact {
+  artifactId: string;
+  artifactName?: string | null;
+  lastSeenAt: string;
 }
 
 /** Prévia das políticas aplicáveis ao agent (aba "Políticas"). */
@@ -4716,6 +4733,7 @@ export interface AgentAutomationPolicyPreview {
   taskCount: number;
   tasks: AgentAutomationTaskPolicy[];
   preloadPackages: AgentPreloadPackage[];
+  cachedArtifacts?: AgentCachedArtifact[];
 }
 
 export interface CreateAutomationTaskRequest {
@@ -4776,6 +4794,9 @@ export interface AutomationTaskAudit {
   oldValueJson: string | null;
   newValueJson: string | null;
   changedBy: string | null;
+  changedByName?: string | null;
+  changedByLogin?: string | null;
+  changedByEmail?: string | null;
   ipAddress: string | null;
   correlationId: string | null;
   changedAt: string;

@@ -65,6 +65,7 @@ type ScriptFormState = {
   logOutputToAgent: boolean;
   writeOutputToNote: boolean;
   isActive: boolean;
+  reason: string;
 };
 
 const emptyForm: ScriptFormState = {
@@ -78,6 +79,7 @@ const emptyForm: ScriptFormState = {
   logOutputToAgent: false,
   writeOutputToNote: false,
   isActive: true,
+  reason: '',
 };
 
 const SCRIPT_TYPE_OPTION_VALUES = scriptTypeOptions.map((option) => option.value);
@@ -111,6 +113,7 @@ function formFromDetail(detail: AutomationScriptDetail): ScriptFormState {
     logOutputToAgent: Boolean(detail.logOutputToAgent),
     writeOutputToNote: Boolean(detail.writeOutputToNote),
     isActive: detail.isActive,
+    reason: '',
   };
 }
 
@@ -175,7 +178,9 @@ function ScriptForm({ editId, initial }: { editId: string | null; initial: Scrip
   const isSaving = create.isPending || update.isPending;
   const [form, setForm] = useState<ScriptFormState>(initial);
   const [activeConfigTab, setActiveConfigTab] = useState<'params' | 'fields' | 'logging'>('params');
+  const [reasonError, setReasonError] = useState<string | null>(null);
   const editorRef = useRef<ScriptContentEditorHandle>(null);
+  const reasonContainerRef = useRef<HTMLDivElement>(null);
 
   const savedSnapshotRef = useRef(JSON.stringify(initial));
   const isDirty = JSON.stringify(form) !== savedSnapshotRef.current;
@@ -287,7 +292,22 @@ function ScriptForm({ editId, initial }: { editId: string | null; initial: Scrip
       );
 
     if (editId) {
-      const updatePayload: UpdateAutomationScriptRequest = payload;
+      const reason = form.reason.trim();
+      const focusReasonField = (message: string) => {
+        setReasonError(message);
+        reasonContainerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        reasonContainerRef.current?.querySelector('textarea')?.focus();
+        return toast.error(message);
+      };
+      if (!reason) {
+        return focusReasonField('Informe o motivo da alteração para registrar na auditoria.');
+      }
+      if (reason.length > 2000) {
+        return focusReasonField('O motivo da alteração deve ter no máximo 2000 caracteres.');
+      }
+      setReasonError(null);
+
+      const updatePayload: UpdateAutomationScriptRequest = { ...payload, reason };
       update.mutate(
         {
           id: editId,
@@ -539,6 +559,29 @@ function ScriptForm({ editId, initial }: { editId: string | null; initial: Scrip
               </div>
             )}
           </Card>
+
+          {editId && (
+            <div ref={reasonContainerRef}>
+              <Card>
+                <CardHeader
+                  title="Registro de auditoria"
+                  subtitle="Documente o motivo desta alteração para histórico e rastreabilidade."
+                />
+                <TextArea
+                  label="Motivo da alteração *"
+                  rows={2}
+                  value={form.reason}
+                  error={reasonError ?? undefined}
+                  onChange={(event) => {
+                    set('reason', event.target.value);
+                    if (reasonError) setReasonError(null);
+                  }}
+                  placeholder="Descreva o que foi alterado e por quê (ex.: corrigido parsing de ID do AnyDesk)"
+                  hint="Obrigatório na edição — fica registrado na trilha de auditoria do script."
+                />
+              </Card>
+            </div>
+          )}
         </div>
 
         <div className="xl:sticky xl:top-6 xl:self-start">

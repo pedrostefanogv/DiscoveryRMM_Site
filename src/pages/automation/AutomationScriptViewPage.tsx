@@ -1,7 +1,6 @@
 import { formatDateTime } from '@/utils/format';
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import toast from "react-hot-toast";
 import {
   Badge,
   Button,
@@ -19,7 +18,6 @@ import {
 import {
   getCustomFieldRuntimeAccessModeLabel,
   getCustomFieldScopeLabel,
-  type AutomationScriptConsume,
   type ScriptExecutionHistoryItem,
 } from "@/api";
 import { useAuthorization } from "@/auth/authorization";
@@ -31,7 +29,6 @@ import { useCustomFieldsBoundToExecution } from "@/hooks";
 import {
   useAutomationScript,
   useAutomationScriptExecutions,
-  useConsumeAutomationScript,
 } from "@/hooks/useAutomation";
 import { ScriptParametersEditor } from "./components/ScriptParametersEditor";
 import { ScriptTestRunnerPanel } from "./components/ScriptTestRunnerPanel";
@@ -56,10 +53,8 @@ export default function AutomationScriptViewPage() {
   const { canCreateAutomation, canEditAutomation, canExecuteAutomation } = useAuthorization();
   const clients = useClients();
   const script = useAutomationScript(id ?? "");
-  const consumeMutation = useConsumeAutomationScript();
 
   const [activeTab, setActiveTab] = useState<ScriptViewTab>("overview");
-  const [consumedPayload, setConsumedPayload] = useState<AutomationScriptConsume | null>(null);
   const [testModalOpen, setTestModalOpen] = useState(false);
   const [expandedExec, setExpandedExec] = useState<ScriptExecutionHistoryItem | null>(null);
 
@@ -89,7 +84,6 @@ export default function AutomationScriptViewPage() {
     setExecStatus("");
     setExecSearchInput("");
     setExecSearchDebounced("");
-    setConsumedPayload(null);
   }, [id]);
 
   const execCursor = execCursors[execPage - 1];
@@ -140,22 +134,6 @@ export default function AutomationScriptViewPage() {
 
   const clientLabel = (clientId: string | null | undefined) =>
     clientId ? clients.data?.find((c) => c.id === clientId)?.name ?? clientId : "Global";
-
-  const handleConsume = async () => {
-    if (!id) return;
-    try {
-      const data = await consumeMutation.mutateAsync(id);
-      setConsumedPayload(data);
-      const hash = (data.contentHashSha256 ?? "").slice(0, 10);
-      toast.success(
-        hash
-          ? `Consumo registrado na auditoria (hash ${hash}...)`
-          : "Consumo registrado na auditoria",
-      );
-    } catch {
-      toast.error("Falha ao registrar o consumo do script");
-    }
-  };
 
   if (script.isLoading) {
     return <Loading message="Carregando script..." />;
@@ -265,7 +243,7 @@ export default function AutomationScriptViewPage() {
               icon: "tune",
               badge: detectedCount > 0 ? detectedCount : undefined,
             },
-            { id: "audit", label: "Auditoria & Consumo", icon: "history" },
+            { id: "audit", label: "Auditoria", icon: "history" },
           ] as const
         ).map((tab) => (
           <button
@@ -276,7 +254,7 @@ export default function AutomationScriptViewPage() {
             onClick={() => setActiveTab(tab.id)}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
               activeTab === tab.id
-                ? "border-primary/40 bg-primary/15 text-primary-100"
+                ? "border-primary/40 bg-primary/15 text-primary"
                 : "border-transparent text-muted hover:bg-surface-hover hover:text-foreground"
             }`}
           >
@@ -558,66 +536,13 @@ export default function AutomationScriptViewPage() {
       )}
 
       {activeTab === "audit" && (
-        <div className="space-y-6">
-          <Card>
-            <CardHeader
-              title="Payload de consumo"
-              subtitle="O que o agente recebe quando consome este script."
-            />
-            <div className="space-y-2 rounded-lg border border-border bg-surface-light p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium text-foreground">Conteúdo + hash SHA-256</p>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  loading={consumeMutation.isPending}
-                  disabled={!detail.isActive}
-                  title={
-                    detail.isActive
-                      ? undefined
-                      : 'Script inativo: reative para poder gerar o payload de consumo'
-                  }
-                  onClick={handleConsume}
-                >
-                  Registrar consumo
-                </Button>
-              </div>
-              <p className="text-xs text-muted">
-                "Consumir" monta o payload que o agente recebe (conteúdo + hash SHA-256) e grava um
-                evento <strong>Consumido</strong> na auditoria. Abrir esta consulta não gera auditoria;
-                somente o botão ao lado gera.
-              </p>
-              {!detail.isActive && (
-                <p className="text-xs text-warning">
-                  Script inativo: a API só gera payload de consumo para scripts ativos. Reative na
-                  edição para consumir.
-                </p>
-              )}
-              {consumedPayload && (
-                <pre className="max-h-48 overflow-auto rounded border border-border bg-background/40 p-2 text-xs text-foreground">
-                  {JSON.stringify(
-                    {
-                      scriptId: consumedPayload.scriptId,
-                      name: consumedPayload.name,
-                      version: consumedPayload.version,
-                      contentHashSha256: consumedPayload.contentHashSha256,
-                    },
-                    null,
-                    2,
-                  )}
-                </pre>
-              )}
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader
-              title="Auditoria"
-              subtitle="Cada evento mostra o tipo de mudança, quem alterou e os snapshots antes/depois."
-            />
-            <AutomationScriptAuditTrail scriptId={detail.id} />
-          </Card>
-        </div>
+        <Card>
+          <CardHeader
+            title="Auditoria"
+            subtitle="Histórico de alterações de metadados e código, com autor, motivo e comparativo antes/depois."
+          />
+          <AutomationScriptAuditTrail scriptId={detail.id} />
+        </Card>
       )}
 
       <Modal

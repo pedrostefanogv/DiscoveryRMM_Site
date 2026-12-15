@@ -117,12 +117,16 @@ describe("AutomationScriptFormPage", () => {
       'Write-Output "ok"',
     );
 
+    fireEvent.change(screen.getByLabelText("Motivo da alteração *"), {
+      target: { value: "Ajuste de versão" },
+    });
     fireEvent.click(screen.getByRole("button", { name: /salvar/i }));
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
     const [vars] = updateMutate.mock.calls[0];
     expect(vars.id).toBe("s1");
     expect(vars.data.version).toBe("2.0.0");
+    expect(vars.data.reason).toBe("Ajuste de versão");
     // A API devolve scriptType como NOME ("PowerShell"): o payload precisa voltar
     // como enum numérico, senão o PUT recebe null e responde 400.
     expect(vars.data.scriptType).toBe(0);
@@ -130,10 +134,24 @@ describe("AutomationScriptFormPage", () => {
     expect((screen.getByLabelText("Cliente") as HTMLSelectElement).disabled).toBe(true);
   });
 
+  it("exige motivo da alteração ao salvar edição", () => {
+    renderAt("/automation/scripts/s1/edit");
+
+    fireEvent.click(screen.getByRole("button", { name: /salvar/i }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Informe o motivo da alteração para registrar na auditoria."),
+    ).toBeTruthy();
+  });
+
   it("trata ScriptType desconhecido como Custom em vez de trocar para PowerShell", () => {
     detail.scriptType = "Bash";
     renderAt("/automation/scripts/s1/edit");
 
+    fireEvent.change(screen.getByLabelText("Motivo da alteração *"), {
+      target: { value: "Mantendo script custom" },
+    });
     fireEvent.click(screen.getByRole("button", { name: /salvar/i }));
 
     const [vars] = updateMutate.mock.calls[0];

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  *  - o detalhe renderiza nome, tipo, versão e conteúdo em modo leitura;
  *  - "Editar" leva para a tela dedicada de edição.
  */
-const { detail, mutateAsync } = vi.hoisted(() => ({
+const { detail, auditEntries } = vi.hoisted(() => ({
   detail: {
     id: "s1",
     clientId: "c1",
@@ -24,7 +24,23 @@ const { detail, mutateAsync } = vi.hoisted(() => ({
     contentHashSha256: "abcdef0123456789",
     updatedAt: "2026-01-01T00:00:00Z",
   },
-  mutateAsync: vi.fn(),
+  auditEntries: [
+    {
+      id: "a1",
+      scriptId: "s1",
+      changeType: "Updated",
+      reason: "Ajuste de output",
+      oldValueJson: JSON.stringify({ version: "1.0.0", content: 'Write-Output "old"' }),
+      newValueJson: JSON.stringify({ version: "2.0.0", content: 'Write-Output "ok"' }),
+      changedBy: "user:u1",
+      changedByName: "Pedro Stefano",
+      changedByLogin: "pedro",
+      changedByEmail: "pedro@empresa.com",
+      ipAddress: "127.0.0.1",
+      correlationId: "corr-1",
+      changedAt: "2026-01-02T00:00:00Z",
+    },
+  ],
 }));
 
 vi.mock("@/auth/authorization", () => ({
@@ -59,8 +75,7 @@ vi.mock("@/hooks/useCustomFields", () => ({
 
 vi.mock("@/hooks/useAutomation", () => ({
   useAutomationScript: () => ({ data: detail, isLoading: false, isError: false, refetch: vi.fn() }),
-  useConsumeAutomationScript: () => ({ mutateAsync, isPending: false }),
-  useAutomationScriptAudit: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
+  useAutomationScriptAudit: () => ({ data: auditEntries, isLoading: false, isError: false, refetch: vi.fn() }),
   useAutomationScriptExecutions: () => ({
     data: { items: [], returnedItems: 0, cursor: null, nextCursor: null, hasMore: false, limit: 10 },
     isLoading: false,
@@ -111,31 +126,14 @@ describe("AutomationScriptViewPage", () => {
     expect(await screen.findByText("editor de script")).toBeTruthy();
   });
 
-  it("não permite consumir script inativo na aba Auditoria & Consumo", () => {
-    detail.isActive = false;
-    try {
-      renderAt("/automation/scripts/s1");
-      fireEvent.click(screen.getByRole("tab", { name: /Auditoria & Consumo/i }));
-
-      expect(
-        (screen.getByRole("button", { name: /registrar consumo/i }) as HTMLButtonElement).disabled,
-      ).toBe(true);
-      expect(screen.getByText(/Script inativo: a API só gera payload de consumo/)).toBeTruthy();
-    } finally {
-      detail.isActive = true;
-    }
-  });
-
-  it("registra o consumo e exibe o payload sem depender do hash", async () => {
-    // Hash ausente: o consumo deve continuar sendo reportado como sucesso.
-    mutateAsync.mockResolvedValueOnce({ ...detail, scriptId: detail.id, contentHashSha256: "" });
+  it("exibe a aba Auditoria com autor enriquecido e sem Registrar consumo", () => {
     renderAt("/automation/scripts/s1");
-    fireEvent.click(screen.getByRole("tab", { name: /Auditoria & Consumo/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Auditoria$/i }));
 
-    fireEvent.click(screen.getByRole("button", { name: /registrar consumo/i }));
-
-    expect(await screen.findByText(/"scriptId": "s1"/)).toBeTruthy();
-    expect(mutateAsync).toHaveBeenCalledWith("s1");
+    expect(screen.queryByRole("button", { name: /registrar consumo/i })).toBeNull();
+    expect(screen.getByText("Pedro Stefano")).toBeTruthy();
+    expect(screen.getByText(/Ajuste de output/)).toBeTruthy();
+    expect(screen.getByText("Versão: 1.0.0 → 2.0.0")).toBeTruthy();
   });
 
   it("exibe campos detectados no código na aba Campos customizados", () => {
