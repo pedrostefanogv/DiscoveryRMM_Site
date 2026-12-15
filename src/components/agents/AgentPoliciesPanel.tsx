@@ -1,20 +1,27 @@
 import { formatDateTime } from '@/utils/format';
-import { useMemo, useState, type ReactNode } from 'react';
-import { Icon,
+import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import toast from 'react-hot-toast';
+import {
+  Icon,
   Badge,
   Button,
+  ContextMenu,
   DataTable,
   EmptyState,
   Input,
   Loading,
+  Modal,
   type Column,
+  type ContextMenuItem,
 } from '@/components/ui';
 import {
   AppApprovalScopeType,
+  AppInstallationType,
   AutomationNotificationMode,
   type AgentAutomationPolicyPreview,
   type AgentAutomationTaskPolicy,
 } from '@/api';
+import type { P2pPreloadPackageInput } from '@/api/p2p';
 import {
   actionDisplayLabel,
   describeCron,
@@ -54,6 +61,21 @@ function actionTarget(policy: AgentAutomationTaskPolicy): string {
   return '—';
 }
 
+function copyableTarget(policy: AgentAutomationTaskPolicy): string | null {
+  if (policy.packageId) return policy.packageId;
+  if (policy.commandPayload) return policy.commandPayload;
+  if (policy.script?.name) return `${policy.script.name} v${policy.script.version}`;
+  if (policy.scriptId) return policy.scriptId;
+  return null;
+}
+
+function normalizeInstallTypeKind(value: unknown): 'winget' | 'custom' {
+  if (value === AppInstallationType.Custom || String(value).toLowerCase() === 'custom') {
+    return 'custom';
+  }
+  return 'winget';
+}
+
 /** Resumo dos gatilhos: o que faz a política rodar no agent. */
 function triggerSummary(policy: AgentAutomationTaskPolicy): string {
   const parts: string[] = [];
@@ -70,7 +92,7 @@ function shortFingerprint(value: string | null | undefined): string {
   return raw.length > 12 ? `${raw.slice(0, 12)}…` : raw || '—';
 }
 
-/** Linha rótulo/valor usada no card de detalhes da política. */
+/** Linha rótulo/valor usada no card/modal de detalhes da política. */
 function DetailItem({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className='min-w-0 rounded-lg border border-border bg-surface-light px-3 py-2'>
@@ -101,12 +123,23 @@ interface AgentPoliciesPanelProps {
   onRefresh: () => void;
   isForcing: boolean;
   onForceSync: () => void;
+  /** Estado online do agente (avisa quando comandos vão para a fila). */
+  agentOnline?: boolean;
+  /** Permissão Automation.Execute — habilita "Executar agora" e "Pré-carga P2P". */
+  canExecute?: boolean;
+  onRunPolicyNow?: (policy: AgentAutomationTaskPolicy) => Promise<void> | void;
+  runningTaskId?: string | null;
+  onPreloadPackages?: (packages: P2pPreloadPackageInput[]) => Promise<void> | void;
+  preloadingKey?: string | null;
+  onOpenPreloadModal?: () => void;
+  onOpenTaskInAutomation?: (taskId: string) => void;
 }
 
 /**
  * Aba "Políticas": mostra exatamente o conjunto de políticas de automação que o
  * agent recebe no policy-sync (escopo global/cliente/site/agente com filtros de
- * tag), para o operador conferir o que se aplica àquela máquina.
+ * tag), permite inspecionar detalhes, disparar execução imediata (run-now) e
+ * gerenciar a pré-carga P2P de instaladores.
  */
 export default function AgentPoliciesPanel({
   canView,
@@ -119,10 +152,24 @@ export default function AgentPoliciesPanel({
   onRefresh,
   isForcing,
   onForceSync,
+  agentOnline = true,
+  canExecute = false,
+  onRunPolicyNow,
+  runningTaskId = null,
+  onPreloadPackages,
+  preloadingKey = null,
+  onOpenPreloadModal,
+  onOpenTaskInAutomation,
 }: AgentPoliciesPanelProps) {
   const [search, setSearch] = useState('');
+  const [menu, setMenu] = useState<{ x: number; y: number; policy: AgentAutomationTaskPolicy } | null>(null);
+  const [detailsPolicy, setDetailsPolicy] = useState<AgentAutomationTaskPolicy | null>(null);
+  const [confirmRunPolicy, setConfirmRunPolicy] = useState<AgentAutomationTaskPolicy | null>(null);
+
   const tasks = useMemo(() => policies?.tasks ?? [], [policies?.tasks]);
   const preload = policies?.preloadPackages ?? [];
+  const cachedArtifacts = policies?.cachedArtifacts ?? [];
+  const executeEnabled = canExecute || canForceSync;
 
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -137,73 +184,176 @@ export default function AgentPoliciesPanel({
     );
   }, [tasks, search]);
 
-  const renderDetails = (policy: AgentAutomationTaskPolicy) => {
+  const openMenu = (event: MouseEvent<HTMLElement>, policy: AgentAutomationTaskPolicy) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ x: event.clientX, y: event.clientY, policy });
+  };
+
+  const handleConfirmRunNow = async () => {
+    if (!confirmRunPolicy || !onRunPolicyNow) return;
+    const target = confirmRunPolicy;
+    await onRunPolicyNow(target);
+    setConfirmRunPolicy(null);
+  };
+
+  const renderDetails = (policy: AgentAutomationTaskPolicy, extended = false) => {
     // Modo efetivo: payload antigo sem notificationMode cai em requiresApproval
     // (Prompt) ou Silent — sem isso um Toast aparecia como "Silencioso".
     const mode = notificationModeFromTask(policy.notificationMode, policy.requiresApproval);
     const isPromptMode = mode === AutomationNotificationMode.Prompt;
     return (
-    <div className='space-y-3'>
-      <div className='flex items-start justify-between gap-3'>
-        <div className='min-w-0'>
-          <p className='truncate text-sm font-semibold text-foreground'>{policy.name}</p>
-          {policy.description ? (
-            <p className='mt-0.5 text-xs text-muted'>{policy.description}</p>
+      <div className='space-y-3'>
+        <div className='flex items-start justify-between gap-3'>
+          <div className='min-w-0'>
+            <p className='truncate text-sm font-semibold text-foreground'>{policy.name}</p>
+            {policy.description ? (
+              <p className='mt-0.5 text-xs text-muted'>{policy.description}</p>
+            ) : null}
+          </div>
+          <Badge color='primary'>{scopeTypeLabel(policy.scopeType)}</Badge>
+        </div>
+
+        <div className='grid gap-2 sm:grid-cols-2'>
+          <DetailItem label='Ação' value={actionDisplayLabel(policy.actionType)} />
+          <DetailItem label='Alvo' value={actionTarget(policy)} />
+          <DetailItem label='Gatilhos' value={triggerSummary(policy)} />
+          <DetailItem label='Notificação' value={notificationModeLabel(mode)} />
+          {isToastNotificationMode(mode) ? (
+            <DetailItem label='Momento do toast' value={toastTimingLabel(policy.toastTiming)} />
           ) : null}
-        </div>
-        <Badge color='primary'>{scopeTypeLabel(policy.scopeType)}</Badge>
-      </div>
-
-      <div className='grid gap-2 sm:grid-cols-2'>
-        <DetailItem label='Ação' value={actionDisplayLabel(policy.actionType)} />
-        <DetailItem label='Alvo' value={actionTarget(policy)} />
-        <DetailItem label='Gatilhos' value={triggerSummary(policy)} />
-        <DetailItem label='Notificação' value={notificationModeLabel(mode)} />
-        {isToastNotificationMode(mode) ? (
-          <DetailItem label='Momento do toast' value={toastTimingLabel(policy.toastTiming)} />
-        ) : null}
-        {isPromptMode ? (
-          <>
-            <DetailItem label='Permite adiar' value={policy.allowDefer ? 'Sim' : 'Não'} />
-            <DetailItem label='Tempo de resposta' value={`${policy.promptTimeoutSeconds}s`} />
-            <DetailItem label='Fecha processos' value={policy.closeProcesses.length > 0 ? policy.closeProcesses.join(', ') : '—'} />
-          </>
-        ) : null}
-        <DetailItem label='Inclui tags' value={policy.includeTags.length > 0 ? policy.includeTags.join(', ') : 'Todas'} />
-        <DetailItem label='Exclui tags' value={policy.excludeTags.length > 0 ? policy.excludeTags.join(', ') : '—'} />
-        <DetailItem label='Atualizada em' value={formatDateTime(policy.lastUpdatedAt)} />
-      </div>
-
-      {policy.script ? (
-        <div className='min-w-0 rounded-lg border border-border bg-surface-light px-3 py-2'>
-          <p className='text-[11px] uppercase tracking-wide text-muted'>Script</p>
-          <p className='mt-0.5 truncate text-sm text-foreground'>
-            {policy.script.name} v{policy.script.version}
-          </p>
-          {policy.script.summary ? (
-            <p className='mt-0.5 text-xs text-muted'>{policy.script.summary}</p>
+          {isPromptMode ? (
+            <>
+              <DetailItem label='Permite adiar' value={policy.allowDefer ? 'Sim' : 'Não'} />
+              <DetailItem label='Tempo de resposta' value={`${policy.promptTimeoutSeconds}s`} />
+              <DetailItem
+                label='Fecha processos'
+                value={policy.closeProcesses.length > 0 ? policy.closeProcesses.join(', ') : '—'}
+              />
+            </>
           ) : null}
+          {extended ? (
+            <>
+              <DetailItem
+                label='Janela de manutenção'
+                value={policy.taskRespectMaintenanceWindow ? 'Respeita janela do agent' : 'Executa fora da janela'}
+              />
+              <DetailItem label='Ordem de execução' value={String(policy.executionOrder ?? 0)} />
+              <DetailItem
+                label='Gravar saída em nota'
+                value={policy.writeOutputToNote ? 'Sim' : 'Não'}
+              />
+            </>
+          ) : null}
+          <DetailItem
+            label='Inclui tags'
+            value={policy.includeTags.length > 0 ? policy.includeTags.join(', ') : 'Todas'}
+          />
+          <DetailItem
+            label='Exclui tags'
+            value={policy.excludeTags.length > 0 ? policy.excludeTags.join(', ') : '—'}
+          />
+          <DetailItem label='Atualizada em' value={formatDateTime(policy.lastUpdatedAt)} />
         </div>
-      ) : null}
 
-      {policy.commandPayload ? (
-        <div className='min-w-0 rounded-lg border border-border bg-surface-light px-3 py-2'>
-          <p className='text-[11px] uppercase tracking-wide text-muted'>Comando</p>
-          <p className='mt-0.5 break-all font-mono text-xs text-muted-foreground'>
-            {policy.commandPayload}
-          </p>
-        </div>
-      ) : null}
-    </div>
+        {policy.script ? (
+          <div className='min-w-0 rounded-lg border border-border bg-surface-light px-3 py-2'>
+            <p className='text-[11px] uppercase tracking-wide text-muted'>Script</p>
+            <p className='mt-0.5 truncate text-sm text-foreground'>
+              {policy.script.name} v{policy.script.version}
+            </p>
+            {policy.script.summary ? (
+              <p className='mt-0.5 text-xs text-muted'>{policy.script.summary}</p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {policy.commandPayload ? (
+          <div className='min-w-0 rounded-lg border border-border bg-surface-light px-3 py-2'>
+            <p className='text-[11px] uppercase tracking-wide text-muted'>Comando</p>
+            <p className='mt-0.5 break-all font-mono text-xs text-muted-foreground'>
+              {policy.commandPayload}
+            </p>
+          </div>
+        ) : null}
+      </div>
     );
   };
+
+  const menuItems: ContextMenuItem[] = useMemo(() => {
+    if (!menu) return [];
+    const policy = menu.policy;
+    const target = copyableTarget(policy);
+    const items: ContextMenuItem[] = [
+      {
+        key: 'details',
+        label: 'Ver detalhes',
+        icon: <Icon name='visibility' className='h-4 w-4' />,
+        onClick: () => setDetailsPolicy(policy),
+      },
+    ];
+
+    if (onRunPolicyNow) {
+      items.push({
+        key: 'run-now',
+        label: 'Executar agora neste agent',
+        icon: <Icon name='play_arrow' className='h-4 w-4' />,
+        disabled: !executeEnabled || runningTaskId === policy.taskId,
+        hint: !executeEnabled ? 'Sem permissão' : !agentOnline ? 'Irá para fila' : undefined,
+        onClick: () => setConfirmRunPolicy(policy),
+      });
+    }
+
+    if (policy.packageId && onPreloadPackages) {
+      items.push({
+        key: 'preload',
+        label: 'Pré-carregar pacote via P2P',
+        icon: <Icon name='download' className='h-4 w-4' />,
+        disabled: !executeEnabled,
+        onClick: () => {
+          void onPreloadPackages([
+            {
+              packageId: policy.packageId!,
+              actionType: String(policy.actionType),
+              installationType: normalizeInstallTypeKind(policy.installationType),
+            },
+          ]);
+        },
+      });
+    }
+
+    if (onOpenTaskInAutomation) {
+      items.push({
+        key: 'open-task',
+        label: 'Abrir política em Automação',
+        icon: <Icon name='open_in_new' className='h-4 w-4' />,
+        separatorBefore: true,
+        onClick: () => onOpenTaskInAutomation(policy.taskId),
+      });
+    }
+
+    if (target) {
+      items.push({
+        key: 'copy-target',
+        label: 'Copiar alvo',
+        icon: <Icon name='content_copy' className='h-4 w-4' />,
+        separatorBefore: !onOpenTaskInAutomation,
+        onClick: () => {
+          void navigator.clipboard?.writeText(target);
+          toast.success('Alvo copiado.');
+        },
+      });
+    }
+
+    return items;
+  }, [menu, onRunPolicyNow, executeEnabled, runningTaskId, agentOnline, onPreloadPackages, onOpenTaskInAutomation]);
 
   const columns: Column<AgentAutomationTaskPolicy>[] = useMemo(
     () => [
       {
         key: 'name',
         header: 'Política',
-        width: '38%',
+        width: '36%',
         render: (policy) => (
           <div className='min-w-0'>
             <p className='truncate font-medium text-foreground' title={policy.name}>
@@ -220,7 +370,7 @@ export default function AgentPoliciesPanel({
       {
         key: 'action',
         header: 'Ação',
-        width: '27%',
+        width: '26%',
         render: (policy) => (
           <div className='min-w-0'>
             <p className='truncate text-foreground'>{actionDisplayLabel(policy.actionType)}</p>
@@ -233,7 +383,7 @@ export default function AgentPoliciesPanel({
       {
         key: 'scope',
         header: 'Escopo',
-        width: '15%',
+        width: '13%',
         className: 'whitespace-nowrap',
         render: (policy) => (
           <Badge color={scopeTypeLabel(policy.scopeType) === 'Agente' ? 'primary' : 'slate'}>
@@ -245,7 +395,7 @@ export default function AgentPoliciesPanel({
         key: 'trigger',
         header: 'Disparo',
         sortValue: (policy) => triggerSummary(policy),
-        width: '20%',
+        width: '19%',
         render: (policy) => {
           const label = triggerSummary(policy);
           return (
@@ -255,11 +405,30 @@ export default function AgentPoliciesPanel({
           );
         },
       },
+      {
+        key: 'actions',
+        header: '',
+        width: '6%',
+        className: 'text-right whitespace-nowrap',
+        render: (policy) => (
+          <button
+            type='button'
+            aria-label={`Ações da política ${policy.name}`}
+            className='inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-foreground'
+            onClick={(event) => openMenu(event, policy)}
+          >
+            <Icon name='more_vert' className='h-4 w-4' />
+          </button>
+        ),
+      },
     ],
     [],
   );
 
   const taskCount = policies?.taskCount ?? tasks.length;
+  const pendingPreload = preload.filter((p) => !p.inLocalCache);
+  const showPreloadSection =
+    canView && (preload.length > 0 || cachedArtifacts.length > 0 || (executeEnabled && Boolean(onOpenPreloadModal)));
 
   return (
     <div>
@@ -297,7 +466,7 @@ export default function AgentPoliciesPanel({
               loading={isForcing}
               title='Pedir ao agent para sincronizar as políticas agora'
             >
-              <Icon name="bolt" className='h-4 w-4' />
+              <Icon name='bolt' className='h-4 w-4' />
               Forçar sincronização
             </Button>
           ) : null}
@@ -308,14 +477,14 @@ export default function AgentPoliciesPanel({
             loading={isRefreshing}
             title='Consultar novamente as políticas aplicáveis a este agente'
           >
-            <Icon name="refresh" className='h-4 w-4' />
+            <Icon name='refresh' className='h-4 w-4' />
             Atualizar
           </Button>
         </div>
       </div>
 
       <p className='mb-3 flex items-start gap-2 rounded-lg border border-border bg-surface-light px-3 py-2 text-xs text-muted'>
-        <Icon name="verified_user" className='mt-0.5 h-3.5 w-3.5 shrink-0' />
+        <Icon name='verified_user' className='mt-0.5 h-3.5 w-3.5 shrink-0' />
         <span>
           Este é o conjunto que o agent recebe no policy-sync (políticas globais, do cliente, do site
           e do próprio agente, já filtradas pelas tags do dispositivo).
@@ -373,7 +542,9 @@ export default function AgentPoliciesPanel({
             columns={columns}
             data={filteredTasks}
             keyExtractor={(policy) => policy.taskId}
-            rowHoverCard={renderDetails}
+            onRowClick={(policy) => setDetailsPolicy(policy)}
+            onRowContextMenu={openMenu}
+            rowHoverCard={(policy) => renderDetails(policy, false)}
             rowHoverDelayMs={1500}
             pageSize={15}
             emptyMessage='Nenhuma política de automação encontrada'
@@ -383,28 +554,229 @@ export default function AgentPoliciesPanel({
         </div>
       )}
 
-      {canView && preload.length > 0 && (
+      {showPreloadSection && (
         <div className='mt-4 rounded-lg border border-border bg-surface-light px-3 py-3'>
-          <p className='flex items-center gap-2 text-sm font-medium text-foreground'>
-            <Icon name="inventory_2" className='h-4 w-4' />
-            Pré-carga P2P ({preload.length})
-          </p>
-          <p className='mt-0.5 text-xs text-muted'>
-            Pacotes que o agent pode baixar antecipadamente por causa destas políticas (sem instalar).
-          </p>
-          <div className='mt-2 flex flex-wrap gap-1.5'>
-            {preload.map((item) => (
-              <Badge key={item.packageId} color='slate'>
-                {item.packageId} · {actionDisplayLabel(item.actionType)}
-              </Badge>
-            ))}
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <div>
+              <p className='flex items-center gap-2 text-sm font-medium text-foreground'>
+                <Icon name='inventory_2' className='h-4 w-4' />
+                Pré-carga P2P ({preload.length})
+              </p>
+              <p className='mt-0.5 text-xs text-muted'>
+                Instaladores que o agent baixa antecipadamente para o cache P2P local (sem instalar)
+                para acelerar futuras execuções de políticas.
+              </p>
+            </div>
+            <div className='flex flex-wrap items-center gap-2'>
+              {executeEnabled && onPreloadPackages && pendingPreload.length > 0 && (
+                <Button
+                  size='sm'
+                  variant='secondary'
+                  loading={preloadingKey === '__all__'}
+                  onClick={() =>
+                    void onPreloadPackages(
+                      pendingPreload.map((item) => ({
+                        packageId: item.packageId,
+                        actionType: String(item.actionType),
+                        installationType: normalizeInstallTypeKind(item.installationType),
+                        version: item.version ?? undefined,
+                      })),
+                    )
+                  }
+                >
+                  <Icon name='download' className='h-4 w-4' />
+                  Pré-carregar pendentes ({pendingPreload.length})
+                </Button>
+              )}
+              {executeEnabled && onOpenPreloadModal && (
+                <Button size='sm' variant='ghost' onClick={onOpenPreloadModal}>
+                  <Icon name='add' className='h-4 w-4' />
+                  Pré-carregar outro app
+                </Button>
+              )}
+            </div>
           </div>
+
+          {preload.length > 0 && (
+            <div className='mt-3 space-y-1.5'>
+              {preload.map((item) => {
+                const instKind = normalizeInstallTypeKind(item.installationType);
+                const busy = preloadingKey === item.packageId || preloadingKey === '__all__';
+                return (
+                  <div
+                    key={item.packageId}
+                    className='flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5'
+                  >
+                    <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                      <span className='truncate font-mono text-xs font-medium text-foreground'>
+                        {item.packageId}
+                      </span>
+                      <Badge color={instKind === 'custom' ? 'primary' : 'slate'}>
+                        {instKind === 'custom' ? 'Custom' : 'Winget'}
+                      </Badge>
+                      <span className='text-xs text-muted'>
+                        {actionDisplayLabel(item.actionType)}
+                      </span>
+                      {item.inLocalCache ? (
+                        <Badge color='success'>Em cache local</Badge>
+                      ) : (item.sitePeerCount ?? 0) > 0 ? (
+                        <Badge color='primary'>Na rede ({item.sitePeerCount} peer(s))</Badge>
+                      ) : (
+                        <Badge color='slate'>Não baixado</Badge>
+                      )}
+                    </div>
+                    {executeEnabled && onPreloadPackages && (
+                      <Button
+                        size='sm'
+                        variant='ghost'
+                        loading={busy}
+                        onClick={() =>
+                          void onPreloadPackages([
+                            {
+                              packageId: item.packageId,
+                              actionType: String(item.actionType),
+                              installationType: instKind,
+                              version: item.version ?? undefined,
+                            },
+                          ])
+                        }
+                      >
+                        <Icon name='download' className='h-3.5 w-3.5' />
+                        {item.inLocalCache ? 'Revalidar' : 'Pré-carregar'}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {cachedArtifacts.length > 0 && (
+            <div className='mt-3 border-t border-border pt-2.5'>
+              <p className='text-[11px] font-medium uppercase tracking-wide text-muted'>
+                Artefatos em cache P2P neste agent ({cachedArtifacts.length})
+              </p>
+              <div className='mt-1.5 flex flex-wrap gap-1.5'>
+                {cachedArtifacts.map((art) => (
+                  <Badge key={art.artifactId} color='success'>
+                    {art.artifactName || art.artifactId}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
+      {menu && (
+        <ContextMenu
+          position={{ x: menu.x, y: menu.y }}
+          items={menuItems}
+          onClose={() => setMenu(null)}
+        />
+      )}
+
+      <Modal
+        open={detailsPolicy !== null}
+        onClose={() => setDetailsPolicy(null)}
+        title='Detalhes da política de automação'
+        maxWidth='max-w-2xl'
+      >
+        {detailsPolicy && (
+          <div className='space-y-4'>
+            {renderDetails(detailsPolicy, true)}
+            <div className='flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3'>
+              {onOpenTaskInAutomation && (
+                <Button
+                  variant='ghost'
+                  size='sm'
+                  onClick={() => {
+                    const taskId = detailsPolicy.taskId;
+                    setDetailsPolicy(null);
+                    onOpenTaskInAutomation(taskId);
+                  }}
+                >
+                  <Icon name='open_in_new' className='h-4 w-4' />
+                  Abrir em Automação
+                </Button>
+              )}
+              {onRunPolicyNow && executeEnabled && (
+                <Button
+                  variant='primary'
+                  size='sm'
+                  loading={runningTaskId === detailsPolicy.taskId}
+                  onClick={() => {
+                    const target = detailsPolicy;
+                    setDetailsPolicy(null);
+                    setConfirmRunPolicy(target);
+                  }}
+                >
+                  <Icon name='play_arrow' className='h-4 w-4' />
+                  Executar agora
+                </Button>
+              )}
+              <Button variant='ghost' size='sm' onClick={() => setDetailsPolicy(null)}>
+                Fechar
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={confirmRunPolicy !== null}
+        onClose={() => {
+          if (!runningTaskId) setConfirmRunPolicy(null);
+        }}
+        title='Executar política agora'
+      >
+        {confirmRunPolicy && (
+          <div className='space-y-4'>
+            <p className='text-sm text-muted'>
+              Deseja disparar a execução imediata desta política neste agente?
+            </p>
+            <div className='rounded-lg border border-border bg-surface-light px-3 py-2.5 text-sm'>
+              <p className='font-semibold text-foreground'>{confirmRunPolicy.name}</p>
+              <p className='mt-1 text-xs text-muted'>
+                {actionDisplayLabel(confirmRunPolicy.actionType)} · {actionTarget(confirmRunPolicy)}
+              </p>
+            </div>
+            {!agentOnline && (
+              <p className='flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning'>
+                <Icon name='schedule' className='mt-0.5 h-4 w-4 shrink-0' />
+                <span>
+                  Este agente está offline no momento. O comando ficará enfileirado e será entregue
+                  automaticamente quando ele reconectar.
+                </span>
+              </p>
+            )}
+            <div className='flex justify-end gap-2'>
+              <Button
+                variant='ghost'
+                size='sm'
+                disabled={Boolean(runningTaskId)}
+                onClick={() => setConfirmRunPolicy(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                variant='primary'
+                size='sm'
+                loading={runningTaskId === confirmRunPolicy.taskId}
+                onClick={() => void handleConfirmRunNow()}
+              >
+                <Icon name='play_arrow' className='h-4 w-4' />
+                Confirmar execução
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <p className='mt-3 flex items-center gap-2 text-xs text-muted'>
-        <Icon name="info" className='h-3.5 w-3.5' />
-        Passe o mouse sobre uma política para ver gatilhos, tags, notificação e script.
+        <Icon name='info' className='h-3.5 w-3.5' />
+        Clique em uma política ou use o botão direito para ver detalhes, executar agora ou
+        pré-carregar o pacote via P2P.
       </p>
     </div>
   );

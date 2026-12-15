@@ -1,6 +1,7 @@
 import { formatDateTime } from '@/utils/format';
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { P2pPreloadModal } from "@/components/p2p/P2pPreloadModal";
 import toast from "react-hot-toast";
 import { Icon,
   Badge,
@@ -147,7 +148,9 @@ export default function AutomationOperationsPage() {
   const urlTaskId = searchParams.get("taskId") ?? "";
   const urlScriptId = searchParams.get("scriptId") ?? "";
   const { hasAnyPermission } = useAuthorization();
+  const navigate = useNavigate();
   const canExecute = hasAnyPermission(AUTOMATION_EXECUTE_PERMISSIONS);
+  const [preloadModalOpen, setPreloadModalOpen] = useState(false);
 
   const [clientId, setClientId] = useState("");
   const [siteId, setSiteId] = useState("");
@@ -829,16 +832,45 @@ export default function AutomationOperationsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <PageHeader title="Operações de Automação" description="Execute tarefas/scripts por agent e acompanhe o histórico." />
-        {agentId && (
-          <Link
-            to={`/agents/${agentId}`}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface-light px-3 py-2 text-sm text-foreground transition-colors hover:bg-surface-hover"
-          >
-            <Icon name="open_in_new" className="h-4 w-4" />
-            Abrir detalhe do agent
-          </Link>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {canExecute && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setPreloadModalOpen(true)}
+              title="Pré-carregar instaladores Winget ou Custom via P2P no parque antes de criar/executar políticas"
+            >
+              <Icon name="download" className="h-4 w-4" />
+              Pré-carga P2P de Parque
+            </Button>
+          )}
+          {agentId && (
+            <Link
+              to={`/agents/${agentId}`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface-light px-3 py-2 text-sm text-foreground transition-colors hover:bg-surface-hover"
+            >
+              <Icon name="open_in_new" className="h-4 w-4" />
+              Abrir detalhe do agent
+            </Link>
+          )}
+        </div>
       </div>
+
+      {canExecute && (
+        <P2pPreloadModal
+          open={preloadModalOpen}
+          onClose={() => setPreloadModalOpen(false)}
+          target={{
+            mode: "scope",
+            defaultClientId: clientId || undefined,
+            defaultSiteId: siteId || undefined,
+          }}
+          onCreatePolicy={() => {
+            setPreloadModalOpen(false);
+            navigate("/automation/tasks");
+          }}
+        />
+      )}
 
       <AutomationSubnav />
 

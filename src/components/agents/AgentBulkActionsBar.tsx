@@ -14,6 +14,7 @@ import NotificationComposerModal, {
 } from '@/components/notifications/NotificationComposerModal';
 import BulkPowerActionModal, { type BulkPowerAction } from './BulkPowerActionModal';
 import { MaintenanceModeModal } from './MaintenanceModeModal';
+import { P2pPreloadModal } from '@/components/p2p/P2pPreloadModal';
 import type { AgentCardAgent } from './AgentCard';
 
 interface AgentBulkActionsBarProps {
@@ -56,6 +57,13 @@ export function AgentBulkActionsBar({
   // caem todos nessa permissão no servidor.
   const canExecute = hasAnyPermission(['Agents.Execute', 'Agents.Edit', 'agents.*', 'admin.*']);
   const canManageMaintenance = hasAnyPermission(['Agents.Edit', 'agents.*', 'admin.*']);
+  const canExecuteAutomation = hasAnyPermission([
+    'Automation.Execute',
+    'automation.execute',
+    'Automation.Edit',
+    'automation.*',
+    'admin.*',
+  ]);
   // "Atualizar agente" NÃO é Agents.*: o force-update é do domínio Deployment
   // (POST /agent-updates/agents/{id}/force-update exige Deployment.Edit). Sem
   // este gate o botão apareceria para quem só pode ler e o fan-out inteiro
@@ -70,6 +78,7 @@ export function AgentBulkActionsBar({
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [powerAction, setPowerAction] = useState<BulkPowerAction | null>(null);
   const [maintenanceMode, setMaintenanceMode] = useState<'enable' | 'disable' | null>(null);
+  const [preloadOpen, setPreloadOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   // Uma única passada separa online/offline: os dois conjuntos são usados
@@ -293,6 +302,18 @@ export function AgentBulkActionsBar({
           <Icon name="inventory_2" className="h-4 w-4" /> Atualizar inventário
         </Button>
 
+        {canExecuteAutomation && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setPreloadOpen(true)}
+            disabled={busyAction !== null}
+            title="Pré-carregar instaladores via P2P nos agentes selecionados"
+          >
+            <Icon name="download" className="h-4 w-4" /> Pré-carga P2P
+          </Button>
+        )}
+
         <Button size="sm" variant="ghost" onClick={onClear} disabled={busyAction !== null}>
           <Icon name="close" className="h-4 w-4" /> Limpar seleção
         </Button>
@@ -330,6 +351,17 @@ export function AgentBulkActionsBar({
         target={{ scope: 'bulk', ids: agents.map((a) => a.id), label: `${agents.length} agente(s) selecionado(s)` }}
         onClose={() => setMaintenanceMode(null)}
         onSuccess={onClear}
+      />
+
+      <P2pPreloadModal
+        open={preloadOpen}
+        onClose={() => setPreloadOpen(false)}
+        target={{
+          mode: 'agents',
+          agentIds: agents.map((a) => a.id),
+          label: `${agents.length} agente(s) selecionado(s)`,
+        }}
+        onDispatched={onClear}
       />
     </>
   );

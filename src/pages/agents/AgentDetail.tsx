@@ -36,6 +36,7 @@ import { AgentAutostartTab } from '@/components/agents/AgentAutostartTab';
 import { AgentNetworkTab } from '@/components/agents/AgentNetworkTab';
 import { AgentSoftwareTab } from '@/components/agents/AgentSoftwareTab';
 import AgentPoliciesPanel from '@/components/agents/AgentPoliciesPanel';
+import { P2pPreloadModal } from '@/components/p2p/P2pPreloadModal';
 import AgentSensorsPanel from '@/components/agents/AgentSensorsPanel';
 import { AgentPinnedSensorsCard } from '@/components/agents/AgentPinnedSensorsCard';
 import { AgentWindowsUpdatesPanel } from '@/components/agents/AgentWindowsUpdatesPanel';
@@ -66,7 +67,13 @@ import { openAgentSupportChatWindow } from './agentSupportChatLauncher';
 import { openRemoteSessionPopup } from './remoteSessionLauncher';
 import { useAuthorization } from '@/auth/authorization';
 import { useSendAgentNotification } from '@/hooks/useAgentAlerts';
-import { useAgentAutomationPolicies, useForceAutomationSync } from '@/hooks/useAutomation';
+import {
+  useAgentAutomationPolicies,
+  useForceAutomationSync,
+  useRunAutomationTaskNow,
+} from '@/hooks/useAutomation';
+import { p2pApi, type P2pPreloadPackageInput } from '@/api/p2p';
+import type { AgentAutomationTaskPolicy } from '@/api';
 import {
   useAgentSensors,
   useCreateSensor,
@@ -332,6 +339,11 @@ export default function AgentDetail() {
     canViewAutomation && activeDataTab === 'policies',
   );
   const forcePolicySync = useForceAutomationSync();
+  const runTaskNow = useRunAutomationTaskNow();
+  const agentOnlineRef = useRef(false);
+  const [runningPolicyTaskId, setRunningPolicyTaskId] = useState<string | null>(null);
+  const [preloadingKey, setPreloadingKey] = useState<string | null>(null);
+  const [preloadModalOpen, setPreloadModalOpen] = useState(false);
   // Força o agent a re-sincronizar as políticas agora (aba "Políticas"), útil
   // quando o badge indica agent desatualizado e não se quer esperar o check-in.
   // ATENÇÃO: este useCallback precisa ficar ACIMA dos early returns de
@@ -359,6 +371,56 @@ export default function AgentDetail() {
       toast.error(msg);
     }
   }, [id, forcePolicySync, agentPolicies]);
+
+  const handleRunPolicyNow = useCallback(
+    async (policy: AgentAutomationTaskPolicy) => {
+      if (!id) return;
+      setRunningPolicyTaskId(policy.taskId);
+      try {
+        await runTaskNow.mutateAsync({
+          agentId: id,
+          taskId: policy.taskId,
+          correlationId: buildCorrelationId('policy-run-now'),
+        });
+        toast.success(
+          agentOnlineRef.current
+            ? `Política "${policy.name}" enviada para execução.`
+            : `Política "${policy.name}" enfileirada para quando o agente reconectar.`,
+        );
+      } catch (error) {
+        const msg = error instanceof ApiError
+          ? error.message
+          : 'Falha ao executar política.';
+        toast.error(msg);
+      } finally {
+        setRunningPolicyTaskId(null);
+      }
+    },
+    [id, runTaskNow],
+  );
+
+  const handlePreloadPackages = useCallback(
+    async (packages: P2pPreloadPackageInput[]) => {
+      if (!id || packages.length === 0) return;
+      setPreloadingKey(packages.length === 1 ? packages[0].packageId : '__all__');
+      try {
+        await p2pApi.preloadAgent(id, { action: 'preload', packages });
+        toast.success(
+          packages.length === 1
+            ? `Pré-carga P2P de "${packages[0].packageId}" solicitada ao agente.`
+            : `Pré-carga P2P de ${packages.length} pacote(s) solicitada ao agente.`,
+        );
+      } catch (error) {
+        const msg = error instanceof ApiError
+          ? error.message
+          : 'Falha ao solicitar pré-carga P2P.';
+        toast.error(msg);
+      } finally {
+        setPreloadingKey(null);
+      }
+    },
+    [id],
+  );
 
   // ── Sensores (aba "Sensores") ─────────────────────────────────────────────
   // Mesma armadilha do bloco acima: todos os hooks ficam ACIMA dos early returns
@@ -709,6 +771,7 @@ export default function AgentDetail() {
   if (agent.isError || !a || !aWithHeartbeat) return <ErrorDisplay onRetry={() => agent.refetch()} />;
 
   const isOnlineNow = isAgentOnlineNow(aWithHeartbeat, now);
+  agentOnlineRef.current = isOnlineNow;
   // Nome usado na confirmação destrutiva (mover para a lixeira de um agente
   // online também dispara a desinstalação remota).
   const deleteConfirmName = a.displayName ?? a.hostname;
@@ -2342,6 +2405,8 @@ export default function AgentDetail() {
                 <AgentPoliciesPanel
                   canView={canViewAutomation}
                   canForceSync={canExecuteAutomation}
+                  canExecute={canExecuteAutomation}
+                  agentOnline={isOnlineNow}
                   policies={agentPolicies.data}
                   isLoading={agentPolicies.isLoading}
                   isError={Boolean(agentPolicies.isError)}
@@ -2350,7 +2415,27 @@ export default function AgentDetail() {
                   onRefresh={() => void agentPolicies.refetch()}
                   isForcing={forcePolicySync.isPending}
                   onForceSync={() => void handleForcePolicySync()}
+                  onRunPolicyNow={handleRunPolicyNow}
+                  runningTaskId={runningPolicyTaskId}
+                  onPreloadPackages={handlePreloadPackages}
+                  preloadingKey={preloadingKey}
+                  onOpenPreloadModal={() => setPreloadModalOpen(true)}
+                  onOpenTaskInAutomation={(taskId) =>
+                    navigate(`/automation/tasks?taskId=${encodeURIComponent(taskId)}`)
+                  }
                 />
+                {id && (
+                  <P2pPreloadModal
+                    open={preloadModalOpen}
+                    onClose={() => setPreloadModalOpen(false)}
+                    target={{ mode: 'agent', agentId: id, agentName: a.displayName ?? a.hostname }}
+                    onDispatched={() => void agentPolicies.refetch()}
+                    onCreatePolicy={() => {
+                      setPreloadModalOpen(false);
+                      navigate('/automation/tasks');
+                    }}
+                  />
+                )}
               </div>
             )}
 

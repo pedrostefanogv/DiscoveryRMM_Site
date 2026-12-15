@@ -1,4 +1,5 @@
 import { api, type ApiRequestInit } from "./client";
+import type { AutomationScopeDispatchResult } from "./types";
 
 export type P2PScope = "global" | "tenant" | "site" | "agent";
 
@@ -119,7 +120,49 @@ function withoutAgentId<T extends { agentId?: unknown }>(
   return rest;
 }
 
+export interface P2pPreloadPackageInput {
+  packageId: string;
+  actionType?: string;
+  installationType?: "winget" | "custom";
+  version?: string | null;
+  force?: boolean;
+}
+
+export interface P2pPreloadRequest {
+  action?: "preload" | "cancel";
+  packages: P2pPreloadPackageInput[];
+}
+
+export interface P2pPreloadScopeRequest extends P2pPreloadRequest {
+  clientId?: string | null;
+  siteId?: string | null;
+  agentIds?: string[];
+  includeTags?: string[];
+  excludeTags?: string[];
+}
+
+export interface P2pPreloadAgentStatusItem {
+  agentId: string;
+  hostname: string;
+  isOnline: boolean;
+  cached: boolean;
+  lastSeenAt?: string | null;
+}
+
+export interface P2pPreloadStatusResponse {
+  packageId: string;
+  installationType: "winget" | "custom" | string;
+  version?: string | null;
+  artifactKey: string;
+  totalAgents: number;
+  cachedCount: number;
+  pendingCount: number;
+  agents: P2pPreloadAgentStatusItem[];
+}
+
 const BASE = "/api/v1/ops/p2p";
+const AGENTS_BASE = "/api/v1/agents";
+const OPS_BASE = "/api/v1/automation/operations";
 
 export const p2pApi = {
   getOverview: (params: P2POverviewParams, init?: ApiRequestInit) =>
@@ -146,4 +189,26 @@ export const p2pApi = {
       `${BASE}/seed-plan`,
       withoutAgentId(params) as unknown as Record<string, unknown>,
     ),
+
+  preloadAgent: (agentId: string, request: P2pPreloadRequest) =>
+    api.post<{ preload: string }>(`${AGENTS_BASE}/${agentId}/p2p/preload`, request),
+
+  preloadForClient: (clientId: string, request: P2pPreloadScopeRequest) =>
+    api.post<AutomationScopeDispatchResult>(`${OPS_BASE}/clients/${clientId}/p2p/preload`, request),
+
+  preloadForSite: (clientId: string, siteId: string, request: P2pPreloadScopeRequest) =>
+    api.post<AutomationScopeDispatchResult>(`${OPS_BASE}/clients/${clientId}/sites/${siteId}/p2p/preload`, request),
+
+  preloadFleet: (request: P2pPreloadScopeRequest) =>
+    api.post<AutomationScopeDispatchResult>(`${OPS_BASE}/p2p/preload`, request),
+
+  getPreloadStatus: (params: {
+    packageId: string;
+    installationType?: "winget" | "custom";
+    version?: string | null;
+    scope?: string;
+    tenantId?: string;
+    siteId?: string;
+    agentIds?: string[];
+  }) => api.get<P2pPreloadStatusResponse>(`${BASE}/preload-status`, params as unknown as Record<string, unknown>),
 };

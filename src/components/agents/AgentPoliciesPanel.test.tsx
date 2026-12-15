@@ -156,10 +156,51 @@ describe('AgentPoliciesPanel', () => {
   it('lista os pacotes de pré-carga P2P quando existem', () => {
     renderPanel({
       policies: preview({
-        preloadPackages: [{ packageId: 'Google.Chrome', actionType: 'InstallPackage' }],
+        preloadPackages: [
+          { packageId: 'Google.Chrome', actionType: 'InstallPackage', inLocalCache: false, sitePeerCount: 2 },
+        ],
       }),
     });
 
     expect(screen.getByText(/Pré-carga P2P/)).toBeTruthy();
+    expect(screen.getByText('Na rede (2 peer(s))')).toBeTruthy();
+  });
+
+  it('abre menu de contexto com botão direito e dispara "Executar agora"', async () => {
+    const onRunPolicyNow = vi.fn().mockResolvedValue(undefined);
+    const onPreloadPackages = vi.fn().mockResolvedValue(undefined);
+    renderPanel({
+      canExecute: true,
+      agentOnline: false,
+      onRunPolicyNow,
+      onPreloadPackages,
+    });
+
+    const row = screen.getByText('Instalar Chrome').closest('tr')!;
+    fireEvent.contextMenu(row, { clientX: 100, clientY: 120 });
+
+    expect(screen.getByText('Ver detalhes')).toBeTruthy();
+    expect(screen.getByText('Executar agora neste agent')).toBeTruthy();
+    expect(screen.getByText('Pré-carregar pacote via P2P')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('Executar agora neste agent'));
+
+    expect(screen.getByText(/Este agente está offline no momento/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar execução/ }));
+    expect(onRunPolicyNow).toHaveBeenCalledTimes(1);
+    expect(onRunPolicyNow.mock.calls[0][0].taskId).toBe('t1');
+  });
+
+  it('abre modal de detalhes ao clicar na linha', () => {
+    renderPanel({
+      canExecute: true,
+      onRunPolicyNow: vi.fn(),
+    });
+
+    const row = screen.getByText('Instalar Chrome').closest('tr')!;
+    fireEvent.click(row);
+
+    expect(screen.getByText('Detalhes da política de automação')).toBeTruthy();
+    expect(screen.getByText('Janela de manutenção')).toBeTruthy();
   });
 });
