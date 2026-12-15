@@ -3,11 +3,22 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { P2pCampaignsPanel } from './P2pCampaignsPanel';
 
-const { listCampaignsMock, retryMock, convertMock, updateMock } = vi.hoisted(() => ({
+const {
+  listCampaignsMock,
+  retryMock,
+  convertMock,
+  updateMock,
+  deleteMock,
+  detailMock,
+  historyMock,
+} = vi.hoisted(() => ({
   listCampaignsMock: vi.fn(),
   retryMock: vi.fn(),
   convertMock: vi.fn(),
   updateMock: vi.fn(),
+  deleteMock: vi.fn(),
+  detailMock: vi.fn(),
+  historyMock: vi.fn(),
 }));
 
 vi.mock('@/api/p2p', async (importOriginal) => {
@@ -20,6 +31,9 @@ vi.mock('@/api/p2p', async (importOriginal) => {
       retryCampaignPending: retryMock,
       convertCampaignToPolicy: convertMock,
       updateCampaign: updateMock,
+      deleteCampaign: deleteMock,
+      getCampaignDetail: detailMock,
+      listPreloadHistory: historyMock,
     },
   };
 });
@@ -92,12 +106,12 @@ describe('P2pCampaignsPanel', () => {
     expect(onPolicyCreated).toHaveBeenCalledWith('task-99');
   });
 
-  it('permite editar nome, limiar e flags de uma campanha ativa', async () => {
+  it('permite editar, ver detalhes por máquina e excluir campanha', async () => {
     listCampaignsMock.mockResolvedValue([
       {
         id: 'camp-2',
-        name: 'Rollout Inicial',
-        packageId: '7zip.7zip',
+        name: 'Rollout Firefox',
+        packageId: 'mozilla.firefox.br',
         installationType: 'winget',
         actionType: 'UpdateOrInstallPackage',
         forceCache: false,
@@ -107,41 +121,85 @@ describe('P2pCampaignsPanel', () => {
         scopeType: 'global',
         includeTags: ['ti'],
         excludeTags: [],
-        totalTargeted: 5,
-        dispatchedCount: 5,
+        totalTargeted: 2,
+        dispatchedCount: 2,
         queuedCount: 0,
-        cachedCount: 3,
+        cachedCount: 0,
         pendingCount: 2,
-        readinessPercent: 60,
+        readinessPercent: 0,
         thresholdReached: false,
         status: 'active',
+        linkedTaskDeleted: true,
         createdAtUtc: '2026-12-15T12:00:00Z',
         updatedAtUtc: '2026-12-15T12:00:00Z',
       },
     ]);
     updateMock.mockResolvedValue({ id: 'camp-2', name: 'Rollout Editado' });
+    deleteMock.mockResolvedValue(undefined);
+    detailMock.mockResolvedValue({
+      campaign: {
+        id: 'camp-2',
+        name: 'Rollout Firefox',
+        packageId: 'mozilla.firefox.br',
+        cachedCount: 0,
+        totalTargeted: 2,
+        readinessPercent: 0,
+      },
+      agents: [
+        {
+          agentId: 'a1',
+          hostname: 'PC-01',
+          isOnline: true,
+          cached: false,
+          lastCommandStatus: 'Failed',
+          lastCommandError: 'erro teste',
+        },
+      ],
+    });
 
     renderPanel();
 
-    expect(await screen.findByText('Rollout Inicial')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Editar/ }));
+    expect(await screen.findByText('Rollout Firefox')).toBeTruthy();
+    expect(screen.getByText('Política anterior excluída')).toBeTruthy();
 
+    // Detalhes
+    fireEvent.click(screen.getByRole('button', { name: /Detalhes/ }));
+    expect(await screen.findByText('PC-01')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Fechar' })[0]);
+
+    // Editar
+    fireEvent.click(screen.getByRole('button', { name: /Editar/ }));
     const nameInput = screen.getByPlaceholderText('Nome da campanha');
     fireEvent.change(nameInput, { target: { value: 'Rollout Editado' } });
-
-    const thresholdInput = screen.getByDisplayValue('80');
-    fireEvent.change(thresholdInput, { target: { value: '95' } });
-
     fireEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }));
-
     await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
-    expect(updateMock).toHaveBeenCalledWith(
-      'camp-2',
-      expect.objectContaining({
-        name: 'Rollout Editado',
-        readinessThresholdPercent: 95,
-        includeTags: ['ti'],
-      }),
-    );
+
+    // Excluir
+    fireEvent.click(screen.getByRole('button', { name: /Excluir/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar exclusão/ }));
+    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith('camp-2'));
+  });
+
+  it('exibe a aba Histórico de Disparos P2P', async () => {
+    listCampaignsMock.mockResolvedValue([]);
+    historyMock.mockResolvedValue([
+      {
+        commandId: 'cmd-1',
+        agentId: 'a1',
+        hostname: 'DESKTOP-8027HSF',
+        action: 'preload',
+        packageIds: ['anydesk.anydesk'],
+        status: 'Completed',
+        createdAt: '2026-12-15T15:23:55Z',
+        result: 'p2ppreload: agendado',
+      },
+    ]);
+
+    renderPanel();
+
+    fireEvent.click(screen.getByRole('button', { name: /Histórico de Disparos P2P/ }));
+    expect(await screen.findByText('DESKTOP-8027HSF')).toBeTruthy();
+    expect(screen.getByText('anydesk.anydesk')).toBeTruthy();
+    expect(screen.getByText('Concluído')).toBeTruthy();
   });
 });

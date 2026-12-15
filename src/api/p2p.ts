@@ -188,6 +188,37 @@ export interface P2pPreloadCampaign {
   createdAtUtc: string;
   lastDispatchedAtUtc?: string | null;
   updatedAtUtc: string;
+  linkedTaskDeleted?: boolean;
+}
+
+export interface P2pPreloadCampaignAgentDetail {
+  agentId: string;
+  hostname: string;
+  isOnline: boolean;
+  cached: boolean;
+  cachedLastSeenAt?: string | null;
+  lastCommandStatus?: string | null;
+  lastCommandAt?: string | null;
+  lastCommandOutput?: string | null;
+  lastCommandError?: string | null;
+}
+
+export interface P2pPreloadCampaignDetail {
+  campaign: P2pPreloadCampaign;
+  agents: P2pPreloadCampaignAgentDetail[];
+}
+
+export interface P2pPreloadHistoryItem {
+  commandId: string;
+  agentId: string;
+  hostname: string;
+  action: string;
+  packageIds: string[];
+  status: string;
+  createdAt: string;
+  completedAt?: string | null;
+  result?: string | null;
+  errorMessage?: string | null;
 }
 
 export interface P2pPreloadAgentStatusItem {
@@ -277,4 +308,16 @@ export const p2pApi = {
 
   updateCampaign: (campaignId: string, body: UpdateP2pPreloadCampaignRequest) =>
     api.put<P2pPreloadCampaign>(`${BASE}/campaigns/${campaignId}`, body),
+
+  getCampaignDetail: (campaignId: string) =>
+    api.get<P2pPreloadCampaignDetail>(`${BASE}/campaigns/${campaignId}`),
+
+  deleteCampaign: (campaignId: string) =>
+    api.del<void>(`${BASE}/campaigns/${campaignId}`),
+
+  listPreloadHistory: (params?: { agentId?: string; limit?: number }) =>
+    api.get<P2pPreloadHistoryItem[]>(
+      `${BASE}/preload-history`,
+      params as unknown as Record<string, unknown> | undefined,
+    ),
 };
