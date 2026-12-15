@@ -203,4 +203,27 @@ describe('AgentPoliciesPanel', () => {
     expect(screen.getByText('Detalhes da política de automação')).toBeTruthy();
     expect(screen.getByText('Janela de manutenção')).toBeTruthy();
   });
+
+  it('permite executar todas ou re-executar apenas políticas que falharam', async () => {
+    const onRunBatchPolicies = vi.fn().mockResolvedValue(undefined);
+    renderPanel({
+      canExecute: true,
+      onRunBatchPolicies,
+      policies: preview({
+        taskCount: 2,
+        tasks: [
+          policy({ taskId: 't1', name: 'Instalar Chrome', lastExecutionStatus: 'Completed' }),
+          policy({ taskId: 't2', name: 'Instalar 7zip', lastExecutionStatus: 'Failed' }),
+        ],
+      }),
+    });
+
+    expect(screen.getByText('Concluída')).toBeTruthy();
+    expect(screen.getByText('Falhou')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Re-executar falhas \(1\)/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar lote/ }));
+
+    expect(onRunBatchPolicies).toHaveBeenCalledWith('failed', ['t2']);
+  });
 });

@@ -73,7 +73,7 @@ import {
   useRunAutomationTaskNow,
 } from '@/hooks/useAutomation';
 import { p2pApi, type P2pPreloadPackageInput } from '@/api/p2p';
-import type { AgentAutomationTaskPolicy } from '@/api';
+import { automationApi, type AgentAutomationTaskPolicy } from '@/api';
 import {
   useAgentSensors,
   useCreateSensor,
@@ -342,6 +342,7 @@ export default function AgentDetail() {
   const runTaskNow = useRunAutomationTaskNow();
   const agentOnlineRef = useRef(false);
   const [runningPolicyTaskId, setRunningPolicyTaskId] = useState<string | null>(null);
+  const [isRunningBatchPolicies, setIsRunningBatchPolicies] = useState(false);
   const [preloadingKey, setPreloadingKey] = useState<string | null>(null);
   const [preloadModalOpen, setPreloadModalOpen] = useState(false);
   // Força o agent a re-sincronizar as políticas agora (aba "Políticas"), útil
@@ -420,6 +421,54 @@ export default function AgentDetail() {
       }
     },
     [id],
+  );
+
+  const handlePinPreloadPackage = useCallback(
+    async (pkg: P2pPreloadPackageInput, pin: boolean) => {
+      if (!id) return;
+      setPreloadingKey(pkg.packageId);
+      try {
+        await p2pApi.preloadAgent(id, {
+          action: pin ? 'pin' : 'unpin',
+          packages: [pkg],
+        });
+        toast.success(
+          pin
+            ? `Artefato "${pkg.packageId}" fixado no cache P2P (sem TTL).`
+            : `Fixação removida de "${pkg.packageId}".`,
+        );
+      } catch (error) {
+        const msg = error instanceof ApiError ? error.message : 'Falha ao atualizar fixação P2P.';
+        toast.error(msg);
+      } finally {
+        setPreloadingKey(null);
+      }
+    },
+    [id],
+  );
+
+  const handleRunBatchPolicies = useCallback(
+    async (mode: 'all' | 'failed', taskIds: string[]) => {
+      if (!id || taskIds.length === 0) return;
+      setIsRunningBatchPolicies(true);
+      try {
+        const res = await automationApi.runTasksBatch(
+          id,
+          { mode, taskIds },
+          buildCorrelationId(`policy-batch-${mode}`),
+        );
+        toast.success(
+          `Lote disparado: ${res.dispatched} de ${res.total} política(s) enviada(s).`,
+        );
+        await agentPolicies.refetch();
+      } catch (error) {
+        const msg = error instanceof ApiError ? error.message : 'Falha ao executar lote de políticas.';
+        toast.error(msg);
+      } finally {
+        setIsRunningBatchPolicies(false);
+      }
+    },
+    [id, agentPolicies],
   );
 
   // ── Sensores (aba "Sensores") ─────────────────────────────────────────────
@@ -2419,6 +2468,9 @@ export default function AgentDetail() {
                   runningTaskId={runningPolicyTaskId}
                   onPreloadPackages={handlePreloadPackages}
                   preloadingKey={preloadingKey}
+                  onPinPreloadPackage={handlePinPreloadPackage}
+                  onRunBatchPolicies={handleRunBatchPolicies}
+                  isRunningBatch={isRunningBatchPolicies}
                   onOpenPreloadModal={() => setPreloadModalOpen(true)}
                   onOpenTaskInAutomation={(taskId) =>
                     navigate(`/automation/tasks?taskId=${encodeURIComponent(taskId)}`)

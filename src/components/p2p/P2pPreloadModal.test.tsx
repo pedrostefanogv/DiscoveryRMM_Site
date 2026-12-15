@@ -100,16 +100,27 @@ describe('P2pPreloadModal', () => {
     const itemCheckbox = await screen.findByLabelText(/ERP Custom/i);
     fireEvent.click(itemCheckbox);
 
+    fireEvent.click(screen.getByLabelText(/Fixar no cache P2P/i));
+    fireEvent.click(screen.getByLabelText(/Respeitar janela de manutenção/i));
+
     const dispatchBtn = screen.getByRole('button', { name: /Disparar pré-carga P2P \(1\)/ });
     fireEvent.click(dispatchBtn);
 
     await waitFor(() => {
       expect(preloadFleetMock).toHaveBeenCalledTimes(1);
     });
+    expect(preloadFleetMock.mock.calls[0][0]).toMatchObject({
+      saveAsCampaign: true,
+      pinArtifact: true,
+      respectMaintenanceWindow: true,
+      readinessThresholdPercent: 80,
+    });
     expect(preloadFleetMock.mock.calls[0][0].packages[0]).toMatchObject({
       packageId: 'erp-custom',
       installationType: 'custom',
       version: '2.0.0',
+      pin: true,
+      respectMaintenanceWindow: true,
     });
     expect(await screen.findByText(/Lote despachado \(5 agente\(s\) no escopo\)/)).toBeTruthy();
   });

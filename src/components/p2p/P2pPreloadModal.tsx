@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
   AppInstallationType,
@@ -56,12 +56,18 @@ export function P2pPreloadModal({
   onDispatched,
   onCreatePolicy,
 }: P2pPreloadModalProps) {
+  const qc = useQueryClient();
   const [tab, setTab] = useState<'custom' | 'winget'>('custom');
   const [search, setSearch] = useState('');
   const [manualWingetId, setManualWingetId] = useState('');
   const [selected, setSelected] = useState<SelectedPkg[]>([]);
   const [actionType, setActionType] = useState('UpdateOrInstallPackage');
   const [forceCache, setForceCache] = useState(false);
+  const [pinArtifact, setPinArtifact] = useState(false);
+  const [respectMaintenanceWindow, setRespectMaintenanceWindow] = useState(false);
+  const [saveAsCampaign, setSaveAsCampaign] = useState(true);
+  const [campaignName, setCampaignName] = useState('');
+  const [readinessThreshold, setReadinessThreshold] = useState('80');
 
   // Escopo (quando target.mode === 'scope')
   const [scopeKind, setScopeKind] = useState<'global' | 'client' | 'site'>('global');
@@ -169,6 +175,8 @@ export function P2pPreloadModal({
         installationType: s.installationType,
         version: s.version ?? undefined,
         force: forceCache,
+        pin: pinArtifact,
+        respectMaintenanceWindow,
       }));
 
       if (target.mode === 'agent') {
@@ -181,11 +189,21 @@ export function P2pPreloadModal({
           action: 'preload',
           agentIds: target.agentIds,
           packages,
+          pinArtifact,
+          respectMaintenanceWindow,
         });
       }
 
       const includeTags = parseTagsCsv(includeTagsRaw);
       const excludeTags = parseTagsCsv(excludeTagsRaw);
+      const thresholdNum = Math.min(100, Math.max(1, Number(readinessThreshold) || 80));
+      const campaignOpts = {
+        saveAsCampaign,
+        campaignName: campaignName.trim() || undefined,
+        readinessThresholdPercent: thresholdNum,
+        pinArtifact,
+        respectMaintenanceWindow,
+      };
 
       if (scopeKind === 'site' && clientId && siteId) {
         return p2pApi.preloadForSite(clientId, siteId, {
@@ -193,6 +211,7 @@ export function P2pPreloadModal({
           packages,
           includeTags,
           excludeTags,
+          ...campaignOpts,
         });
       }
 
@@ -202,6 +221,7 @@ export function P2pPreloadModal({
           packages,
           includeTags,
           excludeTags,
+          ...campaignOpts,
         });
       }
 
@@ -210,6 +230,7 @@ export function P2pPreloadModal({
         packages,
         includeTags,
         excludeTags,
+        ...campaignOpts,
       });
     },
     onSuccess: (res) => {
@@ -224,6 +245,7 @@ export function P2pPreloadModal({
       } else {
         toast.success('Comando de pré-carga P2P enviado para o agente.');
       }
+      void qc.invalidateQueries({ queryKey: ['p2p-preload-campaigns'] });
       onDispatched?.();
     },
     onError: (err) => {
@@ -529,16 +551,76 @@ export function P2pPreloadModal({
               options={ACTION_OPTIONS}
             />
           </div>
-          <label className='flex cursor-pointer items-center gap-2 self-end rounded-lg border border-border bg-surface-light px-3 py-2 text-xs text-foreground'>
-            <input
-              type='checkbox'
-              checked={forceCache}
-              onChange={(e) => setForceCache(e.target.checked)}
-              className='h-4 w-4 rounded border-border'
-            />
-            <span>Forçar cache mesmo se já instalado (formar seed na LAN)</span>
-          </label>
+          <div className='space-y-1.5 self-end'>
+            <label className='flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-light px-3 py-1.5 text-xs text-foreground'>
+              <input
+                type='checkbox'
+                checked={forceCache}
+                onChange={(e) => setForceCache(e.target.checked)}
+                className='h-4 w-4 rounded border-border'
+              />
+              <span>Forçar cache mesmo se já instalado (formar seed)</span>
+            </label>
+            <label className='flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-light px-3 py-1.5 text-xs text-foreground'>
+              <input
+                type='checkbox'
+                checked={pinArtifact}
+                onChange={(e) => setPinArtifact(e.target.checked)}
+                className='h-4 w-4 rounded border-border'
+              />
+              <span>Fixar no cache P2P (ignorar TTL de 20 dias)</span>
+            </label>
+            <label className='flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-light px-3 py-1.5 text-xs text-foreground'>
+              <input
+                type='checkbox'
+                checked={respectMaintenanceWindow}
+                onChange={(e) => setRespectMaintenanceWindow(e.target.checked)}
+                className='h-4 w-4 rounded border-border'
+              />
+              <span>Respeitar janela de manutenção do agente</span>
+            </label>
+          </div>
         </div>
+
+        {target.mode === 'scope' && (
+          <div className='rounded-lg border border-border bg-surface-light p-3 space-y-2'>
+            <label className='flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground'>
+              <input
+                type='checkbox'
+                checked={saveAsCampaign}
+                onChange={(e) => setSaveAsCampaign(e.target.checked)}
+                className='h-4 w-4 rounded border-border'
+              />
+              <span>Salvar como Campanha de Pré-carga (acompanhar prontidão e converter em política depois)</span>
+            </label>
+            {saveAsCampaign && (
+              <div className='grid gap-3 sm:grid-cols-3 pt-1'>
+                <div className='sm:col-span-2'>
+                  <label className='mb-1 block text-xs font-medium text-muted'>
+                    Nome da campanha (opcional)
+                  </label>
+                  <Input
+                    value={campaignName}
+                    onChange={(e) => setCampaignName(e.target.value)}
+                    placeholder='ex.: Rollout ERP Financeiro Q1'
+                  />
+                </div>
+                <div>
+                  <label className='mb-1 block text-xs font-medium text-muted'>
+                    Limiar pronto (%)
+                  </label>
+                  <Input
+                    type='number'
+                    min={1}
+                    max={100}
+                    value={readinessThreshold}
+                    onChange={(e) => setReadinessThreshold(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {dispatchResult && (
           <div className='rounded-lg border border-success/40 bg-success/10 px-3 py-2.5 text-xs'>

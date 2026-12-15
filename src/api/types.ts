@@ -4698,6 +4698,8 @@ export interface AgentAutomationTaskPolicy {
   includeTags: string[];
   excludeTags: string[];
   lastUpdatedAt: string;
+  lastExecutionStatus?: AutomationExecutionStatus | string | number | null;
+  lastExecutionAt?: string | null;
   script?: AgentAutomationScriptRef | null;
 }
 

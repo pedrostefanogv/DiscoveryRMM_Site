@@ -250,6 +250,17 @@ export const automationApi = {
       correlationInit(correlationId),
     ),
 
+  runTasksBatch: (
+    agentId: string,
+    request: { taskIds?: string[]; mode?: 'all' | 'failed' },
+    correlationId?: string,
+  ) =>
+    api.post<{ total: number; dispatched: number; failed: number; errors: string[] }>(
+      `${AGENTS_BASE}/${agentId}/automation/tasks/run-batch`,
+      request,
+      correlationInit(correlationId),
+    ),
+
   runScriptNow: (
     agentId: string,
     scriptId: string,

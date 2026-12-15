@@ -17,6 +17,7 @@ import {
 import {
   AppApprovalScopeType,
   AppInstallationType,
+  AutomationExecutionStatus,
   AutomationNotificationMode,
   type AgentAutomationPolicyPreview,
   type AgentAutomationTaskPolicy,
@@ -76,6 +77,37 @@ function normalizeInstallTypeKind(value: unknown): 'winget' | 'custom' {
   return 'winget';
 }
 
+function isFailedStatus(status: AgentAutomationTaskPolicy['lastExecutionStatus']): boolean {
+  if (status === undefined || status === null) return false;
+  return (
+    status === AutomationExecutionStatus.Failed ||
+    String(status).toLowerCase() === 'failed'
+  );
+}
+
+function lastExecutionMeta(
+  status: AgentAutomationTaskPolicy['lastExecutionStatus'],
+): { label: string; color: 'success' | 'danger' | 'warning' | 'primary' | 'slate' } | null {
+  if (status === undefined || status === null) return null;
+  const s = String(status).toLowerCase();
+  if (status === AutomationExecutionStatus.Completed || s === 'completed') {
+    return { label: 'Concluída', color: 'success' };
+  }
+  if (status === AutomationExecutionStatus.Failed || s === 'failed') {
+    return { label: 'Falhou', color: 'danger' };
+  }
+  if (status === AutomationExecutionStatus.Acknowledged || s === 'acknowledged') {
+    return { label: 'Em andamento', color: 'primary' };
+  }
+  if (status === AutomationExecutionStatus.Dispatched || s === 'dispatched') {
+    return { label: 'Enviada', color: 'warning' };
+  }
+  if (status === AutomationExecutionStatus.Cancelled || s === 'cancelled') {
+    return { label: 'Cancelada', color: 'slate' };
+  }
+  return null;
+}
+
 /** Resumo dos gatilhos: o que faz a política rodar no agent. */
 function triggerSummary(policy: AgentAutomationTaskPolicy): string {
   const parts: string[] = [];
@@ -131,6 +163,9 @@ interface AgentPoliciesPanelProps {
   runningTaskId?: string | null;
   onPreloadPackages?: (packages: P2pPreloadPackageInput[]) => Promise<void> | void;
   preloadingKey?: string | null;
+  onPinPreloadPackage?: (pkg: P2pPreloadPackageInput, pin: boolean) => Promise<void> | void;
+  onRunBatchPolicies?: (mode: 'all' | 'failed', taskIds: string[]) => Promise<void> | void;
+  isRunningBatch?: boolean;
   onOpenPreloadModal?: () => void;
   onOpenTaskInAutomation?: (taskId: string) => void;
 }
@@ -158,6 +193,9 @@ export default function AgentPoliciesPanel({
   runningTaskId = null,
   onPreloadPackages,
   preloadingKey = null,
+  onPinPreloadPackage,
+  onRunBatchPolicies,
+  isRunningBatch = false,
   onOpenPreloadModal,
   onOpenTaskInAutomation,
 }: AgentPoliciesPanelProps) {
@@ -165,8 +203,13 @@ export default function AgentPoliciesPanel({
   const [menu, setMenu] = useState<{ x: number; y: number; policy: AgentAutomationTaskPolicy } | null>(null);
   const [detailsPolicy, setDetailsPolicy] = useState<AgentAutomationTaskPolicy | null>(null);
   const [confirmRunPolicy, setConfirmRunPolicy] = useState<AgentAutomationTaskPolicy | null>(null);
+  const [confirmBatchMode, setConfirmBatchMode] = useState<'all' | 'failed' | null>(null);
 
   const tasks = useMemo(() => policies?.tasks ?? [], [policies?.tasks]);
+  const failedTasks = useMemo(
+    () => tasks.filter((t) => isFailedStatus(t.lastExecutionStatus)),
+    [tasks],
+  );
   const preload = policies?.preloadPackages ?? [];
   const cachedArtifacts = policies?.cachedArtifacts ?? [];
   const executeEnabled = canExecute || canForceSync;
@@ -354,18 +397,26 @@ export default function AgentPoliciesPanel({
         key: 'name',
         header: 'Política',
         width: '36%',
-        render: (policy) => (
-          <div className='min-w-0'>
-            <p className='truncate font-medium text-foreground' title={policy.name}>
-              {policy.name}
-            </p>
-            {policy.description ? (
-              <p className='truncate text-xs text-muted' title={policy.description}>
-                {policy.description}
-              </p>
-            ) : null}
-          </div>
-        ),
+        render: (policy) => {
+          const execMeta = lastExecutionMeta(policy.lastExecutionStatus);
+          return (
+            <div className='min-w-0'>
+              <div className='flex items-center gap-1.5'>
+                <p className='truncate font-medium text-foreground' title={policy.name}>
+                  {policy.name}
+                </p>
+                {execMeta ? (
+                  <Badge color={execMeta.color}>{execMeta.label}</Badge>
+                ) : null}
+              </div>
+              {policy.description ? (
+                <p className='truncate text-xs text-muted' title={policy.description}>
+                  {policy.description}
+                </p>
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         key: 'action',
@@ -448,7 +499,7 @@ export default function AgentPoliciesPanel({
             )}
           </p>
         </div>
-        <div className='flex items-center gap-2'>
+        <div className='flex flex-wrap items-center gap-2'>
           {canView && policies ? (
             policies.upToDate ? (
               <Badge color='success'>Agent atualizado</Badge>
@@ -457,6 +508,30 @@ export default function AgentPoliciesPanel({
                 {policies.lastSyncedPolicyFingerprint ? 'Agent desatualizado' : 'Nunca recebeu'}
               </Badge>
             )
+          ) : null}
+          {executeEnabled && onRunBatchPolicies && failedTasks.length > 0 ? (
+            <Button
+              size='sm'
+              variant='secondary'
+              onClick={() => setConfirmBatchMode('failed')}
+              loading={isRunningBatch}
+              title='Re-executar apenas as políticas cuja última execução falhou neste agente'
+            >
+              <Icon name='refresh' className='h-4 w-4' />
+              Re-executar falhas ({failedTasks.length})
+            </Button>
+          ) : null}
+          {executeEnabled && onRunBatchPolicies && tasks.length > 0 ? (
+            <Button
+              size='sm'
+              variant='secondary'
+              onClick={() => setConfirmBatchMode('all')}
+              loading={isRunningBatch}
+              title='Executar todas as políticas aplicáveis neste agente agora'
+            >
+              <Icon name='play_arrow' className='h-4 w-4' />
+              Executar todas
+            </Button>
           ) : null}
           {canForceSync && policies && !policies.upToDate ? (
             <Button
@@ -625,26 +700,71 @@ export default function AgentPoliciesPanel({
                         <Badge color='slate'>Não baixado</Badge>
                       )}
                     </div>
-                    {executeEnabled && onPreloadPackages && (
-                      <Button
-                        size='sm'
-                        variant='ghost'
-                        loading={busy}
-                        onClick={() =>
-                          void onPreloadPackages([
-                            {
-                              packageId: item.packageId,
-                              actionType: String(item.actionType),
-                              installationType: instKind,
-                              version: item.version ?? undefined,
-                            },
-                          ])
-                        }
-                      >
-                        <Icon name='download' className='h-3.5 w-3.5' />
-                        {item.inLocalCache ? 'Revalidar' : 'Pré-carregar'}
-                      </Button>
-                    )}
+                    <div className='flex items-center gap-1'>
+                      {executeEnabled && onPinPreloadPackage && item.inLocalCache && (
+                        <>
+                          <Button
+                            size='sm'
+                            variant='ghost'
+                            loading={busy}
+                            title='Fixar este instalador no cache P2P (ignorar TTL de 20 dias)'
+                            onClick={() =>
+                              void onPinPreloadPackage(
+                                {
+                                  packageId: item.packageId,
+                                  actionType: String(item.actionType),
+                                  installationType: instKind,
+                                  version: item.version ?? undefined,
+                                },
+                                true,
+                              )
+                            }
+                          >
+                            <Icon name='lock' className='h-3.5 w-3.5' />
+                            Fixar
+                          </Button>
+                          <Button
+                            size='sm'
+                            variant='ghost'
+                            loading={busy}
+                            title='Remover fixação (volta a respeitar o TTL)'
+                            onClick={() =>
+                              void onPinPreloadPackage(
+                                {
+                                  packageId: item.packageId,
+                                  actionType: String(item.actionType),
+                                  installationType: instKind,
+                                  version: item.version ?? undefined,
+                                },
+                                false,
+                              )
+                            }
+                          >
+                            Desfixar
+                          </Button>
+                        </>
+                      )}
+                      {executeEnabled && onPreloadPackages && (
+                        <Button
+                          size='sm'
+                          variant='ghost'
+                          loading={busy}
+                          onClick={() =>
+                            void onPreloadPackages([
+                              {
+                                packageId: item.packageId,
+                                actionType: String(item.actionType),
+                                installationType: instKind,
+                                version: item.version ?? undefined,
+                              },
+                            ])
+                          }
+                        >
+                          <Icon name='download' className='h-3.5 w-3.5' />
+                          {item.inLocalCache ? 'Revalidar' : 'Pré-carregar'}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -767,6 +887,58 @@ export default function AgentPoliciesPanel({
               >
                 <Icon name='play_arrow' className='h-4 w-4' />
                 Confirmar execução
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={confirmBatchMode !== null}
+        onClose={() => {
+          if (!isRunningBatch) setConfirmBatchMode(null);
+        }}
+        title={confirmBatchMode === 'failed' ? 'Re-executar políticas com falha' : 'Executar todas as políticas'}
+      >
+        {confirmBatchMode && (
+          <div className='space-y-4'>
+            <p className='text-sm text-muted'>
+              {confirmBatchMode === 'failed'
+                ? `Serão disparadas ${failedTasks.length} política(s) cuja última execução falhou neste agente.`
+                : `Serão disparadas todas as ${tasks.length} política(s) aplicáveis a este agente.`}
+            </p>
+            {!agentOnline && (
+              <p className='flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning'>
+                <Icon name='schedule' className='mt-0.5 h-4 w-4 shrink-0' />
+                <span>
+                  Este agente está offline. Os comandos ficarão na fila para entrega quando ele
+                  reconectar.
+                </span>
+              </p>
+            )}
+            <div className='flex justify-end gap-2'>
+              <Button
+                variant='ghost'
+                size='sm'
+                disabled={isRunningBatch}
+                onClick={() => setConfirmBatchMode(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                variant='primary'
+                size='sm'
+                loading={isRunningBatch}
+                onClick={() => {
+                  const mode = confirmBatchMode;
+                  const ids = (mode === 'failed' ? failedTasks : tasks).map((t) => t.taskId);
+                  void Promise.resolve(onRunBatchPolicies?.(mode, ids)).finally(() =>
+                    setConfirmBatchMode(null),
+                  );
+                }}
+              >
+                <Icon name='play_arrow' className='h-4 w-4' />
+                Confirmar lote
               </Button>
             </div>
           </div>

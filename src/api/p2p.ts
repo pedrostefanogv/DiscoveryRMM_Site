@@ -1,5 +1,5 @@
 import { api, type ApiRequestInit } from "./client";
-import type { AutomationScopeDispatchResult } from "./types";
+import type { AutomationScopeDispatchResult, AutomationTaskDetail } from "./types";
 
 export type P2PScope = "global" | "tenant" | "site" | "agent";
 
@@ -126,10 +126,12 @@ export interface P2pPreloadPackageInput {
   installationType?: "winget" | "custom";
   version?: string | null;
   force?: boolean;
+  pin?: boolean;
+  respectMaintenanceWindow?: boolean;
 }
 
 export interface P2pPreloadRequest {
-  action?: "preload" | "cancel";
+  action?: "preload" | "cancel" | "pin" | "unpin";
   packages: P2pPreloadPackageInput[];
 }
 
@@ -139,6 +141,42 @@ export interface P2pPreloadScopeRequest extends P2pPreloadRequest {
   agentIds?: string[];
   includeTags?: string[];
   excludeTags?: string[];
+  saveAsCampaign?: boolean;
+  campaignName?: string;
+  readinessThresholdPercent?: number;
+  pinArtifact?: boolean;
+  respectMaintenanceWindow?: boolean;
+}
+
+export interface P2pPreloadCampaign {
+  id: string;
+  name: string;
+  packageId: string;
+  installationType: "winget" | "custom" | string;
+  version?: string | null;
+  actionType?: string | null;
+  forceCache: boolean;
+  pinArtifact: boolean;
+  respectMaintenanceWindow: boolean;
+  readinessThresholdPercent: number;
+  scopeType: string;
+  clientId?: string | null;
+  siteId?: string | null;
+  includeTags: string[];
+  excludeTags: string[];
+  totalTargeted: number;
+  dispatchedCount: number;
+  queuedCount: number;
+  cachedCount: number;
+  pendingCount: number;
+  readinessPercent: number;
+  thresholdReached: boolean;
+  status: "active" | "ready" | "converted" | "cancelled" | string;
+  linkedTaskId?: string | null;
+  createdBy?: string | null;
+  createdAtUtc: string;
+  lastDispatchedAtUtc?: string | null;
+  updatedAtUtc: string;
 }
 
 export interface P2pPreloadAgentStatusItem {
@@ -211,4 +249,18 @@ export const p2pApi = {
     siteId?: string;
     agentIds?: string[];
   }) => api.get<P2pPreloadStatusResponse>(`${BASE}/preload-status`, params as unknown as Record<string, unknown>),
+
+  listCampaigns: (params?: { clientId?: string; siteId?: string; status?: string }) =>
+    api.get<P2pPreloadCampaign[]>(`${BASE}/campaigns`, params as unknown as Record<string, unknown> | undefined),
+
+  retryCampaignPending: (campaignId: string) =>
+    api.post<AutomationScopeDispatchResult>(`${BASE}/campaigns/${campaignId}/retry-pending`),
+
+  cancelCampaign: (campaignId: string) =>
+    api.post<P2pPreloadCampaign>(`${BASE}/campaigns/${campaignId}/cancel`),
+
+  convertCampaignToPolicy: (
+    campaignId: string,
+    body?: { policyName?: string; triggerImmediate?: boolean; triggerOnAgentCheckIn?: boolean },
+  ) => api.post<AutomationTaskDetail>(`${BASE}/campaigns/${campaignId}/convert-to-policy`, body ?? {}),
 };

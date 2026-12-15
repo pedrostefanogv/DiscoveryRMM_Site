@@ -2,6 +2,7 @@ import { formatDateTime } from '@/utils/format';
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { P2pPreloadModal } from "@/components/p2p/P2pPreloadModal";
+import { P2pCampaignsPanel } from "@/components/p2p/P2pCampaignsPanel";
 import toast from "react-hot-toast";
 import { Icon,
   Badge,
@@ -873,6 +874,12 @@ export default function AutomationOperationsPage() {
       )}
 
       <AutomationSubnav />
+
+      <P2pCampaignsPanel
+        canExecute={canExecute}
+        onOpenNewCampaign={() => setPreloadModalOpen(true)}
+        onPolicyCreated={(taskId) => navigate(`/automation/tasks?taskId=${encodeURIComponent(taskId)}`)}
+      />
 
       <Card>
         <CardHeader
