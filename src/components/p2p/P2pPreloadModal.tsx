@@ -246,6 +246,7 @@ export function P2pPreloadModal({
         toast.success('Comando de pré-carga P2P enviado para o agente.');
       }
       void qc.invalidateQueries({ queryKey: ['p2p-preload-campaigns'] });
+      void qc.invalidateQueries({ queryKey: ['p2p-preload-history'] });
       onDispatched?.();
     },
     onError: (err) => {

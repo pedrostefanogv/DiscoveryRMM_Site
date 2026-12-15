@@ -130,6 +130,7 @@ export function P2pCampaignsPanel({
         `Re-envio para pendentes: ${res.dispatched} imediato(s), ${res.queued} na fila.`,
       );
       void qc.invalidateQueries({ queryKey: ['p2p-preload-campaigns'] });
+      void qc.invalidateQueries({ queryKey: ['p2p-preload-campaign-detail'] });
       void qc.invalidateQueries({ queryKey: ['p2p-preload-history'] });
     },
     onError: (err) => {
@@ -143,6 +144,7 @@ export function P2pCampaignsPanel({
     onSuccess: (task) => {
       toast.success(`Política "${task.name}" criada a partir da campanha!`);
       void qc.invalidateQueries({ queryKey: ['p2p-preload-campaigns'] });
+      void qc.invalidateQueries({ queryKey: ['p2p-preload-campaign-detail'] });
       onPolicyCreated?.(task.id);
     },
     onError: (err) => {
@@ -156,6 +158,7 @@ export function P2pCampaignsPanel({
     onSuccess: () => {
       toast.success('Campanha cancelada.');
       void qc.invalidateQueries({ queryKey: ['p2p-preload-campaigns'] });
+      void qc.invalidateQueries({ queryKey: ['p2p-preload-campaign-detail'] });
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : 'Falha ao cancelar campanha.');
@@ -182,6 +185,7 @@ export function P2pCampaignsPanel({
       toast.success('Campanha atualizada com sucesso.');
       setEditingCampaign(null);
       void qc.invalidateQueries({ queryKey: ['p2p-preload-campaigns'] });
+      void qc.invalidateQueries({ queryKey: ['p2p-preload-campaign-detail'] });
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : 'Falha ao atualizar campanha.');
