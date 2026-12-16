@@ -79,6 +79,7 @@ Modal,
 PageHeader,
 } from '@/components/ui';
 import { DetailTabs, type DetailTab } from '@/components/entity/DetailTabs';
+import { useIsBelowSm } from '@/hooks/useMediaQuery';
 import { ticketsApi } from '@/api';
 import type {
   AutomationTaskSummary,
@@ -149,6 +150,7 @@ function useEffectiveTicketAttachmentSettings(siteId: string | null, clientId: s
 export default function TicketDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const isMobileViewport = useIsBelowSm();
   const { session } = useAuth();
   const ticket   = useTicket(id!);
   const comments = useTicketComments(id!, { cursor: undefined });
@@ -311,9 +313,31 @@ export default function TicketDetail() {
         )}
       </PageHeader>
 
+      {isMobileViewport && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-3 text-xs lg:hidden">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="truncate text-muted">
+              Responsável: <span className="font-medium text-foreground">{assignedDisplayName ?? 'Não atribuído'}</span>
+            </p>
+            <p className="truncate text-muted">
+              Categoria: <span className="font-medium text-foreground">{t.category ?? '—'}</span>
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              document.getElementById('ticket-detail-sidebar')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          >
+            Ver detalhes / SLA
+          </Button>
+        </div>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Main content */}
-        <div className="space-y-6 lg:col-span-2">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
           {/* Solicitação original: descrição + abertura (template/respostas).
               Somente leitura: depois de aberto, o pedido não é editado; a evolução
               acontece nos comentários e na timeline. */}
@@ -327,7 +351,7 @@ export default function TicketDetail() {
                 <h4 className="text-xs font-medium uppercase tracking-wider text-muted">
                   Descrição
                 </h4>
-                <p className="mt-1 whitespace-pre-wrap text-sm text-foreground">
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm text-foreground">
                   {t.description?.trim() ? t.description : 'Sem descrição informada.'}
                 </p>
               </section>
@@ -362,7 +386,7 @@ export default function TicketDetail() {
               id="ticket-detail-tabs-panel"
               role="tabpanel"
               aria-labelledby={`ticket-detail-tabs-tab-${tab}`}
-              className="p-4"
+              className="p-3 sm:p-4"
             >
               {tab === 'comments' ? (
                 <CommentsPanel
@@ -442,7 +466,7 @@ export default function TicketDetail() {
         </div>
 
         {/* Sidebar */}
-        <div className="space-y-4">
+        <div id="ticket-detail-sidebar" className="min-w-0 space-y-4">
           {/* CSAT primeiro; o card só aparece depois do encerramento. */}
           <TicketRatingCard
             ticket={t}
@@ -1887,7 +1911,7 @@ function TicketSummaryPanel({
                       ? 'Alterar estado'
                       : 'Você pode encerrar o chamado que abriu'
                   }
-                  className="shrink-0 rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground"
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground sm:h-7 sm:w-7"
                 >
                   <Icon name="refresh" className="h-4 w-4" />
                 </button>
@@ -1972,7 +1996,7 @@ function TicketSummaryPanel({
                     }}
                     aria-label="Editar categoria"
                     title="Editar categoria"
-                    className="rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground sm:h-7 sm:w-7"
                   >
                     <Icon name="edit" className="h-3.5 w-3.5" />
                   </button>
@@ -2023,7 +2047,7 @@ function TicketSummaryPanel({
                     onClick={() => setEditingPriority(true)}
                     aria-label="Editar prioridade"
                     title="Editar prioridade"
-                    className="rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground sm:h-7 sm:w-7"
                   >
                     <Icon name="edit" className="h-3.5 w-3.5" />
                   </button>
@@ -2050,7 +2074,7 @@ function TicketSummaryPanel({
                   onClick={() => setRequesterModalOpen(true)}
                   aria-label={requesterUserId ? 'Alterar solicitante' : 'Vincular solicitante'}
                   title={requesterUserId ? 'Alterar solicitante' : 'Vincular solicitante'}
-                  className="shrink-0 rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground"
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground sm:h-7 sm:w-7"
                 >
                   <Icon name="manage_accounts" className="h-4 w-4" />
                 </button>
@@ -2102,7 +2126,7 @@ function TicketSummaryPanel({
                     onClick={() => setAgentModalOpen(true)}
                     aria-label={agentId ? 'Alterar agent' : 'Vincular agent'}
                     title={agentId ? 'Alterar agent' : 'Vincular agent'}
-                    className="rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground sm:h-7 sm:w-7"
                   >
                     <Icon name="edit" className="h-4 w-4" />
                   </button>
@@ -2153,7 +2177,7 @@ function TicketSummaryPanel({
                   onClick={() => setDepartmentModalOpen(true)}
                   aria-label="Alterar departamento"
                   title="Alterar departamento"
-                  className="shrink-0 rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground"
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground sm:h-7 sm:w-7"
                 >
                   <Icon name="apartment" className="h-4 w-4" />
                 </button>
@@ -2206,7 +2230,7 @@ function TicketSummaryPanel({
                       disabled={updateRequester.isPending}
                       aria-label="Assumir chamado"
                       title="Assumir este chamado"
-                      className="rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground disabled:opacity-50"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground disabled:opacity-50 sm:h-7 sm:w-7"
                     >
                       <Icon name="how_to_reg" className="h-4 w-4" />
                     </button>
@@ -2217,7 +2241,7 @@ function TicketSummaryPanel({
                       onClick={() => setEditingAssignee(true)}
                       aria-label="Transferir ou remover responsável"
                       title="Transferir ou remover responsável"
-                      className="rounded-lg p-1 text-muted transition-colors hover:bg-surface-light hover:text-foreground"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground sm:h-7 sm:w-7"
                     >
                       <Icon name="edit" className="h-3.5 w-3.5" />
                     </button>
@@ -2677,7 +2701,7 @@ function CommentsPanel({
           ))}
         </div>
       )}
-      <div ref={commentsListRef} className="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
+      <div ref={commentsListRef} className="max-h-[60dvh] space-y-3 overflow-y-auto pr-1 sm:max-h-[65dvh]">
         {comments.isLoading && <Loading />}
         {comments.isError && !comments.isLoading && (
           <div className="flex flex-col items-center gap-2 py-4 text-center text-sm text-danger">
@@ -2724,7 +2748,7 @@ function CommentsPanel({
                 className={`flex flex-col ${own ? 'items-end' : 'items-start'}`}
               >
                 <div
-                  className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap break-words ${bubbleTone}`}
+                  className={`max-w-[92%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap break-words sm:max-w-[85%] ${bubbleTone}`}
                 >
                   {/* Excluído continua LEGÍVEL: o conteúdo não é apagado, só marcado. */}
                   {deleted ? (
@@ -2856,7 +2880,7 @@ function TimelinePanel({
   const groups = groupTimelineByDay(filteredEntries);
 
   return (
-    <div className="min-h-[24rem] max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+    <div className="min-h-[16rem] max-h-[65dvh] space-y-4 overflow-y-auto pr-1 sm:min-h-[24rem] sm:max-h-[70dvh]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filtrar eventos da timeline">
           {(
