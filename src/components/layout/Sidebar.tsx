@@ -62,8 +62,9 @@ export function Sidebar({
   const [filterQuery, setFilterQuery] = useState('');
   const filterInputRef = useRef<HTMLInputElement | null>(null);
 
-  // No desktop recolhido, expandir temporariamente ao passar o mouse ou focar via teclado
-  const effectiveCollapsed = collapsed && ((!hovered && !focused) || !isDesktop);
+  // No desktop recolhido, expandir temporariamente ao passar o mouse ou focar via teclado.
+  // No mobile drawer (< lg), nunca recolher o conteúdo interno mesmo se o desktop estiver recolhido.
+  const effectiveCollapsed = isDesktop && collapsed && !hovered && !focused;
 
   const visibleGroups = useMemo(
     () => filterSidebarGroups(SIDEBAR_GROUPS, hasAnyPermission),
@@ -148,7 +149,7 @@ export function Sidebar({
             type="button"
             onClick={onCloseMobile}
             aria-label="Fechar menu lateral"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-light hover:text-foreground"
           >
             <Icon name="close" className="h-4 w-4" />
           </button>
@@ -226,7 +227,7 @@ export function Sidebar({
                           to={item.to}
                           title={effectiveCollapsed ? item.label : undefined}
                           aria-current={active ? 'page' : undefined}
-                          className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                          className={`flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors lg:min-h-0 ${
                             active
                               ? 'bg-primary/12 font-semibold text-primary'
                               : 'font-medium text-muted hover:bg-surface-light hover:text-foreground'
@@ -262,7 +263,7 @@ export function Sidebar({
                           }
                           setOpenSection((prev) => (prev === item.id ? null : item.id));
                         }}
-                        className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                        className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors lg:min-h-0 ${
                           sectionActive
                             ? 'bg-primary/12 font-semibold text-primary'
                             : 'font-medium text-muted hover:bg-surface-light hover:text-foreground'
@@ -295,7 +296,7 @@ export function Sidebar({
                                     <Link
                                       to={child.to}
                                       aria-current={childActive ? 'page' : undefined}
-                                      className={`block rounded-md px-2.5 py-1.5 text-sm transition-colors ${
+                                      className={`flex min-h-11 items-center rounded-md px-2.5 py-1.5 text-sm transition-colors lg:block lg:min-h-0 ${
                                         childActive
                                           ? 'bg-primary/12 font-semibold text-primary'
                                           : 'text-muted hover:bg-surface-light hover:text-foreground'

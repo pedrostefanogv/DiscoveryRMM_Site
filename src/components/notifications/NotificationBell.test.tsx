@@ -99,4 +99,15 @@ describe('NotificationBell — card de notificações', () => {
 
     expect(markAsReadMock).toHaveBeenCalledWith('n1');
   });
+
+  it('usa posicionamento fixo responsivo no mobile para não estourar à esquerda', () => {
+    renderBell();
+    openBell();
+
+    const heading = screen.getByText('Notificações');
+    const dropdown = heading.closest('.fixed');
+    expect(dropdown).toBeTruthy();
+    expect(dropdown?.className).toContain('inset-x-3');
+    expect(dropdown?.className).toContain('sm:absolute');
+  });
 });

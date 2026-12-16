@@ -2557,7 +2557,7 @@ export default function AgentDetail() {
                         </button>
                       ))}
                     </div>
-                    <div className="min-w-[200px] flex-1">
+                    <div className="w-full min-w-0 sm:min-w-[200px] sm:flex-1">
                       <Input
                         value={logSearch}
                         onChange={e => setLogSearch(e.target.value)}

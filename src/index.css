@@ -67,6 +67,12 @@ html {
   color-scheme: light;
 }
 
+@media (max-width: 1023px) {
+  html {
+    scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 html.dark {
   color-scheme: dark;
 }
@@ -74,10 +80,16 @@ html.dark {
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
   font-family: 'Manrope', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  overflow-wrap: break-word;
   background: var(--color-background);
+}
+
+:where(a, code) {
+  overflow-wrap: anywhere;
 }
 
 .dark body {
@@ -91,10 +103,12 @@ h1,
 h2,
 h3 {
   font-family: 'Space Grotesk', 'Manrope', sans-serif;
+  text-wrap: balance;
 }
 
 #root {
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .app-shell {

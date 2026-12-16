@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Icon } from "@/components/ui";
+import { useIsBelowSm } from '@/hooks/useMediaQuery';
 
 import { EmptyState } from './EmptyState';
 import { Pagination } from './Pagination';
@@ -53,6 +54,14 @@ interface Column<T> {
    * lados com valores longos (caminhos de registro, gatilhos etc.).
    */
   width?: string;
+  /**
+   * Papel semântico da coluna quando a tabela vira cartão no mobile (< 640px).
+   * - `'title'`: destaque principal no topo do cartão.
+   * - `'badge'`: exibida inline ao lado do título.
+   * - `'meta'`: linha rotulada no corpo do cartão (padrão).
+   * - `'hidden'`: ocultada no cartão mobile.
+   */
+  mobileRole?: 'title' | 'badge' | 'meta' | 'hidden';
 }
 
 interface DataTableProps<T> {
@@ -100,6 +109,12 @@ interface DataTableProps<T> {
    * telas continuam iguais; veja DataTable.test.tsx).
    */
   hoverCardClamp?: boolean;
+  /**
+   * Modo de exibição em telas pequenas (< 640px).
+   * - `'cards'` (padrão): transforma cada linha em cartão empilhado.
+   * - `'table'`: mantém tabela com rolagem horizontal.
+   */
+  mobileMode?: 'cards' | 'table';
 }
 
 type SortDirection = 'asc' | 'desc' | null;
@@ -126,7 +141,9 @@ export function DataTable<T>({
   flush = false,
   defaultSort,
   hoverCardClamp = false,
+  mobileMode = 'cards',
 }: DataTableProps<T>) {
+  const isBelowSm = useIsBelowSm();
   const [sort, setSort] = useState<SortState | null>(() => {
     if (!defaultSort) return null;
     // Aceita tanto a `key` da coluna quanto o `sortKey` resolvido: sem isso, um
@@ -430,7 +447,7 @@ export function DataTable<T>({
     });
   };
 
-  const handleRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, item: T) => {
+  const handleRowKeyDown = (event: KeyboardEvent<HTMLElement>, item: T) => {
     if (!onRowClick) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
@@ -438,15 +455,190 @@ export function DataTable<T>({
     }
   };
 
+  const sortableColumns = useMemo(
+    () => columns.filter((col) => canSortColumn(col)),
+    [columns, canSortColumn],
+  );
+
   if (data.length === 0) {
     return <EmptyState title={emptyMessage} />;
+  }
+
+  if (isBelowSm && mobileMode === 'cards') {
+    const visibleCols = columns.filter((col) => col.mobileRole !== 'hidden');
+    const primaryCol =
+      visibleCols.find((col) => col.mobileRole === 'title') ?? visibleCols[0];
+    const badgeCols = visibleCols.filter(
+      (col) => col !== primaryCol && col.mobileRole === 'badge',
+    );
+    const secondaryCols = visibleCols.filter(
+      (col) =>
+        col !== primaryCol &&
+        col.mobileRole !== 'badge' &&
+        col.header.trim().length > 0,
+    );
+    const actionCols = visibleCols.filter(
+      (col) =>
+        col !== primaryCol &&
+        col.mobileRole !== 'badge' &&
+        col.header.trim().length === 0,
+    );
+    const activeSortKey = sort?.direction ? sort.key : '';
+
+    return (
+      <div className="space-y-3">
+        {sortableColumns.length > 0 && (
+          <div className="flex items-center gap-2">
+            <select
+              aria-label="Ordenar por"
+              value={activeSortKey}
+              onChange={(event) => {
+                const nextKey = event.target.value;
+                if (!nextKey) {
+                  setSort(null);
+                  return;
+                }
+                setSort({ key: nextKey, direction: sort?.direction ?? 'asc' });
+              }}
+              className="min-h-11 min-w-0 flex-1 rounded-xl border border-border bg-input px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary/50 focus:ring-2 focus:ring-primary/30"
+            >
+              <option value="">Ordenar por...</option>
+              {sortableColumns.map((col) => {
+                const colSortKey = col.sortKey ?? col.key;
+                return (
+                  <option key={col.key} value={colSortKey}>
+                    {col.header}
+                  </option>
+                );
+              })}
+            </select>
+            {activeSortKey && (
+              <button
+                type="button"
+                aria-label={sort?.direction === 'asc' ? 'Ordem crescente (alternar)' : 'Ordem decrescente (alternar)'}
+                onClick={() =>
+                  setSort((prev) =>
+                    prev
+                      ? { ...prev, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
+                      : null,
+                  )
+                }
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface px-3 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+              >
+                <Icon
+                  name={sort?.direction === 'asc' ? 'arrow_upward' : 'arrow_downward'}
+                  className="h-4 w-4"
+                />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-3" role="list">
+          {paginated.map((item) => {
+            const rowKey = keyExtractor(item);
+            return (
+              <div
+                key={rowKey}
+                role="listitem"
+                tabIndex={onRowClick ? 0 : undefined}
+                onClick={() => onRowClick?.(item)}
+                onContextMenu={(event) =>
+                  onRowContextMenu?.(event as unknown as MouseEvent<HTMLTableRowElement>, item)
+                }
+                onKeyDown={(event) => handleRowKeyDown(event, item)}
+                className={`rounded-xl border border-border bg-surface p-3.5 shadow-sm transition-colors ${
+                  onRowClick
+                    ? 'cursor-pointer hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60'
+                    : ''
+                }`}
+              >
+                {(primaryCol || badgeCols.length > 0 || onRowContextMenu) && (
+                  <div className="flex items-start justify-between gap-2 border-b border-border/60 pb-2.5">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      {primaryCol && (
+                        <div className="min-w-0 break-words text-sm font-medium text-foreground">
+                          {primaryCol.render(item)}
+                        </div>
+                      )}
+                      {badgeCols.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {badgeCols.map((col) => (
+                            <span key={col.key}>{col.render(item)}</span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    {onRowContextMenu && (
+                      <button
+                        type="button"
+                        aria-label="Mais ações"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          const syntheticEvent = {
+                            ...event,
+                            clientX: rect.right,
+                            clientY: rect.bottom,
+                            preventDefault: () => event.preventDefault(),
+                            stopPropagation: () => event.stopPropagation(),
+                          } as unknown as MouseEvent<HTMLTableRowElement>;
+                          onRowContextMenu(syntheticEvent, item);
+                        }}
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-light hover:text-foreground"
+                      >
+                        <Icon name="more_vert" className="h-5 w-5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {secondaryCols.length > 0 && (
+                  <dl className="divide-y divide-border/40 pt-1">
+                    {secondaryCols.map((col) => (
+                      <div key={col.key} className="flex items-start justify-between gap-3 py-1.5 text-sm">
+                        <dt className="shrink-0 text-xs font-medium text-muted">{col.header}</dt>
+                        <dd className="min-w-0 break-words text-right text-foreground">
+                          {col.render(item)}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+
+                {actionCols.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-2.5">
+                    {actionCols.map((col) => (
+                      <div key={col.key}>{col.render(item)}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {showPagination && totalPages > 1 && (
+          <Pagination
+            page={safePage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            totalItems={sorted.length}
+            pageSize={pageSize}
+          />
+        )}
+      </div>
+    );
   }
 
   return (
     <div ref={containerRef} className="relative space-y-3">
       <div className={`overflow-hidden bg-surface ${flush ? '' : 'rounded-xl border border-border'}`}>
         <div
-          className="w-full max-w-full overflow-auto overscroll-auto"
+          tabIndex={0}
+          role="region"
+          aria-label="Tabela de dados"
+          className="w-full max-w-full overflow-auto overscroll-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
           style={maxHeight ? { maxHeight } : undefined}
         >
           <table
@@ -454,7 +646,7 @@ export function DataTable<T>({
             role="grid"
           >
             <caption className="sr-only">Tabela de dados</caption>
-            <thead>
+            <thead className={maxHeight ? 'sticky top-0 z-10' : undefined}>
               <tr className="border-b border-border bg-surface-light">
                 {columns.map(col => {
                   const sortable = canSortColumn(col);

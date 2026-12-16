@@ -129,7 +129,7 @@ export default function IamUsersPage({ embedded = false }: { embedded?: boolean 
       {
         key: "actions",
         header: "Ações",
-        className: "w-[360px]",
+        className: "sm:w-[360px]",
         render: (item) => (
           <div className="flex flex-wrap justify-end gap-2">
             {canEdit && (

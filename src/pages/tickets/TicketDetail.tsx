@@ -1895,7 +1895,7 @@ function TicketSummaryPanel({
             </div>
             {stateEditing && (
               <div className="mt-2 flex flex-wrap items-end gap-2">
-                <div className="min-w-[220px] flex-1">
+                <div className="w-full min-w-0 sm:min-w-[220px] sm:flex-1">
                   <Select
                     aria-label="Novo estado"
                     options={stateOptions}

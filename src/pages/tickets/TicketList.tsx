@@ -29,7 +29,8 @@ import {
   useTicketSavedViews,
   useUpdateTicketSavedView,
 } from '@/hooks/useTicketSavedViews';
-import { Icon, Button, Card, ConfirmDialog, DataTable, Badge, Loading, Modal, Input, PageHeader, Pagination, Select, Tooltip } from '@/components/ui';
+import { Icon, Button, Card, ConfirmDialog, DataTable, Badge, Loading, Modal, MobileFilterDrawer, Input, PageHeader, Pagination, Select, Tooltip } from '@/components/ui';
+import { useIsBelowSm } from '@/hooks/useMediaQuery';
 import { TicketWorklogsReportModal } from '@/components/tickets/TicketWorklogsReportModal';
 import { useMyPendingApprovals } from '@/hooks/useTickets';
 import { TicketAnswerMatch } from '@/api';
@@ -356,6 +357,8 @@ export default function TicketList() {
     const raw = searchParams.get('priority');
     return isTicketPriority(raw) ? raw : '';
   });
+  const isBelowSm = useIsBelowSm();
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [filterStatus, setFilterStatus] = useState<'' | 'true' | 'false'>(() => {
     const raw = searchParams.get('status');
     if (raw === 'all') return '';
@@ -1665,47 +1668,107 @@ export default function TicketList() {
               templateId={filterTemplate || undefined}
             />
           </div>
-          <div className="xl:col-span-2">
-            <Select
-              label="Prioridade"
-              options={PRIORITY_OPTIONS}
-              value={filterPriority}
-              onChange={(event) => {
-                applyFilterChange(() => setFilterPriority(event.target.value as TicketPriority | ''));
-              }}
-            />
-          </div>
-          <div className="xl:col-span-2">
-            <Select
-              label="Situação"
-              options={STATUS_OPTIONS}
-              value={filterStatus}
-              onChange={(event) => {
-                applyFilterChange(() => setFilterStatus(event.target.value as '' | 'true' | 'false'));
-              }}
-            />
-          </div>
-          <div className="xl:col-span-2">
-            <Select
-              label="Estado"
-              options={stateOpts}
-              value={filterState}
-              onChange={(event) => {
-                applyFilterChange(() => setFilterState(event.target.value));
-              }}
-            />
-          </div>
-          <div className="xl:col-span-2">
-            <Select
-              label="Responsável"
-              options={assignedToOptions}
-              value={filterAssignedToUserId}
-              onChange={(event) => {
-                const value = event.target.value;
-                applyFilterChange(() => setFilterAssignedToUserId(value));
-              }}
-            />
-          </div>
+          {isBelowSm ? (
+            <div className="flex items-center gap-2">
+              <MobileFilterDrawer
+                open={mobileFiltersOpen}
+                onOpen={() => setMobileFiltersOpen(true)}
+                onClose={() => setMobileFiltersOpen(false)}
+                activeCount={[
+                  filterPriority,
+                  filterStatus !== DEFAULT_STATUS_FILTER ? filterStatus : '',
+                  filterState,
+                  filterAssignedToUserId,
+                ].filter(Boolean).length}
+                onClear={() => {
+                  applyFilterChange(() => {
+                    setFilterPriority('');
+                    setFilterStatus(DEFAULT_STATUS_FILTER);
+                    setFilterState('');
+                    setFilterAssignedToUserId('');
+                  });
+                }}
+              >
+                <Select
+                  label="Prioridade"
+                  options={PRIORITY_OPTIONS}
+                  value={filterPriority}
+                  onChange={(event) => {
+                    applyFilterChange(() => setFilterPriority(event.target.value as TicketPriority | ''));
+                  }}
+                />
+                <Select
+                  label="Situação"
+                  options={STATUS_OPTIONS}
+                  value={filterStatus}
+                  onChange={(event) => {
+                    applyFilterChange(() => setFilterStatus(event.target.value as '' | 'true' | 'false'));
+                  }}
+                />
+                <Select
+                  label="Estado"
+                  options={stateOpts}
+                  value={filterState}
+                  onChange={(event) => {
+                    applyFilterChange(() => setFilterState(event.target.value));
+                  }}
+                />
+                <Select
+                  label="Responsável"
+                  options={assignedToOptions}
+                  value={filterAssignedToUserId}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    applyFilterChange(() => setFilterAssignedToUserId(value));
+                  }}
+                />
+              </MobileFilterDrawer>
+            </div>
+          ) : (
+            <>
+              <div className="xl:col-span-2">
+                <Select
+                  label="Prioridade"
+                  options={PRIORITY_OPTIONS}
+                  value={filterPriority}
+                  onChange={(event) => {
+                    applyFilterChange(() => setFilterPriority(event.target.value as TicketPriority | ''));
+                  }}
+                />
+              </div>
+              <div className="xl:col-span-2">
+                <Select
+                  label="Situação"
+                  options={STATUS_OPTIONS}
+                  value={filterStatus}
+                  onChange={(event) => {
+                    applyFilterChange(() => setFilterStatus(event.target.value as '' | 'true' | 'false'));
+                  }}
+                />
+              </div>
+              <div className="xl:col-span-2">
+                <Select
+                  label="Estado"
+                  options={stateOpts}
+                  value={filterState}
+                  onChange={(event) => {
+                    applyFilterChange(() => setFilterState(event.target.value));
+                  }}
+                />
+              </div>
+              <div className="xl:col-span-2">
+                <Select
+                  label="Responsável"
+                  options={assignedToOptions}
+                  value={filterAssignedToUserId}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    applyFilterChange(() => setFilterAssignedToUserId(value));
+                  }}
+                />
+              </div>
+            </>
+          )}
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">

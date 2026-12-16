@@ -353,7 +353,7 @@ function ProvenanceTable({
   };
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border">
+    <div tabIndex={0} role="region" aria-label="Política efetiva de chamados" className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-sm">
         <thead className="bg-muted/40">
           <tr>

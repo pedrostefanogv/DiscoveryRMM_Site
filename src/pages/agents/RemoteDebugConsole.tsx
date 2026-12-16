@@ -1253,7 +1253,7 @@ export default function RemoteDebugConsole() {
     : "--:--";
 
   return (
-    <div className="relative flex h-screen flex-col overflow-hidden bg-background text-foreground">
+    <div className="relative flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden bg-background text-foreground">
       {/* Toolbar em 2 linhas — linha 1: contexto + ação principal;
           linha 2: filtros, busca e ações secundárias. */}
       <header className="border-b border-border bg-surface/80">

@@ -681,7 +681,7 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
       {subTab === "files" && (
         <div className="space-y-3">
           <div className="flex flex-wrap gap-3">
-            <div className="relative flex-1 min-w-[200px]">
+            <div className="relative w-full min-w-0 sm:min-w-[200px] sm:flex-1">
               <Icon name="search" size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -1587,7 +1587,7 @@ export function ScopedFilesTab({ scope, clientId, siteId, entityName }: ScopedFi
                 />
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <div>
                 <label className="text-xs text-slate-500">Máx. arquivos</label>
                 <input type="number" min={1} value={ulMaxFiles} onChange={(e) => setUlMaxFiles(e.target.value)} disabled={!ulAllowMultiple} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent text-sm" />

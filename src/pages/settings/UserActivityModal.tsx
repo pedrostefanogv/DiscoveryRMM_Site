@@ -339,7 +339,7 @@ export function UserActivityModal({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="min-w-[220px] flex-1">
+              <div className="w-full min-w-0 sm:min-w-[220px] sm:flex-1">
                 <Input
                   placeholder="Filtrar por evento, IP, ator ou detalhe..."
                   value={search}

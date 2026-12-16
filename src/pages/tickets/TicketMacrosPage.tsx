@@ -55,7 +55,7 @@ function RunbookStepsEditor({ steps, onChange }: { steps: TicketMacroRunbookStep
           <Select
             aria-label={`Script do passo ${index + 1}`}
             fullWidth={false}
-            className="min-w-[220px] flex-1"
+            className="w-full min-w-0 sm:min-w-[220px] sm:flex-1"
             value={step.automationScriptId}
             onChange={(e) => update(index, { automationScriptId: e.target.value })}
             options={scriptOptions}

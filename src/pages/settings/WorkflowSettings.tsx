@@ -102,7 +102,7 @@ export default function WorkflowSettings({ embedded = false }: { embedded?: bool
 
       <Card>
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-[240px] max-w-md flex-1">
+          <div className="w-full min-w-0 max-w-md sm:min-w-[240px] sm:flex-1">
             <Select
               label="Cliente"
               options={clientOptions}

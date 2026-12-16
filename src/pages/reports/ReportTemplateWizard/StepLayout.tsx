@@ -389,6 +389,7 @@ export function StepLayout({ wizard, onBack, onNext }: Props) {
                           Nenhuma coluna nesta sub-tabela.
                         </p>
                       ) : (
+                        <div className="overflow-x-auto">
                         <table className="min-w-full text-xs text-muted-foreground">
                           <thead>
                             <tr className="border-b border-border text-muted">
@@ -453,6 +454,7 @@ export function StepLayout({ wizard, onBack, onNext }: Props) {
                             ))}
                           </tbody>
                         </table>
+                        </div>
                       )}
                     </div>
                   );

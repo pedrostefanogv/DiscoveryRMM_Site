@@ -188,7 +188,7 @@ export function ReportTemplateCatalog() {
           aria-label="Buscar templates prontos" placeholder="🔍 Buscar templates..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 min-w-[200px] rounded-xl border border-border bg-surface-light px-3 py-2 text-sm text-foreground placeholder-muted outline-none focus-visible:border-primary/60"
+          className="w-full min-w-0 rounded-xl border border-border bg-surface-light px-3 py-2 text-sm text-foreground placeholder-muted outline-none focus-visible:border-primary/60 sm:flex-1 sm:min-w-[200px]"
         />
         <div className="flex rounded-lg border border-border bg-surface-light p-0.5">
           {[

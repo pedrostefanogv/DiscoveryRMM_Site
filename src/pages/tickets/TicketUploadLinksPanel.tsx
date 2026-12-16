@@ -512,7 +512,7 @@ export function TicketUploadLinksPanel({
               required
             />
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <div>
               <label className="text-xs text-slate-500">Máx. arq.</label>
               <input
@@ -707,7 +707,7 @@ export function TicketUploadLinksPanel({
                 </p>
               )}
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <div>
                 <label className="text-xs text-slate-500">Máx. arq.</label>
                 <input

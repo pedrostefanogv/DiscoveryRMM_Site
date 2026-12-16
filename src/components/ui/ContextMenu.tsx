@@ -76,7 +76,7 @@ export function ContextMenu({ position, items, onClose }: ContextMenuProps) {
   const menu = (
     <div
       ref={menuRef}
-      className="fixed z-[200] max-h-[calc(100vh-1rem)] min-w-[220px] overflow-y-auto rounded-lg border border-border bg-surface py-1.5 shadow-2xl"
+      className="fixed z-[200] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[220px] overflow-y-auto rounded-lg border border-border bg-surface py-1.5 shadow-2xl"
       style={{ left: position.x, top: position.y }}
       role="menu"
       onContextMenu={(event) => event.preventDefault()}
@@ -113,7 +113,7 @@ function ContextMenuItemView({
           item.onClick?.();
           onClose();
         }}
-        className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+        className={`flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 ${
           item.danger
             ? "text-danger hover:bg-danger/10"
             : "text-foreground hover:bg-surface-hover"
@@ -175,7 +175,7 @@ function SubmenuItem({
     >
       <button
         type="button"
-        className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors hover:bg-surface-hover ${
+        className={`flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors hover:bg-surface-hover sm:min-h-0 ${
           item.danger ? "text-danger" : "text-foreground"
         }`}
         aria-haspopup="menu"
@@ -192,7 +192,7 @@ function SubmenuItem({
       <div
         ref={submenuRef}
         role="menu"
-        className={`fixed z-[210] max-h-[calc(100vh-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface py-1.5 shadow-2xl transition-opacity ${
+        className={`fixed z-[210] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface py-1.5 shadow-2xl transition-opacity ${
           open ? "visible opacity-100" : "invisible opacity-0"
         }`}
         style={{ left: 0, top: 0 }}

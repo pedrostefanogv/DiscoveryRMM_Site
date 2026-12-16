@@ -322,7 +322,7 @@ export default function SoftwareInventory() {
               <Badge color="slate">Versões: {detailsUniqueVersions}</Badge>
             </div>
 
-            <div className="max-h-[420px] overflow-y-auto rounded-lg border border-border">
+            <div tabIndex={0} role="region" aria-label="Instalações do software" className="max-h-[420px] overflow-x-auto overflow-y-auto rounded-lg border border-border">
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-border bg-surface-light">

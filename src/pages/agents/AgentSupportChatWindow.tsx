@@ -52,7 +52,7 @@ export default function AgentSupportChatWindow() {
   const machineName = a.displayName || a.hostname;
 
   return (
-    <div className="flex h-screen flex-col gap-3 overflow-hidden p-4">
+    <div className="flex h-dvh flex-col gap-3 overflow-hidden p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4">
       <header className="shrink-0 border-b border-border pb-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <div className="min-w-0">

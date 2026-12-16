@@ -16,7 +16,8 @@ import { useClients } from '@/hooks/useClients';
 import { useAllSites } from '@/hooks/useSites';
 import { getDeleteAgentErrorMessage, getPurgeAgentErrorMessage, useApproveZeroTouch, useDeleteAgent, useDeletedAgents, usePowerAction, usePurgeAgent, useRecoverAgent, useRequestDecommission, useRestartAgent, useRestoreAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import { ApiError, agentUpdatesApi, agentsApi } from '@/api';
-import { Icon, Badge, ErrorDisplay, Input, Select, StatCard, Modal, PageHeader, SkeletonCard, EmptyState, Button, ConfirmDialog, Pagination } from '@/components/ui';
+import { Icon, Badge, ErrorDisplay, Input, Select, StatCard, Modal, MobileFilterDrawer, PageHeader, SkeletonCard, EmptyState, Button, ConfirmDialog, Pagination } from '@/components/ui';
+import { useIsBelowSm } from '@/hooks/useMediaQuery';
 import { TransferAgentModal } from '@/components/agents/TransferAgentModal';
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import { AgentCard, formatDateBrazil } from '@/components/agents/AgentCard';
@@ -225,6 +226,8 @@ export default function AgentList() {
   );
   // Filtros avançados (campo customizado + ordenação) ficam recolhidos por
   // padrão: a barra principal mostra só busca e filtros de uso frequente.
+  const isBelowSm = useIsBelowSm();
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [viewMode, setViewMode] = useState<'card' | 'list'>(readStoredViewMode);
   const viewTabRefs = useRef<{ active: HTMLButtonElement | null; deleted: HTMLButtonElement | null }>({
@@ -1476,7 +1479,7 @@ export default function AgentList() {
               onClick={() => selectViewTab(tab.id)}
               onKeyDown={(e) => handleViewTabKeyDown(e, tab.id)}
               className={[
-                'relative flex-none whitespace-nowrap inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+                'relative flex-none whitespace-nowrap inline-flex min-h-11 items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 sm:min-h-0',
                 isSelected
                   ? 'text-primary after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-primary'
                   : 'text-text-secondary hover:text-text-primary',
@@ -1492,7 +1495,7 @@ export default function AgentList() {
       {/* Filtros + toggle de visualização */}
       <div className="flex flex-wrap items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-3">
-          <div className="relative min-w-[240px] flex-1">
+          <div className="relative w-full min-w-0 sm:min-w-[240px] sm:flex-1">
             <Input
               placeholder="Buscar por nome, hostname, OS, IP, cliente ou usuário logado..."
               value={search}
@@ -1509,42 +1512,96 @@ export default function AgentList() {
               </button>
             )}
           </div>
-          <Select
-            fullWidth={false}
-            options={clientOptions}
-            value={filterClient}
-            onChange={e => {
-              setFilterClient(e.target.value);
-              setFilterSite('');
-            }}
-          />
-          {!showDeleted && Boolean(filterClient) && (
-            <Select
-              fullWidth={false}
-              aria-label="Filtrar por site"
-              options={siteOptions}
-              value={filterSite}
-              onChange={e => setFilterSite(e.target.value)}
-            />
+          {isBelowSm ? (
+            <MobileFilterDrawer
+              open={mobileFiltersOpen}
+              onOpen={() => setMobileFiltersOpen(true)}
+              onClose={() => setMobileFiltersOpen(false)}
+              activeCount={[
+                filterClient,
+                filterSite,
+                filterStatus !== 'all' ? filterStatus : '',
+                filterProvisioning !== 'all' ? filterProvisioning : '',
+              ].filter(Boolean).length}
+              onClear={clearAllFilters}
+            >
+              <Select
+                label="Cliente"
+                options={clientOptions}
+                value={filterClient}
+                onChange={e => {
+                  setFilterClient(e.target.value);
+                  setFilterSite('');
+                }}
+              />
+              {!showDeleted && Boolean(filterClient) && (
+                <Select
+                  label="Site"
+                  aria-label="Filtrar por site"
+                  options={siteOptions}
+                  value={filterSite}
+                  onChange={e => setFilterSite(e.target.value)}
+                />
+              )}
+              <Select
+                label="Status"
+                options={statusOptions}
+                value={filterStatus}
+                disabled={showDeleted}
+                onChange={e => setFilterStatus(e.target.value as 'all' | 'online' | 'offline' | 'maintenance')}
+              />
+              <Select
+                label="Provisionamento"
+                options={provisioningOptions}
+                value={filterProvisioning}
+                onChange={e => {
+                  const value = e.target.value as ProvisioningFilter;
+                  setFilterProvisioning(value);
+                  if (value === 'deleted') setDeletedPage(1);
+                  setContextMenu(null);
+                }}
+              />
+            </MobileFilterDrawer>
+          ) : (
+            <>
+              <Select
+                fullWidth={false}
+                options={clientOptions}
+                value={filterClient}
+                onChange={e => {
+                  setFilterClient(e.target.value);
+                  setFilterSite('');
+                }}
+              />
+              {!showDeleted && Boolean(filterClient) && (
+                <Select
+                  fullWidth={false}
+                  aria-label="Filtrar por site"
+                  options={siteOptions}
+                  value={filterSite}
+                  onChange={e => setFilterSite(e.target.value)}
+                />
+              )}
+              <Select
+                fullWidth={false}
+                options={statusOptions}
+                value={filterStatus}
+                disabled={showDeleted}
+                onChange={e => setFilterStatus(e.target.value as 'all' | 'online' | 'offline' | 'maintenance')}
+              />
+              <Select
+                fullWidth={false}
+                options={provisioningOptions}
+                value={filterProvisioning}
+                onChange={e => {
+                  const value = e.target.value as ProvisioningFilter;
+                  setFilterProvisioning(value);
+                  if (value === 'deleted') setDeletedPage(1);
+                  setContextMenu(null);
+                }}
+              />
+            </>
           )}
-          <Select
-            fullWidth={false}
-            options={statusOptions}
-            value={filterStatus}
-            disabled={showDeleted}
-            onChange={e => setFilterStatus(e.target.value as 'all' | 'online' | 'offline' | 'maintenance')}
-          />
-          <Select
-            fullWidth={false}
-            options={provisioningOptions}
-            value={filterProvisioning}
-            onChange={e => {
-              const value = e.target.value as ProvisioningFilter;
-              setFilterProvisioning(value);
-              if (value === 'deleted') setDeletedPage(1);
-              setContextMenu(null);
-            }}
-          />
           {!showDeleted && (
             /* Botão só com ícone de funil: o título/aria-label carregam o
                significado e o badge indica quantos filtros avançados estão ativos. */
@@ -1722,7 +1779,7 @@ export default function AgentList() {
                 />
               )}
             </div>
-            <div className="overflow-hidden rounded-xl border border-border bg-surface">
+            <div tabIndex={0} role="region" aria-label="Agentes excluídos" className="overflow-x-auto rounded-xl border border-border bg-surface">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left">
@@ -1884,7 +1941,7 @@ export default function AgentList() {
             ref={contextMenuRef}
             role="menu"
             aria-label={`Ações do agente ${contextMenu.agent.displayName ?? contextMenu.agent.hostname}`}
-            className="fixed z-50 max-h-[calc(100vh-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
+            className="fixed z-50 max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
             style={{ left: contextMenu.x, top: contextMenu.y }}
           >
             {contextAgentOffline && (
@@ -1974,7 +2031,7 @@ export default function AgentList() {
                   ref={patchesSubmenuRef}
                   role="menu"
                   aria-label="Opções de patches"
-                  className="fixed z-[60] max-h-[calc(100vh-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
+                  className="fixed z-[60] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
                   style={{ left: patchesSubmenuAnchor.right, top: patchesSubmenuAnchor.top }}
                 >
                   <button
@@ -2059,7 +2116,7 @@ export default function AgentList() {
                     ref={powerSubmenuRef}
                     role="menu"
                     aria-label="Opções de energia"
-                    className="fixed z-[60] max-h-[calc(100vh-1rem)] min-w-[180px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
+                    className="fixed z-[60] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[180px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
                     style={{ left: powerSubmenuAnchor.right, top: powerSubmenuAnchor.top }}
                   >
                     <button
@@ -2159,7 +2216,7 @@ export default function AgentList() {
                   ref={advancedSubmenuRef}
                   role="menu"
                   aria-label="Opções avançadas"
-                  className="fixed z-[60] max-h-[calc(100vh-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
+                  className="fixed z-[60] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
                   style={{ left: advancedSubmenuAnchor.right, top: advancedSubmenuAnchor.top }}
                 >
                   {ADVANCED_ACTIONS.map(action => {

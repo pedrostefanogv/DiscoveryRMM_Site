@@ -38,6 +38,8 @@ import {
 } from "@/api/files";
 import { formatBytes } from "@/pages/public/PublicPortalLayout";
 import { Icon } from "@/components/ui/Icon";
+import { MobileFilterDrawer } from "@/components/ui";
+import { useIsBelowSm } from "@/hooks/useMediaQuery";
 import {
   FILE_ACTION_BTN,
   FILE_ACTION_BTN_PRIMARY,
@@ -809,6 +811,8 @@ export default function FilesHubPage() {
   );
   const [currentFolder, setCurrentFolder] = useState("/");
   const [search, setSearch] = useState("");
+  const isBelowSm = useIsBelowSm();
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [scopeFilter, setScopeFilter] = useState<string>("");
   const [visFilter, setVisFilter] = useState<string>("");
   // Link de upload cujos arquivos recebidos estão sendo exibidos na aba Arquivos
@@ -2251,7 +2255,7 @@ export default function FilesHubPage() {
       {tab === "files" && (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-3">
-            <div className="relative flex-1 min-w-[220px]">
+            <div className="relative w-full min-w-0 sm:min-w-[220px] sm:flex-1">
               <Icon name="search" size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -2271,40 +2275,97 @@ export default function FilesHubPage() {
                 </button>
               )}
             </div>
-            <select
-              value={scopeFilter}
-              onChange={(e) => setScopeFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm"
-            >
-              <option value="">Todos os escopos</option>
-              <option value="0">Global</option>
-              <option value="1">Cliente</option>
-              <option value="2">Site</option>
-            </select>
-            <select
-              value={visFilter}
-              onChange={(e) => setVisFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm"
-            >
-              <option value="">Todas visibilidades</option>
-              <option value="2">Público (/download + Agent)</option>
-              <option value="3">Somente Página Web (/download)</option>
-              <option value="1">Somente Agent</option>
-              <option value="0">Privado</option>
-            </select>
-            <label htmlFor="filesViewMode" className="sr-only">
-              Modo de exibição
-            </label>
-            <select
-              id="filesViewMode"
-              value={viewMode}
-              onChange={(e) => changeViewMode(e.target.value as FilesViewMode)}
-              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm"
-              title="Modo de exibição"
-            >
-              <option value="list">Lista</option>
-              <option value="grid">Miniaturas</option>
-            </select>
+            {isBelowSm ? (
+              <MobileFilterDrawer
+                open={mobileFiltersOpen}
+                onOpen={() => setMobileFiltersOpen(true)}
+                onClose={() => setMobileFiltersOpen(false)}
+                activeCount={[scopeFilter, visFilter].filter(Boolean).length}
+                onClear={() => {
+                  setScopeFilter("");
+                  setVisFilter("");
+                }}
+              >
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-muted">Escopo</label>
+                  <select
+                    value={scopeFilter}
+                    onChange={(e) => setScopeFilter(e.target.value)}
+                    className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <option value="">Todos os escopos</option>
+                    <option value="0">Global</option>
+                    <option value="1">Cliente</option>
+                    <option value="2">Site</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-muted">Visibilidade</label>
+                  <select
+                    value={visFilter}
+                    onChange={(e) => setVisFilter(e.target.value)}
+                    className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <option value="">Todas visibilidades</option>
+                    <option value="2">Público (/download + Agent)</option>
+                    <option value="3">Somente Página Web (/download)</option>
+                    <option value="1">Somente Agent</option>
+                    <option value="0">Privado</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="filesViewMode" className="text-xs font-medium text-muted">
+                    Modo de exibição
+                  </label>
+                  <select
+                    id="filesViewMode"
+                    value={viewMode}
+                    onChange={(e) => changeViewMode(e.target.value as FilesViewMode)}
+                    className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <option value="list">Lista</option>
+                    <option value="grid">Miniaturas</option>
+                  </select>
+                </div>
+              </MobileFilterDrawer>
+            ) : (
+              <>
+                <select
+                  value={scopeFilter}
+                  onChange={(e) => setScopeFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm"
+                >
+                  <option value="">Todos os escopos</option>
+                  <option value="0">Global</option>
+                  <option value="1">Cliente</option>
+                  <option value="2">Site</option>
+                </select>
+                <select
+                  value={visFilter}
+                  onChange={(e) => setVisFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm"
+                >
+                  <option value="">Todas visibilidades</option>
+                  <option value="2">Público (/download + Agent)</option>
+                  <option value="3">Somente Página Web (/download)</option>
+                  <option value="1">Somente Agent</option>
+                  <option value="0">Privado</option>
+                </select>
+                <label htmlFor="filesViewMode" className="sr-only">
+                  Modo de exibição
+                </label>
+                <select
+                  id="filesViewMode"
+                  value={viewMode}
+                  onChange={(e) => changeViewMode(e.target.value as FilesViewMode)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm"
+                  title="Modo de exibição"
+                >
+                  <option value="list">Lista</option>
+                  <option value="grid">Miniaturas</option>
+                </select>
+              </>
+            )}
             <button
               type="button"
               onClick={openNewFolderModal}
@@ -3577,7 +3638,7 @@ export default function FilesHubPage() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <div>
                 <label className="text-xs text-slate-500">Máx. arquivos</label>
                 <input type="number" min={1} value={ulMaxFiles} onChange={(e) => setUlMaxFiles(e.target.value)} disabled={!ulAllowMultiple} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent text-sm" />

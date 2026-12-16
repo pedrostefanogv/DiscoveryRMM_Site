@@ -3,6 +3,8 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { MobileBottomNav } from './MobileBottomNav';
+import { PwaBanner } from './PwaBanner';
 import { useAgentStatusRealtime_Combined, type AgentRealtimeScope } from '@/hooks';
 import { useAuth } from '@/auth/AuthContext';
 import { useAgent } from '@/hooks/useAgents';
@@ -238,7 +240,7 @@ export function MainLayout() {
   }, [isDesktop, mobileOpen, dismissMobileMenu]);
 
   return (
-    <div className="app-shell relative flex min-h-screen text-foreground">
+    <div className="app-shell relative flex min-h-dvh text-foreground">
       <div className="app-grid-bg" aria-hidden="true" />
 
       <Sidebar
@@ -267,7 +269,7 @@ export function MainLayout() {
       */}
       <div
         inert={!isDesktop && mobileOpen}
-        className={`sidebar-transition relative z-10 flex min-h-screen min-w-0 flex-1 flex-col ${
+        className={`sidebar-transition relative z-10 flex min-h-dvh min-w-0 flex-1 flex-col ${
           isDesktop ? (collapsed ? 'lg:ml-16' : 'lg:ml-60') : ''
         }`}
       >
@@ -276,9 +278,14 @@ export function MainLayout() {
           mobileMenuOpen={mobileOpen}
           menuButtonRef={menuButtonRef}
         />
-        <main className="flex-1 overflow-x-hidden overflow-y-auto px-4 pb-8 pt-5 sm:px-6 lg:px-8 lg:pt-6">
+        <PwaBanner />
+        <main className="flex-1 overflow-x-hidden overflow-y-auto px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 lg:px-8 lg:pb-8 lg:pt-6">
           <Outlet />
         </main>
+        <MobileBottomNav
+          onOpenMenu={() => setMobileOpen(true)}
+          mobileMenuOpen={mobileOpen}
+        />
       </div>
     </div>
   );

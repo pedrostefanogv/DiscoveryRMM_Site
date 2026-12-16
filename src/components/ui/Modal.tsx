@@ -120,7 +120,7 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
     <div
       ref={overlayRef}
       style={{ zIndex: 100 + stackDepth * 10 }}
-      className="animate-backdrop-in fixed inset-0 flex items-center justify-center bg-overlay p-4 backdrop-blur-sm"
+      className="animate-backdrop-in fixed inset-0 flex items-center justify-center bg-overlay p-2.5 backdrop-blur-sm sm:p-4"
       onClick={e => { if (e.target === overlayRef.current) onClose(); }}
       onKeyDown={handleKeyDown}
     >
@@ -133,18 +133,18 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
         className={`animate-modal-in flex max-h-[calc(100dvh-2rem)] w-full ${maxWidth} flex-col rounded-xl border border-border bg-surface shadow-2xl outline-none`}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-border px-6 py-4">
-          <h2 className="text-lg font-semibold text-foreground">{title}</h2>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6 sm:py-4">
+          <h2 className="min-w-0 break-words text-lg font-semibold text-foreground">{title}</h2>
           <button
             onClick={onClose}
             aria-label="Fechar"
-            className="rounded-lg p-1 text-muted-foreground hover:bg-surface-light hover:text-foreground transition-colors"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-light hover:text-foreground sm:h-9 sm:w-9"
           >
             <Icon name="close" className="h-5 w-5" />
           </button>
         </div>
         {/* Body — rola quando o conteúdo excede a viewport (modais longos). */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4">{children}</div>
       </div>
     </div>
   );

@@ -467,7 +467,7 @@ export function P2pCampaignsPanel({
               </p>
             </div>
 
-            <div className='max-h-80 overflow-y-auto rounded-lg border border-border'>
+            <div tabIndex={0} role="region" aria-label="Agentes da campanha P2P" className='max-h-80 overflow-x-auto overflow-y-auto rounded-lg border border-border'>
               <table className='w-full text-left text-xs'>
                 <thead className='border-b border-border bg-surface-light text-muted'>
                   <tr>

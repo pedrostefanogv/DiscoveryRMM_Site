@@ -172,7 +172,7 @@ export function NotificationBell() {
       </Button>
 
       {open && (
-        <div className="absolute right-0 z-40 mt-2 w-[28rem] max-w-[90vw]">
+        <div className="fixed inset-x-3 top-16 z-40 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[28rem] sm:max-w-[90vw]">
           <Card className="space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -226,7 +226,7 @@ export function NotificationBell() {
               <BrowserPushToggle />
             </div>
 
-            <div className="max-h-80 space-y-2 overflow-auto pr-1">
+            <div className="max-h-[min(20rem,55dvh)] space-y-2 overflow-auto pr-1">
               {isLoading && visibleList.length === 0 && <Loading />}
 
               {!isLoading && visibleList.length === 0 && (

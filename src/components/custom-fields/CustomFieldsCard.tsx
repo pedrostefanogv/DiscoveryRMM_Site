@@ -203,7 +203,7 @@ export function CustomFieldsCard({ items, isLoading, isError, canEdit, title, su
 
                     {editable ? (
                       <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <div className="min-w-[200px] flex-1">
+                        <div className="w-full min-w-0 sm:min-w-[200px] sm:flex-1">
                           <SchemaValueInput
                             item={item}
                             draft={draft}

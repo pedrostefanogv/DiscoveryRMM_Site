@@ -43,7 +43,7 @@ export function TicketRunbookPanel({ ticketId, macros }: { ticketId: string; mac
         <Select
           aria-label="Selecionar runbook"
           fullWidth={false}
-          className="min-w-[220px]"
+          className="w-full min-w-0 sm:w-auto sm:min-w-[220px]"
           value={selectedMacroId}
           onChange={(event) => {
             setSelectedMacroId(event.target.value);

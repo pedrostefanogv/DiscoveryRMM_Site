@@ -73,7 +73,7 @@ export function AuthLayout() {
   const showFeatureCards = branding?.showLoginFeatureCards !== false;
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-background text-foreground">
+    <div className="relative min-h-dvh overflow-hidden bg-background text-foreground">
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0 z-0"
@@ -88,8 +88,8 @@ export function AuthLayout() {
         <ThemeToggle />
       </div>
 
-      <div className="relative z-[2] mx-auto flex min-h-screen w-full max-w-6xl flex-col justify-center gap-10 px-6 py-12 lg:flex-row lg:items-center lg:justify-between">
-        <div className="max-w-xl space-y-6">
+      <div className="relative z-[2] mx-auto flex min-h-dvh w-full max-w-6xl flex-col justify-center gap-6 px-4 py-8 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-10 lg:py-12">
+        <div className="max-w-xl space-y-3 lg:space-y-6">
           <div className="inline-flex items-center gap-3 rounded-full border border-border bg-surface-light px-4 py-2 text-sm text-foreground">
             <img
               src={!logoError && selectedLogo ? selectedLogo : "/icon.ico"}
@@ -99,16 +99,16 @@ export function AuthLayout() {
             />
             {branding?.companyName || "Portal de operações de TI"}
           </div>
-          <div className="space-y-4">
-            <h1 className="text-4xl font-semibold tracking-tight text-foreground lg:text-5xl">
+          <div className="space-y-2 lg:space-y-4">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-4xl lg:text-5xl">
               {appName}
             </h1>
-            <p className="max-w-lg text-base leading-7 text-muted-foreground lg:text-lg">
+            <p className="max-w-lg text-sm leading-6 text-muted-foreground sm:text-base sm:leading-7 lg:text-lg">
               {subtitle}
             </p>
           </div>
           {showFeatureCards && (
-            <div className="grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
+            <div className="hidden gap-3 text-sm text-muted-foreground sm:grid-cols-2 lg:grid">
               {authCards.map((cardText, index) => (
                 <div key={index} className="rounded-2xl border border-border bg-surface-light/70 backdrop-blur-sm p-4">
                   {cardText}

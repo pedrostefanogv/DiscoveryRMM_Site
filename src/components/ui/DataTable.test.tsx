@@ -306,3 +306,93 @@ describe('DataTable — card de hover (rowHoverCard)', () => {
   });
 });
 
+describe('DataTable — modo mobile (< 640px)', () => {
+  const originalMatchMedia = window.matchMedia;
+
+  function mockMobileMatchMedia(matches: boolean) {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  }
+
+  afterEach(() => {
+    cleanup();
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: originalMatchMedia,
+    });
+  });
+
+  it('renderiza cartões empilhados no mobile mantendo ordenação e clique', () => {
+    mockMobileMatchMedia(true);
+    const onRowClick = vi.fn();
+
+    renderTable({ onRowClick });
+
+    expect(screen.queryByRole('grid')).toBeNull();
+    const cards = screen.getAllByRole('listitem');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain('Dez');
+    expect(cards[0].textContent).toContain('Peso');
+
+    fireEvent.click(cards[0]);
+    expect(onRowClick).toHaveBeenCalledWith(rows[0]);
+
+    const sortSelect = screen.getByLabelText('Ordenar por') as HTMLSelectElement;
+    fireEvent.change(sortSelect, { target: { value: 'weight' } });
+    const sortedCards = screen.getAllByRole('listitem');
+    expect(sortedCards[0].textContent).toContain('Dois');
+  });
+
+  it('permite opt-out com mobileMode="table"', () => {
+    mockMobileMatchMedia(true);
+    renderTable({ mobileMode: 'table' });
+
+    expect(screen.getByRole('grid')).toBeTruthy();
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
+  it('respeita mobileRole (title, badge, hidden) e exibe botão ⋮ para onRowContextMenu', () => {
+    mockMobileMatchMedia(true);
+    const onRowContextMenu = vi.fn();
+    const cols: Column<Row>[] = [
+      { key: 'weight', header: 'Peso', render: (r) => String(r.weight), mobileRole: 'hidden' },
+      { key: 'label', header: 'Label', render: (r) => r.label, mobileRole: 'title' },
+      { key: 'action', header: 'Ação', render: (r) => r.actionType, mobileRole: 'badge' },
+    ];
+
+    render(
+      <DataTable
+        columns={cols}
+        data={rows}
+        keyExtractor={(r) => r.id}
+        showPagination={false}
+        onRowContextMenu={onRowContextMenu}
+      />,
+    );
+
+    const cards = screen.getAllByRole('listitem');
+    expect(cards[0].textContent).toContain('Dez');
+    expect(cards[0].textContent).toContain('RunScript');
+    expect(cards[0].textContent).not.toContain('Peso');
+
+    const actionButtons = screen.getAllByRole('button', { name: 'Mais ações' });
+    fireEvent.click(actionButtons[0]);
+    expect(onRowContextMenu).toHaveBeenCalledTimes(1);
+    expect(onRowContextMenu.mock.calls[0][1]).toEqual(rows[0]);
+  });
+});
+
+

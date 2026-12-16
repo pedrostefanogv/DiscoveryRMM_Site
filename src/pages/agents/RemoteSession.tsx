@@ -1877,7 +1877,7 @@ export default function RemoteSession() {
   // cima mudava a contagem de hooks entre renders (React error #310).
   if (!agentId) {
     return (
-      <div className="flex items-center justify-center h-screen bg-background">
+      <div className="flex h-dvh items-center justify-center bg-background p-4">
         <Card className="p-6 text-center">
           <p className="text-danger">Parâmetros inválidos. Feche esta janela e tente novamente.</p>
         </Card>
@@ -1908,7 +1908,7 @@ export default function RemoteSession() {
       : 'bg-warning';
 
   return (
-    <div ref={rootRef} className="relative flex flex-col h-screen bg-background text-foreground">
+    <div ref={rootRef} className="relative flex h-dvh flex-col bg-background text-foreground">
       {consentWait && (
         <RemoteConsentNotice
           operator={consentWait.operator}
@@ -2812,6 +2812,56 @@ export default function RemoteSession() {
           )}
         </div>
       </div>
+
+      {/* Barra rápida de teclas e zoom para telas touch (< lg) */}
+      {((activeTab === 'screen' && screenSession) || (activeTab === 'rdp' && sessions.rdp)) && !screenFullscreen && (
+        <div
+          role="toolbar"
+          aria-label="Atalhos rápidos mobile"
+          className="flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] lg:hidden"
+        >
+          {(
+            [
+              { id: 'ctrl+alt+del', label: 'Ctrl+Alt+Del' },
+              { id: 'win', label: 'Win' },
+              { id: 'alt+tab', label: 'Alt+Tab' },
+              { id: 'ctrl+shift+esc', label: 'Ger. Tarefas' },
+              { id: 'win+d', label: 'Win+D' },
+              { id: 'win+l', label: 'Win+L' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                if (activeTab === 'rdp') rdpViewerRef.current?.sendSpecialKey(item.id);
+                else screenViewerRef.current?.sendSpecialKey(item.id);
+              }}
+              className="min-h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-surface-light px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+            >
+              {item.label}
+            </button>
+          ))}
+          {activeTab === 'screen' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setScreenScale((s) => (s === 'fit' ? '100%' : 'fit'))}
+                className="min-h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-surface-light px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+              >
+                {screenScale === 'fit' ? 'Escala: Fit' : 'Escala: 1:1'}
+              </button>
+              <button
+                type="button"
+                onClick={toggleScreenFullscreen}
+                className="min-h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-surface-light px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+              >
+                Tela cheia
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Aviso de conflito de sessão — já existe conexão ativa no agent */}
       {forcePromptTab && (

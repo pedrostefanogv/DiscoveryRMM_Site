@@ -430,7 +430,7 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
       </div>
 
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-wrap items-end gap-3 flex-1 min-w-[260px]">
+        <div className="flex w-full min-w-0 flex-wrap items-end gap-3 sm:w-auto sm:min-w-[260px] sm:flex-1">
           <div className="relative w-full sm:max-w-sm">
             <Input
               label="Buscar"

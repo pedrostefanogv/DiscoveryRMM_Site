@@ -77,7 +77,10 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const mobileSearchContainerRef = useRef<HTMLDivElement | null>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const { query, setQuery, results, loading, error } = useSearch();
 
   const profileQuery = useMyProfile();
@@ -96,6 +99,7 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
 
   const handleSearchClose = useCallback(() => {
     setSearchOpen(false);
+    setMobileSearchOpen(false);
     setQuery('');
   }, [setQuery]);
 
@@ -109,14 +113,22 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
     [handleSearchClose],
   );
 
+  useEffect(() => {
+    if (mobileSearchOpen) {
+      mobileSearchInputRef.current?.focus();
+    }
+  }, [mobileSearchOpen]);
+
   // Click outside para o dropdown de busca
   useEffect(() => {
-    if (!searchOpen) return;
+    if (!searchOpen && !mobileSearchOpen) return;
 
     const handleClickOutside = (event: MouseEvent) => {
-      if (!searchContainerRef.current) return;
-      if (searchContainerRef.current.contains(event.target as Node)) return;
+      const target = event.target as Node;
+      if (searchContainerRef.current?.contains(target)) return;
+      if (mobileSearchContainerRef.current?.contains(target)) return;
       setSearchOpen(false);
+      setMobileSearchOpen(false);
     };
 
     // Delay para evitar que o clique que abriu dispare o fechamento
@@ -128,7 +140,7 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
       clearTimeout(timer);
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [searchOpen]);
+  }, [searchOpen, mobileSearchOpen]);
 
   // Click outside para o menu do usuário
   useEffect(() => {
@@ -160,6 +172,22 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
             aria-controls="main-sidebar"
           >
             <Icon name="menu" className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileSearchOpen((prev) => {
+                const next = !prev;
+                if (next) setSearchOpen(true);
+                return next;
+              });
+            }}
+            aria-label={mobileSearchOpen ? 'Fechar busca global' : 'Abrir busca global'}
+            aria-expanded={mobileSearchOpen}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-surface-light text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground sm:hidden"
+          >
+            <Icon name={mobileSearchOpen ? 'close' : 'search'} className="h-4 w-4" />
           </button>
 
           <div className="relative hidden max-w-md flex-1 sm:block" ref={searchContainerRef}>
@@ -259,6 +287,41 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
           </div>
         </div>
       </div>
+
+      {mobileSearchOpen && (
+        <div
+          ref={mobileSearchContainerRef}
+          className="relative border-t border-border py-2.5 sm:hidden"
+        >
+          <div className="relative">
+            <Icon name="search" className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+            <input
+              ref={mobileSearchInputRef}
+              type="text"
+              placeholder="Buscar agentes, clientes, chamados..."
+              aria-label="Buscar agentes, clientes, chamados"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSearchOpen(true);
+              }}
+              onFocus={() => setSearchOpen(true)}
+              onKeyDown={handleSearchKeyDown}
+              className="min-h-11 w-full rounded-xl border border-border bg-input py-2 pl-10 pr-4 text-sm text-foreground placeholder-muted outline-none transition focus:border-primary/50 focus:ring-2 focus:ring-primary/30"
+            />
+
+            {searchOpen && (query.trim().length >= 3 || loading) && (
+              <SearchPalette
+                query={query}
+                results={results}
+                loading={loading}
+                error={error}
+                onClose={handleSearchClose}
+              />
+            )}
+          </div>
+        </div>
+      )}
     </header>
   );
 }

@@ -907,7 +907,7 @@ export function AgentWindowsUpdatesPanel({ agentId }: { agentId: string }) {
 
         {showFiltersBar && (
           <div className="flex flex-wrap items-end gap-2 rounded-xl border border-border bg-surface-light/40 p-2.5">
-            <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
+            <div className="relative w-full min-w-0 sm:min-w-[220px] sm:flex-1 sm:max-w-sm">
               <Input
                 label="Buscar"
                 value={searchInput}

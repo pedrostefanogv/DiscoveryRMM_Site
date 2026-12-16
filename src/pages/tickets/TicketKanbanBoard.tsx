@@ -27,23 +27,27 @@ interface TicketKanbanBoardProps {
 
 function KanbanColumn({
   state,
+  states,
   tickets,
   clientNames,
   userNames,
   onOpenTicket,
+  onMoveState,
 }: {
   state: WorkflowState;
+  states: WorkflowState[];
   tickets: Ticket[];
   clientNames: Map<string, string>;
   userNames: Map<string, string>;
   onOpenTicket: (ticketId: string) => void;
+  onMoveState: (ticket: Ticket, targetStateId: string) => Promise<void>;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: state.id });
 
   return (
     <div
       ref={setNodeRef}
-      className={`flex min-w-[280px] max-w-[320px] flex-1 flex-col rounded-xl border transition-colors ${
+      className={`flex min-w-[min(280px,calc(100vw-3rem))] max-w-[320px] flex-1 snap-start flex-col rounded-xl border transition-colors sm:min-w-[280px] ${
         isOver ? 'border-primary bg-primary/5' : 'border-border bg-surface-light/60'
       }`}
     >
@@ -51,7 +55,7 @@ function KanbanColumn({
         <TicketStateBadge name={state.name} color={state.color} />
         <Badge color="slate">{tickets.length}</Badge>
       </div>
-      <div className="flex max-h-[68vh] flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
+      <div className="flex max-h-[68dvh] flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
         {tickets.length === 0 ? (
           <p className="py-6 text-center text-xs text-muted">Arraste um chamado para cá</p>
         ) : (
@@ -59,9 +63,11 @@ function KanbanColumn({
             <KanbanCard
               key={ticket.id}
               ticket={ticket}
+              states={states}
               clientName={clientNames.get(ticket.clientId) ?? '-'}
               assigneeName={ticket.assignedToUserId ? userNames.get(ticket.assignedToUserId) : undefined}
               onOpen={() => onOpenTicket(ticket.id)}
+              onMoveState={onMoveState}
             />
           ))
         )}
@@ -72,15 +78,19 @@ function KanbanColumn({
 
 function KanbanCard({
   ticket,
+  states = [],
   clientName,
   assigneeName,
   onOpen,
+  onMoveState,
   isOverlay = false,
 }: {
   ticket: Ticket;
+  states?: WorkflowState[];
   clientName: string;
   assigneeName?: string;
   onOpen?: () => void;
+  onMoveState?: (ticket: Ticket, targetStateId: string) => Promise<void>;
   isOverlay?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
@@ -126,6 +136,31 @@ function KanbanCard({
         <div className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground">
           <Icon name="person" className="h-3 w-3 shrink-0" />
           <span className="truncate">{assigneeName}</span>
+        </div>
+      )}
+      {!isOverlay && onMoveState && states.length > 1 && (
+        <div
+          className="mt-2.5 border-t border-border/60 pt-2 sm:hidden"
+          onClick={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <select
+            aria-label="Mover chamado para estado"
+            value={ticket.workflowStateId ?? ''}
+            onChange={(event) => {
+              const nextStateId = event.target.value;
+              if (nextStateId && nextStateId !== ticket.workflowStateId) {
+                void onMoveState(ticket, nextStateId);
+              }
+            }}
+            className="min-h-10 w-full rounded-lg border border-border bg-input px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/30"
+          >
+            {states.map((s) => (
+              <option key={s.id} value={s.id}>
+                Mover: {s.name}
+              </option>
+            ))}
+          </select>
         </div>
       )}
     </div>
@@ -183,15 +218,17 @@ export function TicketKanbanBoard({
 
   return (
     <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-      <div className="flex gap-4 overflow-x-auto p-4">
+      <div className="flex snap-x snap-mandatory gap-4 overflow-x-auto p-3 sm:p-4">
         {orderedStates.map((state) => (
           <KanbanColumn
             key={state.id}
             state={state}
+            states={orderedStates}
             tickets={ticketsByState.get(state.id) ?? []}
             clientNames={clientNames}
             userNames={userNames}
             onOpenTicket={onOpenTicket}
+            onMoveState={onMoveState}
           />
         ))}
       </div>

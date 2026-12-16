@@ -65,7 +65,7 @@ export function AgentListView({
   }, [someSelected]);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-surface">
+    <div tabIndex={0} role="region" aria-label="Lista de agentes" className="overflow-x-auto rounded-xl border border-border bg-surface">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-border text-left">

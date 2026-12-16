@@ -8,6 +8,7 @@ export { PermissionMultiSelect, type PermissionOption, type PermissionMultiSelec
 export { DataTable, type Column } from "./DataTable";
 export { Pagination } from "./Pagination";
 export { Modal } from "./Modal";
+export { MobileFilterDrawer, type MobileFilterDrawerProps } from "./MobileFilterDrawer";
 export { ImageLightbox } from "./ImageLightbox";
 export { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 export { Input, Select, TextArea } from "./Input";

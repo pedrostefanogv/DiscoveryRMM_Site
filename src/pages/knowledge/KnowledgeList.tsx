@@ -663,7 +663,7 @@ export default function KnowledgeList() {
             }}
           >
             <div className="flex flex-wrap items-end gap-2">
-              <div className="min-w-[240px] flex-1">
+              <div className="w-full min-w-0 sm:min-w-[240px] sm:flex-1">
                 <Input
                   label="Playground RAG (simula busca da IA no chat)"
                   value={ragQuery}

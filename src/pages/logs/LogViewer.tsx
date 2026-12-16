@@ -13,10 +13,12 @@ import {
   Icon,
   Input,
   Loading,
+  MobileFilterDrawer,
   PageHeader,
   Select,
   StatCard,
 } from '@/components/ui';
+import { useIsBelowSm } from '@/hooks/useMediaQuery';
 import { useLogScopeOptions, useLogSummary, useLogsPage } from '@/hooks/useLogs';
 import { getLogLevelMeta } from '@/utils/labels';
 import { readDataField } from './logDataUtils';
@@ -188,6 +190,8 @@ export default function LogViewer() {
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [showDetailedAnalytics, setShowDetailedAnalytics] = useState(false);
   const [compactMode, setCompactMode] = useState(false);
+  const isBelowSm = useIsBelowSm();
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const scopeOptions = useLogScopeOptions();
   const logs = useLogsPage(appliedFilters);
@@ -566,57 +570,118 @@ export default function LogViewer() {
               />
             </div>
 
-            <div className="lg:col-span-2">
-              <Select
-                label="Nível"
-                options={levelOptions}
-                value={draftFilters.level !== undefined ? String(draftFilters.level) : ''}
-                onChange={e =>
-                  setDraftFilters(f => ({
-                    ...f,
-                    level: e.target.value ? (Number(e.target.value) as LogLevel) : undefined,
-                  }))
-                }
-              />
-            </div>
+            {isBelowSm ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <MobileFilterDrawer
+                  open={mobileFiltersOpen}
+                  onOpen={() => setMobileFiltersOpen(true)}
+                  onClose={() => setMobileFiltersOpen(false)}
+                  activeCount={[
+                    draftFilters.level !== undefined ? 'level' : '',
+                    draftFilters.source !== undefined ? 'source' : '',
+                    draftFilters.statusCode !== undefined ? 'status' : '',
+                  ].filter(Boolean).length}
+                  onClear={resetFilters}
+                >
+                  <Select
+                    label="Nível"
+                    options={levelOptions}
+                    value={draftFilters.level !== undefined ? String(draftFilters.level) : ''}
+                    onChange={e =>
+                      setDraftFilters(f => ({
+                        ...f,
+                        level: e.target.value ? (Number(e.target.value) as LogLevel) : undefined,
+                      }))
+                    }
+                  />
+                  <Select
+                    label="Fonte"
+                    options={sourceOptions}
+                    value={draftFilters.source !== undefined ? String(draftFilters.source) : ''}
+                    onChange={e =>
+                      setDraftFilters(f => ({
+                        ...f,
+                        source: e.target.value ? (Number(e.target.value) as LogSource) : undefined,
+                      }))
+                    }
+                  />
+                  <Input
+                    label="HTTP"
+                    type="number"
+                    placeholder="500"
+                    value={draftFilters.statusCode ?? ''}
+                    onChange={e =>
+                      setDraftFilters(f => ({
+                        ...f,
+                        statusCode: e.target.value ? Number(e.target.value) : undefined,
+                      }))
+                    }
+                  />
+                </MobileFilterDrawer>
+                <div className="ml-auto flex items-center gap-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
+                    Limpar
+                  </Button>
+                  <Button type="submit" size="sm">
+                    Aplicar
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="lg:col-span-2">
+                  <Select
+                    label="Nível"
+                    options={levelOptions}
+                    value={draftFilters.level !== undefined ? String(draftFilters.level) : ''}
+                    onChange={e =>
+                      setDraftFilters(f => ({
+                        ...f,
+                        level: e.target.value ? (Number(e.target.value) as LogLevel) : undefined,
+                      }))
+                    }
+                  />
+                </div>
 
-            <div className="lg:col-span-2">
-              <Select
-                label="Fonte"
-                options={sourceOptions}
-                value={draftFilters.source !== undefined ? String(draftFilters.source) : ''}
-                onChange={e =>
-                  setDraftFilters(f => ({
-                    ...f,
-                    source: e.target.value ? (Number(e.target.value) as LogSource) : undefined,
-                  }))
-                }
-              />
-            </div>
+                <div className="lg:col-span-2">
+                  <Select
+                    label="Fonte"
+                    options={sourceOptions}
+                    value={draftFilters.source !== undefined ? String(draftFilters.source) : ''}
+                    onChange={e =>
+                      setDraftFilters(f => ({
+                        ...f,
+                        source: e.target.value ? (Number(e.target.value) as LogSource) : undefined,
+                      }))
+                    }
+                  />
+                </div>
 
-            <div className="lg:col-span-1">
-              <Input
-                label="HTTP"
-                type="number"
-                placeholder="500"
-                value={draftFilters.statusCode ?? ''}
-                onChange={e =>
-                  setDraftFilters(f => ({
-                    ...f,
-                    statusCode: e.target.value ? Number(e.target.value) : undefined,
-                  }))
-                }
-              />
-            </div>
+                <div className="lg:col-span-1">
+                  <Input
+                    label="HTTP"
+                    type="number"
+                    placeholder="500"
+                    value={draftFilters.statusCode ?? ''}
+                    onChange={e =>
+                      setDraftFilters(f => ({
+                        ...f,
+                        statusCode: e.target.value ? Number(e.target.value) : undefined,
+                      }))
+                    }
+                  />
+                </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 lg:col-span-2">
-              <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
-                Limpar
-              </Button>
-              <Button type="submit" size="sm">
-                Aplicar
-              </Button>
-            </div>
+                <div className="flex flex-wrap items-center justify-end gap-2 lg:col-span-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
+                    Limpar
+                  </Button>
+                  <Button type="submit" size="sm">
+                    Aplicar
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Toggles de painéis extras */}

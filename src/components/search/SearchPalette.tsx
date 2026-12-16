@@ -84,7 +84,7 @@ export function SearchPalette({
 
   return (
     <div className="absolute left-0 right-0 top-full z-50 mt-2 w-full">
-      <div className="rounded-xl border border-border bg-surface/95 p-2 shadow-2xl backdrop-blur-xl">
+      <div className="max-h-[70dvh] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface/95 p-2 shadow-2xl backdrop-blur-xl">
         {/* Loading */}
         {loading && (
           <div className="flex items-center justify-center gap-2 py-6">
