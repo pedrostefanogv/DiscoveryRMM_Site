@@ -123,24 +123,92 @@ describe('Layout mobile — Sidebar, Header e AuthLayout', () => {
     expect(cardsGrid).toBeTruthy();
   });
 
-  it('MobileBottomNav respeita permissões e aciona onOpenMenu', () => {
+  it('MobileBottomNav adapta itens conforme a página atual e respeita permissões', () => {
+    const onOpenMenu = vi.fn();
+
+    // 1. Dashboard (padrão)
+    hasAnyPermissionMock.mockImplementation(() => true);
+    const { unmount: u1 } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <MobileBottomNav onOpenMenu={onOpenMenu} mobileMenuOpen={false} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Início').closest('a')?.getAttribute('aria-current')).toBe('page');
+    expect(screen.getByText('Agentes')).toBeTruthy();
+    expect(screen.getByText('Chamados')).toBeTruthy();
+    expect(screen.getByText('Fila')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+    expect(onOpenMenu).toHaveBeenCalledTimes(1);
+    u1();
+
+    // 2. Detalhe do Agente (/agents/:id)
+    const { unmount: u2 } = render(
+      <MemoryRouter initialEntries={['/agents/a-1']}>
+        <MobileBottomNav onOpenMenu={onOpenMenu} mobileMenuOpen={false} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Remoto').closest('a')?.getAttribute('href')).toBe(
+      '/agents/remote-session?agentId=a-1&tab=screen&autoConnect=1',
+    );
+    expect(screen.getByText('Terminal').closest('a')?.getAttribute('href')).toBe(
+      '/agents/remote-session?agentId=a-1&tab=terminal&autoConnect=1',
+    );
+    expect(screen.getByText('Arquivos').closest('a')?.getAttribute('href')).toBe(
+      '/agents/remote-session?agentId=a-1&tab=files&autoConnect=1',
+    );
+    expect(screen.getByText('Chat').closest('a')?.getAttribute('href')).toBe(
+      '/agents/a-1/support-chat?start=1',
+    );
+    u2();
+
+    // 2b. Detalhe do Agente sem permissão remota/chat usa slugs canônicos das abas
+    hasAnyPermissionMock.mockImplementation(() => false);
+    const { unmount: u2b } = render(
+      <MemoryRouter initialEntries={['/agents/a-1?tab=sensores']}>
+        <MobileBottomNav onOpenMenu={onOpenMenu} mobileMenuOpen={false} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button', { name: 'Sensores' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: 'Apps' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Logs' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Chamados' })).toBeTruthy();
+    u2b();
+    hasAnyPermissionMock.mockImplementation(() => true);
+
+    // 3. Detalhe do Chamado (/tickets/:id)
+    const { unmount: u3 } = render(
+      <MemoryRouter initialEntries={['/tickets/t-1']}>
+        <MobileBottomNav onOpenMenu={onOpenMenu} mobileMenuOpen={false} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button', { name: 'Comentários' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: 'Timeline' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Anexos' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeTruthy();
+    u3();
+
+    // 4. Automação (/automation)
+    const { unmount: u4 } = render(
+      <MemoryRouter initialEntries={['/automation/scripts']}>
+        <MobileBottomNav onOpenMenu={onOpenMenu} mobileMenuOpen={false} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Scripts').closest('a')?.getAttribute('aria-current')).toBe('page');
+    expect(screen.getByText('Tarefas')).toBeTruthy();
+    expect(screen.getByText('Operações')).toBeTruthy();
+    u4();
+
+    // 5. Filtragem por permissão em /agents (sem clients/sensors/patches)
     hasAnyPermissionMock.mockImplementation((perms?: string[]) =>
       Boolean(perms?.includes('agents.view')),
     );
-    const onOpenMenu = vi.fn();
-
     render(
       <MemoryRouter initialEntries={['/agents']}>
         <MobileBottomNav onOpenMenu={onOpenMenu} mobileMenuOpen={false} />
       </MemoryRouter>,
     );
-
-    expect(screen.getByText('Início')).toBeTruthy();
-    expect(screen.getByText('Agentes').closest('a')?.getAttribute('aria-current')).toBe('page');
-    expect(screen.queryByText('Chamados')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
-    expect(onOpenMenu).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Agentes')).toBeTruthy();
+    expect(screen.queryByText('Clientes')).toBeNull();
     hasAnyPermissionMock.mockImplementation(() => true);
   });
 

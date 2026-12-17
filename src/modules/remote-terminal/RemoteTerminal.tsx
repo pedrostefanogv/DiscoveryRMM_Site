@@ -46,6 +46,12 @@ const KEY_END = CSI + 'F';
 const KEY_END_ALT = CSI + '4~';
 const KEY_DELETE = CSI + '3~';
 
+export interface RemoteTerminalHandle {
+  sendInput: (data: string) => void;
+  clear: () => void;
+  focus: () => void;
+}
+
 interface RemoteTerminalProps {
   sessionId: string;
   agentId: string;
@@ -89,6 +95,8 @@ interface RemoteTerminalProps {
    * fallback e sustenta o replay (lastSeq) se o peer cair.
    */
   webrtc?: RemoteSessionResponse['webrtc'];
+  /** Referência opcional para controle imperativo (ex.: barra touch no mobile). */
+  handleRef?: React.RefObject<RemoteTerminalHandle | null>;
 }
 
 // TermReadyInfo compatível com o hook (avoid import cycle). Os campos v3 são
@@ -622,6 +630,7 @@ export default function RemoteTerminal({
   reconnectToken,
   isVisible = true,
   webrtc,
+  handleRef,
 }: RemoteTerminalProps) {
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -721,6 +730,18 @@ export default function RemoteTerminal({
   const [startupMs, setStartupMs] = useState<number | undefined>(undefined);
   const onStatusRef = useRef(onStatus);
   useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
+
+  useEffect(() => {
+    if (!handleRef) return;
+    handleRef.current = {
+      sendInput: (data: string) => sendData(data),
+      clear: () => termRef.current?.clear(),
+      focus: () => termRef.current?.focus(),
+    };
+    return () => {
+      handleRef.current = null;
+    };
+  }, [handleRef, sendData]);
 
   // ── T1/T2: helpers de completions e modo prompt (ConPTY) ────────────────
 

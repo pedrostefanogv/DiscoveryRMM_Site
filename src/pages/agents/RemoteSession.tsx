@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Icon, Button, Card, type MaterialSymbolName } from '@/components/ui';
 import { ThemeToggle } from '@/components/auth/ThemeToggle';
 
@@ -33,7 +33,7 @@ import {
   type InputLockChangedState,
 } from '@/modules/remote-screen/inputLock';
 import { fullscreenApi } from '@/utils/fullscreen';
-import RemoteTerminal, { getLastFittedTermDims } from '@/modules/remote-terminal/RemoteTerminal';
+import RemoteTerminal, { getLastFittedTermDims, type RemoteTerminalHandle } from '@/modules/remote-terminal/RemoteTerminal';
 import RemoteFiles from '@/modules/remote-files/RemoteFiles';
 import RemoteProxy from '@/modules/remote-proxy/RemoteProxy';
 import {
@@ -63,7 +63,7 @@ import {
 import { loadAuthSession } from '@/auth/storage';
 import { realtimeConfig, resolveNatsWsUrl } from '@/config/realtime';
 import RemoteConsentNotice from '@/modules/remote-screen/RemoteConsentNotice';
-import { openAgentSupportChatWindow } from './agentSupportChatLauncher';
+import { agentSupportChatPopupUrl, openAgentSupportChatWindow } from './agentSupportChatLauncher';
 
 type Tab = 'screen' | 'terminal' | 'files' | 'proxy' | 'rdp' | 'processes' | 'services' | 'registry';
 const TAB_ICONS: Record<Tab, MaterialSymbolName> = {
@@ -256,6 +256,7 @@ function SessionLivenessBadge({
 
 export default function RemoteSession() {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
 
   const agentId = searchParams.get('agentId') ?? '';
   const ticketId = searchParams.get('ticketId') || undefined;
@@ -457,7 +458,16 @@ export default function RemoteSession() {
   }, []);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<Tab>('screen');
+  const [activeTab, setActiveTab] = useState<Tab>(() => {
+    const raw = searchParams.get('tab');
+    const validTabs: Tab[] = ['screen', 'terminal', 'files', 'rdp', 'processes', 'services', 'registry', 'proxy'];
+    return raw && validTabs.includes(raw as Tab) ? (raw as Tab) : 'screen';
+  });
+  const [mobileTabsOpen, setMobileTabsOpen] = useState(false);
+  const [mobileKeysOpen, setMobileKeysOpen] = useState(false);
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
+  const autoConnect = searchParams.get('autoConnect') === '1';
+  const autoConnectFiredRef = useRef(false);
 
   // Sessões por aba — cada aba inicia a própria sessão sob demanda.
   const [sessions, setSessions] = useState<Partial<Record<Tab, TabSession>>>({});
@@ -671,6 +681,7 @@ export default function RemoteSession() {
   // O envio depende do WebSocket do viewer: o pai usa o handle imperativo e
   // recebe o estado do bloqueio pelo callback do viewer (fonte: agent).
   const screenViewerRef = useRef<RemoteScreenViewerHandle | null>(null);
+  const terminalHandleRef = useRef<RemoteTerminalHandle | null>(null);
   // Controles da aba RDP (teclas especiais / tela cheia) vivem no rodapé
   // unificado, como na aba Tela — o viewer só expõe o handle.
   const rdpViewerRef = useRef<RemoteRdpHandle | null>(null);
@@ -1784,7 +1795,11 @@ export default function RemoteSession() {
     await Promise.allSettled(
       unique.map((s) => remoteSessionsApi.stopSession(agentId, s.sessionId)),
     );
-    window.close();
+    if (typeof window !== 'undefined' && window.opener) {
+      window.close();
+      return;
+    }
+    navigate(agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents', { replace: true });
   };
 
   /**
@@ -1798,10 +1813,14 @@ export default function RemoteSession() {
    */
   const handleOpenSupportChat = () => {
     if (!agentId) return;
+    if (typeof window !== 'undefined' && !window.opener) {
+      navigate(agentSupportChatPopupUrl(agentId, true));
+      return;
+    }
     try {
       openAgentSupportChatWindow(agentId, true);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Falha ao abrir o chat de suporte.');
+    } catch {
+      navigate(agentSupportChatPopupUrl(agentId, true));
     }
   };
 
@@ -1822,6 +1841,33 @@ export default function RemoteSession() {
   useEffect(() => {
     return fullscreenApi.onChange((fs) => setScreenFullscreen(fs));
   }, []);
+
+  useEffect(() => {
+    if (!autoConnect || !agentId || autoConnectFiredRef.current) return;
+    let cancelled = false;
+    void (async () => {
+      await tokenReadyRef.current?.promise;
+      if (cancelled || autoConnectFiredRef.current) return;
+      autoConnectFiredRef.current = true;
+      await startTabSession(activeTab);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [autoConnect, agentId, activeTab, startTabSession]);
+
+  useEffect(() => {
+    if (!mobileTabsOpen && !mobileKeysOpen && !mobileOptionsOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileTabsOpen(false);
+        setMobileKeysOpen(false);
+        setMobileOptionsOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [mobileTabsOpen, mobileKeysOpen, mobileOptionsOpen]);
 
   // O estado de tela cheia do RDP também precisa de um listener AQUI, no pai.
   // O viewer é DESMONTADO ao trocar de aba; sem isto ninguém mais notificaria e
@@ -1924,6 +1970,16 @@ export default function RemoteSession() {
           que consumiam ~36px de altura útil do viewer. */}
       <div className={`flex flex-wrap items-center gap-2 px-2 py-1.5 bg-surface border-b border-border text-xs ${screenFullscreen && activeTab === 'screen' && screenSession ? 'hidden' : ''}`}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
+          {typeof window !== 'undefined' && !window.opener && (
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              aria-label="Voltar"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-light text-foreground hover:bg-surface-hover lg:hidden"
+            >
+              <Icon name="arrow_back" className="h-4 w-4" />
+            </button>
+          )}
           {agentIdentity && (
             <span
               className="inline-flex min-w-0 items-center gap-1 px-2 py-0.5 rounded bg-surface-hover text-foreground/80 text-xs font-medium truncate max-w-[28vw]"
@@ -2151,7 +2207,7 @@ export default function RemoteSession() {
               quebra em 2 linhas em janelas estreitas — e os controles só-da-tela
               (qualidade/monitor) não se intrometem entre eles. O ponto no seletor
               indica que a aba já tem sessão ativa. */}
-          <div className="flex items-center gap-2">
+          <div className="hidden items-center gap-2 lg:flex">
             <div className="flex items-center gap-0.5">
               <Icon name={TAB_ICONS[activeTab]} className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
               <select
@@ -2278,6 +2334,7 @@ export default function RemoteSession() {
             <div className="flex-1">
               <RemoteTerminal
                   key={`terminal-${sessions.terminal.sessionId}`}
+                  handleRef={terminalHandleRef}
                   sessionId={sessions.terminal.sessionId}
                   agentId={agentId}
                   natsSubject={sessions.terminal.natsSubject}
@@ -2518,8 +2575,8 @@ export default function RemoteSession() {
         )}
       </div>
 
-      {/* Barra de rodapé unificada — Reconectar/Encerrar da aba ativa + gravação */}
-      <div className={`flex items-center gap-2 px-2 py-1.5 bg-surface border-t border-border text-xs ${screenFullscreen && activeTab === 'screen' && screenSession ? 'hidden' : ''}`}>
+      {/* Barra de rodapé unificada (desktop) — Reconectar/Encerrar da aba ativa + gravação */}
+      <div className={`hidden items-center gap-2 px-2 py-1.5 bg-surface border-t border-border text-xs lg:flex ${screenFullscreen && activeTab === 'screen' && screenSession ? '!hidden' : ''}`}>
         {/* Mesmo sem sessão ativa, se houver conflito (sessão presa no agent) o
             botão "Forçar conexão" permanece acessível para sobrepor. */}
         {activeSession && (
@@ -2813,53 +2870,470 @@ export default function RemoteSession() {
         </div>
       </div>
 
-      {/* Barra rápida de teclas e zoom para telas touch (< lg) */}
-      {((activeTab === 'screen' && screenSession) || (activeTab === 'rdp' && sessions.rdp)) && !screenFullscreen && (
-        <div
-          role="toolbar"
-          aria-label="Atalhos rápidos mobile"
-          className="flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] lg:hidden"
+      {/* Menu inferior contextual para dispositivos móveis (< lg) */}
+      {!(screenFullscreen && activeTab === 'screen' && screenSession) && (
+        <nav
+          aria-label="Ações da sessão remota"
+          className="border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
         >
-          {(
-            [
-              { id: 'ctrl+alt+del', label: 'Ctrl+Alt+Del' },
-              { id: 'win', label: 'Win' },
-              { id: 'alt+tab', label: 'Alt+Tab' },
-              { id: 'ctrl+shift+esc', label: 'Ger. Tarefas' },
-              { id: 'win+d', label: 'Win+D' },
-              { id: 'win+l', label: 'Win+L' },
-            ] as const
-          ).map((item) => (
+          <div className="flex items-stretch justify-around px-1">
+            {activeTab === 'screen' && screenSession ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMobileKeysOpen(true)}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                >
+                  <Icon name="key" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Teclas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileOptionsOpen(true)}
+                  aria-expanded={mobileOptionsOpen}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                >
+                  <Icon name="tune" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Opções</span>
+                </button>
+                {agentId && (
+                  <button
+                    type="button"
+                    onClick={handleOpenSupportChat}
+                    className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                  >
+                    <Icon name="chat" className="h-5 w-5 shrink-0" />
+                    <span className="truncate">Chat</span>
+                  </button>
+                )}
+              </>
+            ) : activeTab === 'rdp' && sessions.rdp ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMobileKeysOpen(true)}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                >
+                  <Icon name="key" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Teclas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { void rdpViewerRef.current?.grantClipboard(); }}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                >
+                  <Icon name="content_paste" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Clipboard</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleReconnect('rdp')}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                >
+                  <Icon name="refresh" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Reconectar</span>
+                </button>
+                {agentId && (
+                  <button
+                    type="button"
+                    onClick={handleOpenSupportChat}
+                    className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                  >
+                    <Icon name="chat" className="h-5 w-5 shrink-0" />
+                    <span className="truncate">Chat</span>
+                  </button>
+                )}
+              </>
+            ) : activeTab === 'terminal' && sessions.terminal ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    terminalHandleRef.current?.sendInput('\x03');
+                    terminalHandleRef.current?.focus();
+                  }}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                >
+                  <Icon name="cancel" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Ctrl+C</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    terminalHandleRef.current?.sendInput('\t');
+                    terminalHandleRef.current?.focus();
+                  }}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                >
+                  <Icon name="arrow_forward" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Tab</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    terminalHandleRef.current?.sendInput('\x1b[A');
+                    terminalHandleRef.current?.focus();
+                  }}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                >
+                  <Icon name="arrow_upward" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Anterior</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    terminalHandleRef.current?.clear();
+                    terminalHandleRef.current?.sendInput('\x0c');
+                    terminalHandleRef.current?.focus();
+                  }}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                >
+                  <Icon name="cleaning_services" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Limpar</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {activeSession ? (
+                  <button
+                    type="button"
+                    onClick={() => handleReconnect(activeTab)}
+                    className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                  >
+                    <Icon name="refresh" className="h-5 w-5 shrink-0" />
+                    <span className="truncate">Reconectar</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={connectingTab === activeTab}
+                    onClick={() => { void startTabSession(activeTab); }}
+                    className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-primary disabled:opacity-50"
+                  >
+                    <Icon name="bolt" className="h-5 w-5 shrink-0" />
+                    <span className="truncate">Conectar</span>
+                  </button>
+                )}
+                {agentId && (
+                  <button
+                    type="button"
+                    onClick={handleOpenSupportChat}
+                    className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-foreground hover:text-primary"
+                  >
+                    <Icon name="chat" className="h-5 w-5 shrink-0" />
+                    <span className="truncate">Chat</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleStop}
+                  className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-danger"
+                >
+                  <Icon name="power_settings_new" className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Fechar</span>
+                </button>
+              </>
+            )}
             <button
-              key={item.id}
               type="button"
-              onClick={() => {
-                if (activeTab === 'rdp') rdpViewerRef.current?.sendSpecialKey(item.id);
-                else screenViewerRef.current?.sendSpecialKey(item.id);
-              }}
-              className="min-h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-surface-light px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+              onClick={() => setMobileTabsOpen(true)}
+              aria-expanded={mobileTabsOpen}
+              className="relative flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-primary"
             >
-              {item.label}
+              <span className="relative inline-flex">
+                <Icon name={TAB_ICONS[activeTab]} className="h-5 w-5 shrink-0" />
+                {activeLivenessTabs.length > 0 && (
+                  <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-success px-1 text-[10px] font-bold leading-none text-white">
+                    {activeLivenessTabs.length}
+                  </span>
+                )}
+              </span>
+              <span className="truncate">Abas</span>
             </button>
-          ))}
-          {activeTab === 'screen' && (
-            <>
+          </div>
+        </nav>
+      )}
+
+      {/* Bottom Sheet: Trocar aba da sessão remota */}
+      {mobileTabsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-sm lg:hidden"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setMobileTabsOpen(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setMobileTabsOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Abas do acesso remoto"
+            className="w-full rounded-t-2xl border-t border-border bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-foreground">Ferramentas remotas</h2>
               <button
                 type="button"
-                onClick={() => setScreenScale((s) => (s === 'fit' ? '100%' : 'fit'))}
-                className="min-h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-surface-light px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+                onClick={() => setMobileTabsOpen(false)}
+                aria-label="Fechar abas"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-light hover:text-foreground"
               >
-                {screenScale === 'fit' ? 'Escala: Fit' : 'Escala: 1:1'}
+                <Icon name="close" className="h-5 w-5" />
               </button>
+            </div>
+            <div className="space-y-2">
+              {tabs.map((tab) => {
+                const connected =
+                  tab.key === 'processes' || tab.key === 'services'
+                    ? !!processSession
+                    : !!sessions[tab.key];
+                const isActive = activeTab === tab.key;
+                return (
+                  <div
+                    key={tab.key}
+                    className={`flex items-center gap-2 rounded-xl border p-1.5 transition-colors ${
+                      isActive
+                        ? 'border-primary bg-primary/15 text-primary'
+                        : 'border-border bg-surface-light text-foreground'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(tab.key);
+                        setMobileTabsOpen(false);
+                      }}
+                      className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-2 text-left text-xs font-medium"
+                    >
+                      <Icon name={TAB_ICONS[tab.key]} className="h-4 w-4 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">{tab.label}</span>
+                      {connected && <span className="h-2 w-2 shrink-0 rounded-full bg-success" />}
+                    </button>
+                    {connected && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleReconnect(tab.key);
+                            setMobileTabsOpen(false);
+                          }}
+                          aria-label={`Reconectar ${tab.label}`}
+                          title={`Reconectar ${tab.label}`}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-surface text-foreground hover:bg-surface-hover"
+                        >
+                          <Icon name="refresh" className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void stopTabSession(tab.key);
+                          }}
+                          aria-label={`Encerrar ${tab.label}`}
+                          title={`Encerrar ${tab.label}`}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-danger/30 bg-danger/10 text-danger hover:bg-danger/20"
+                        >
+                          <Icon name="power_settings_new" className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sheet: Teclas especiais (Tela / RDP) */}
+      {mobileKeysOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-sm lg:hidden"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setMobileKeysOpen(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setMobileKeysOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Teclas especiais"
+            className="w-full rounded-t-2xl border-t border-border bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-foreground">Teclas especiais</h2>
               <button
                 type="button"
-                onClick={toggleScreenFullscreen}
-                className="min-h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-surface-light px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+                onClick={() => setMobileKeysOpen(false)}
+                aria-label="Fechar teclas especiais"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-light hover:text-foreground"
               >
-                Tela cheia
+                <Icon name="close" className="h-5 w-5" />
               </button>
-            </>
-          )}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'ctrl+alt+del', label: 'Ctrl+Alt+Del' },
+                  { id: 'win', label: 'Win (Iniciar)' },
+                  { id: 'alt+tab', label: 'Alt+Tab' },
+                  { id: 'ctrl+shift+esc', label: 'Ger. Tarefas' },
+                  { id: 'win+d', label: 'Win+D' },
+                  { id: 'win+l', label: 'Win+L (Bloquear)' },
+                  { id: 'alt+f4', label: 'Alt+F4' },
+                  { id: 'win+r', label: 'Win+R (Executar)' },
+                  { id: 'printscreen', label: 'Print Screen' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (activeTab === 'rdp') rdpViewerRef.current?.sendSpecialKey(item.id);
+                    else screenViewerRef.current?.sendSpecialKey(item.id);
+                    setMobileKeysOpen(false);
+                  }}
+                  className="flex min-h-11 items-center justify-center rounded-xl border border-border bg-surface-light px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sheet: Opções de Tela (Monitor, Qualidade, Escala, Tela cheia, KVM Lock) */}
+      {mobileOptionsOpen && activeTab === 'screen' && screenSession && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-sm lg:hidden"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setMobileOptionsOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Opções da tela remota"
+            className="max-h-[85dvh] w-full overflow-y-auto rounded-t-2xl border-t border-border bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-foreground">Opções da tela remota</h2>
+              <button
+                type="button"
+                onClick={() => setMobileOptionsOpen(false)}
+                aria-label="Fechar opções"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-light hover:text-foreground"
+              >
+                <Icon name="close" className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <p className="mb-1.5 text-xs font-medium text-muted">Qualidade da imagem</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'auto', label: 'Auto' },
+                      { id: 'hd', label: 'HD' },
+                      { id: 'manual', label: 'Manual' },
+                    ] as const
+                  ).map((q) => (
+                    <button
+                      key={q.id}
+                      type="button"
+                      disabled={qualityChanging || connectingTab === 'screen'}
+                      onClick={() => {
+                        void handleQualityModeChange(q.id);
+                      }}
+                      className={`min-h-11 rounded-xl border px-3 text-xs font-medium transition-colors disabled:opacity-50 ${
+                        qualityMode === q.id
+                          ? 'border-primary bg-primary/15 text-primary'
+                          : 'border-border bg-surface-light text-foreground hover:bg-surface-hover'
+                      }`}
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {monitors.length > 1 && (
+                <div>
+                  <p className="mb-1.5 text-xs font-medium text-muted">Monitor remoto</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {monitors.map((m) => (
+                      <button
+                        key={m.index}
+                        type="button"
+                        disabled={monitorChanging}
+                        onClick={() => {
+                          void handleMonitorChange(m.index);
+                          setMobileOptionsOpen(false);
+                        }}
+                        className={`min-h-11 rounded-xl border px-3 text-xs font-medium transition-colors disabled:opacity-50 ${
+                          monitorIndex === m.index
+                            ? 'border-primary bg-primary/15 text-primary'
+                            : 'border-border bg-surface-light text-foreground hover:bg-surface-hover'
+                        }`}
+                      >
+                        Monitor {m.index + 1} ({m.width}×{m.height})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScreenScale((s) => (s === 'fit' ? '100%' : 'fit'));
+                    setMobileOptionsOpen(false);
+                  }}
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-surface-light px-3 text-xs font-medium text-foreground hover:bg-surface-hover"
+                >
+                  <Icon name="open_with" className="h-4 w-4" />
+                  <span>{screenScale === 'fit' ? 'Escala: Fit' : 'Escala: 1:1'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOptionsOpen(false);
+                    void toggleScreenFullscreen();
+                  }}
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-surface-light px-3 text-xs font-medium text-foreground hover:bg-surface-hover"
+                >
+                  <Icon name="open_in_full" className="h-4 w-4" />
+                  <span>Tela cheia</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const nextLocked = !inputLockState?.locked;
+                  screenViewerRef.current?.setInputLock(nextLocked);
+                  setMobileOptionsOpen(false);
+                }}
+                className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors ${
+                  inputLockState?.locked
+                    ? 'border-danger/50 bg-danger/15 text-danger'
+                    : 'border-border bg-surface-light text-foreground hover:bg-surface-hover'
+                }`}
+              >
+                <Icon name={inputLockState?.locked ? 'lock_open' : 'lock'} className="h-4 w-4" />
+                <span>
+                  {inputLockState?.locked
+                    ? 'Destravar entrada da máquina remota'
+                    : 'Travar teclado/mouse da máquina remota'}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2904,7 +3378,7 @@ export default function RemoteSession() {
         <div className="absolute top-2 left-2 z-50 flex items-center gap-1.5">
           <button
             type="button"
-            className="inline-flex h-7 w-7 items-center justify-center rounded bg-surface/70 text-sm text-foreground opacity-70 shadow ring-1 ring-border backdrop-blur-sm transition-opacity hover:bg-surface hover:opacity-100"
+            className="inline-flex h-11 w-11 items-center justify-center rounded bg-surface/70 text-sm text-foreground opacity-70 shadow ring-1 ring-border backdrop-blur-sm transition-opacity hover:bg-surface hover:opacity-100 lg:h-7 lg:w-7"
             onClick={toggleScreenFullscreen}
             title="Sair da tela cheia (Esc)"
             aria-label="Sair da tela cheia"
