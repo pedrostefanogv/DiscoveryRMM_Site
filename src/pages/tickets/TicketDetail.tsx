@@ -93,7 +93,7 @@ import type {
 } from '@/api';
 import toast from 'react-hot-toast';
 import { getTicketPriorityMeta } from '@/utils/labels';
-import { triggerBlobDownload, isImageAttachment } from '@/utils/chatAttachment';
+import { triggerBlobDownload, isImageAttachment, isVideoAttachment } from '@/utils/chatAttachment';
 import { upsertCommentPage, type CommentPage } from '@/utils/commentPages';
 import { TicketUploadLinksPanel } from './TicketUploadLinksPanel';
 import { summarizeAcceptedMimeTypes } from '@/utils/fileAcceptSummary';
@@ -3450,11 +3450,14 @@ function AttachmentPreviewButton({
   const [url, setUrl] = useState<string | null>(null);
   const [hover, setHover] = useState<{ top: number; left: number; below: boolean } | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [videoModalOpen, setVideoModalOpen] = useState(false);
+  const [videoLoading, setVideoLoading] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   // URL do blob: criada sob demanda e revogada UMA vez, no unmount.
   const objectUrlRef = useRef<string | null>(null);
   const aliveRef = useRef(true);
   const isImage = isImageAttachment(attachment.contentType, attachment.fileName);
+  const isVideo = isVideoAttachment(attachment.contentType, attachment.fileName);
 
   // Um único download autenticado serve miniatura, hover e modal. O anexo é do
   // COMENTÁRIO quando há commentId; senão, do repositório do chamado.
@@ -3522,6 +3525,23 @@ function AttachmentPreviewButton({
         ref={buttonRef}
         type="button"
         onClick={() => {
+          if (isVideo) {
+            if (url) {
+              setVideoModalOpen(true);
+              return;
+            }
+            setVideoLoading(true);
+            void ensureImageUrl()
+              .then((created) => {
+                if (!aliveRef.current) return;
+                if (created) setVideoModalOpen(true);
+                else toast.error('Não foi possível carregar o vídeo.');
+              })
+              .finally(() => {
+                if (aliveRef.current) setVideoLoading(false);
+              });
+            return;
+          }
           if (!isImage) {
             download();
             return;
@@ -3539,7 +3559,7 @@ function AttachmentPreviewButton({
         }}
         onMouseEnter={showHoverPreview}
         onMouseLeave={() => setHover(null)}
-        title={`${attachment.fileName} — ${formatBytes(attachment.sizeBytes ?? 0)}${isImage ? ' (clique para ampliar)' : ''}`}
+        title={`${attachment.fileName} — ${formatBytes(attachment.sizeBytes ?? 0)}${isImage ? ' (clique para ampliar)' : isVideo ? ' (clique para assistir)' : ''}`}
         className={buttonClassName}
       >
         {isImage && url ? (
@@ -3548,6 +3568,8 @@ function AttachmentPreviewButton({
             alt={attachment.fileName}
             className="h-8 w-8 shrink-0 rounded border border-border object-cover"
           />
+        ) : isVideo ? (
+          <Icon name="videocam" className={`h-4 w-4 shrink-0 text-primary${videoLoading ? ' animate-pulse' : ''}`} />
         ) : (
           <Icon name="draft" className="h-4 w-4 shrink-0 text-muted" />
         )}
@@ -3584,6 +3606,46 @@ function AttachmentPreviewButton({
           download();
         }}
       />
+      {videoModalOpen && url &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setVideoModalOpen(false);
+            }}
+          >
+            <div className="flex max-h-[90vh] max-w-[92vw] flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-2xl">
+              <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+                <span className="truncate text-sm font-medium text-foreground">{attachment.fileName}</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={download}
+                    className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-light"
+                  >
+                    Baixar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVideoModalOpen(false)}
+                    className="rounded-md px-2 py-1 text-sm text-muted hover:bg-surface-light hover:text-foreground"
+                    aria-label="Fechar"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+              <video
+                src={url}
+                controls
+                autoPlay
+                playsInline
+                className="max-h-[78vh] max-w-[88vw] bg-black"
+              />
+            </div>
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

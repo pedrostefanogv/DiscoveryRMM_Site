@@ -78,6 +78,19 @@ export function isImageAttachment(contentType?: string | null, fileName?: string
  */
 export const BLOB_DOWNLOAD_REVOKE_MS = 30_000;
 
+const VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
+const VIDEO_EXTENSIONS = ['.mp4', '.webm'];
+
+/** O anexo é um vídeo reproduzível em `<video>` no navegador (MP4/WebM)? */
+export function isVideoAttachment(contentType?: string | null, fileName?: string | null): boolean {
+  const type = String(contentType ?? '').trim().toLowerCase().split(';')[0].trim();
+  if (VIDEO_TYPES.has(type)) return true;
+  if (type && type !== 'application/octet-stream') return false;
+
+  const name = String(fileName ?? '').trim().toLowerCase();
+  return VIDEO_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
 /** Dispara o download de um blob já autenticado (same-origin). */
 export function triggerBlobDownload(blob: Blob, fileName: string): void {
   const objectUrl = URL.createObjectURL(blob);
