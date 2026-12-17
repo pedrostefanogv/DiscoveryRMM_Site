@@ -215,4 +215,38 @@ describe('Dashboard', () => {
     expect(screen.getByTestId('object-storage-card')).toBeTruthy();
     expect(screen.getByTestId('p2p-card')).toBeTruthy();
   });
+
+  it('usa "Indeterminado" (warning) e "Manutenção" (info) no card Saúde dos Agentes', () => {
+    const summary = makeSummary();
+    summary.agents = {
+      total: 8,
+      online: 4,
+      offline: 1,
+      stale: 2,
+      maintenance: 1,
+      error: 0,
+      onlineGraceSeconds: 120,
+    };
+    mocks.summary = summary;
+    mocks.realtime = makeRealtime();
+
+    const { container } = renderDashboard();
+
+    expect(screen.getByText('Indeterminado')).toBeTruthy();
+    expect(screen.queryByText('Stale')).toBeNull();
+
+    const maintenanceProgress = screen.getByLabelText('Manutenção: 1 de 8');
+    expect(maintenanceProgress.className).toContain('status-bar-info');
+    expect(maintenanceProgress.className).not.toContain('status-bar-primary');
+
+    const staleProgress = screen.getByLabelText('Indeterminado: 2 de 8');
+    expect(staleProgress.className).toContain('status-bar-warning');
+
+    expect(container.querySelector('[title="Manutenção: 1"]')?.className).toContain('bg-info');
+    expect(container.querySelector('[title="Indeterminado: 2"]')?.className).toContain('bg-warning');
+
+    // Itens do card Saúde dos Agentes devem ser clicáveis para filtrar /agents
+    expect(screen.getByRole('button', { name: /Indeterminado/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Manutenção/ })).toBeTruthy();
+  });
 });

@@ -244,6 +244,8 @@ export interface Agent {
   maintenanceChangedByUserId?: string | null;
   /** Expiração automática da manutenção (ISO 8601), quando definida. */
   maintenanceUntilUtc?: string | null;
+  /** Verdadeiro quando o agente está Online no banco, mas sem heartbeat recente (indeterminado). */
+  isStale?: boolean;
 }
 
 export interface SetMaintenanceRequest {

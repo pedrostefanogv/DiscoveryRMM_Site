@@ -39,6 +39,7 @@ export const AGENT_OFFLINE_FALLBACK_MS = parseFallbackMs(
 export interface AgentStatusLike {
   status?: "Online" | "Offline";
   isOnline?: boolean | null;
+  isStale?: boolean;
   lastSeenAt?: string | null;
   lastSeen?: string | null;
 }
@@ -82,6 +83,16 @@ export function isAgentOnlineNow(
   }
 
   return false;
+}
+
+export function isAgentStaleNow(
+  agent: AgentStatusLike,
+  now = Date.now(),
+): boolean {
+  if (isAgentOnlineNow(agent, now)) {
+    return false;
+  }
+  return agent.isStale === true || agent.status === "Online";
 }
 
 /**

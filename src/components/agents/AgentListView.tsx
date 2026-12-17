@@ -7,7 +7,7 @@ import {
   getAgentDeviceIconBoxClass,
   type AgentCardAgent,
 } from './AgentCard';
-import { getAgentLastSeen, isAgentOnlineNow } from '@/utils/agentStatus';
+import { getAgentLastSeen, isAgentOnlineNow, isAgentStaleNow } from '@/utils/agentStatus';
 import { batteryFromMetrics, machineTypeLabel } from '@/utils/agentPower';
 import { BatteryGauge } from '@/components/ui';
 
@@ -103,6 +103,7 @@ export function AgentListView({
         <tbody className="divide-y divide-black/10 dark:divide-white/5">
           {agents.map(a => {
             const online = isAgentOnlineNow(a, now);
+            const stale = isAgentStaleNow(a, now);
             const lastSeen = getAgentLastSeen(a);
             const displayName = a.displayName ?? a.hostname;
             const isZeroTouchPending = a.zeroTouchPending === true;
@@ -234,10 +235,19 @@ export function AgentListView({
                   ) : isZeroTouchPending ? (
                     <Badge color="warning">Aguardando aprovação</Badge>
                   ) : (
-                    <Badge color={online ? 'success' : 'slate'}>
-                      <span className="flex items-center gap-1">
-                        {online ? <Icon name="wifi" className="h-2.5 w-2.5" /> : <Icon name="wifi_off" className="h-2.5 w-2.5" />}
-                        {online ? 'Online' : 'Offline'}
+                    <Badge color={online ? 'success' : stale ? 'warning' : 'slate'}>
+                      <span
+                        className="flex items-center gap-1"
+                        title={stale ? 'Sem atualização recente de heartbeat (status indeterminado)' : undefined}
+                      >
+                        {online ? (
+                          <Icon name="wifi" className="h-2.5 w-2.5" />
+                        ) : stale ? (
+                          <Icon name="schedule" className="h-2.5 w-2.5" />
+                        ) : (
+                          <Icon name="wifi_off" className="h-2.5 w-2.5" />
+                        )}
+                        {online ? 'Online' : stale ? 'Indeterminado' : 'Offline'}
                       </span>
                     </Badge>
                   )}

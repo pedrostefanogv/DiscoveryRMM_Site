@@ -2,7 +2,7 @@ import type { KeyboardEvent, MouseEvent } from 'react';
 import { Icon, Badge, MetricBar, BatteryGauge } from '@/components/ui';
 import { agentRebootTooltip, hasPendingReboot } from '@/utils/agentReboot';
 import type { Agent } from '@/api';
-import { getAgentLastSeen, isAgentOnlineNow } from '@/utils/agentStatus';
+import { getAgentLastSeen, isAgentOnlineNow, isAgentStaleNow } from '@/utils/agentStatus';
 import { formatDateCompact } from '@/utils/format';
 import {
   batteryFromMetrics,
@@ -202,6 +202,7 @@ export function AgentCard({
   onToggleSelect,
 }: AgentCardProps) {
   const online = isAgentOnlineNow(agent, now);
+  const stale = isAgentStaleNow(agent, now);
   const lastSeen = getAgentLastSeen(agent);
   const displayName = agent.displayName ?? agent.hostname;
   const isZeroTouchPending = agent.zeroTouchPending === true;
@@ -243,10 +244,19 @@ export function AgentCard({
           ícone de tomada/carregando). O selo textual de notebook saiu — o ícone
           do dispositivo já o distingue. */}
       <div className="absolute right-4 top-4 flex flex-col items-end gap-1.5">
-        <Badge color={online ? 'success' : 'slate'}>
-          <span className="flex items-center gap-1">
-            {online ? <Icon name="wifi" className="h-2.5 w-2.5" /> : <Icon name="wifi_off" className="h-2.5 w-2.5" />}
-            {online ? 'Online' : 'Offline'}
+        <Badge color={online ? 'success' : stale ? 'warning' : 'slate'}>
+          <span
+            className="flex items-center gap-1"
+            title={stale ? 'Sem atualização recente de heartbeat (status indeterminado)' : undefined}
+          >
+            {online ? (
+              <Icon name="wifi" className="h-2.5 w-2.5" />
+            ) : stale ? (
+              <Icon name="schedule" className="h-2.5 w-2.5" />
+            ) : (
+              <Icon name="wifi_off" className="h-2.5 w-2.5" />
+            )}
+            {online ? 'Online' : stale ? 'Indeterminado' : 'Offline'}
           </span>
         </Badge>
         {battery && (

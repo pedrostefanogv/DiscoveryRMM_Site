@@ -30,7 +30,7 @@ import { PowerActionVerbDialog } from '@/components/agents/PowerActionVerbDialog
 import { POWER_ACTION_VERBS, getPowerActionVerb, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
 import { ADVANCED_ACTIONS, ADVANCED_MENU_ICON } from '@/components/agents/advancedActions';
 import type { Agent, PowerActionKind } from '@/api';
-import { getAgentLastSeen, isAgentOnlineNow, isAgentPossiblyOnline } from '@/utils/agentStatus';
+import { getAgentLastSeen, isAgentOnlineNow, isAgentPossiblyOnline, isAgentStaleNow } from '@/utils/agentStatus';
 import { hasPendingWindowsUpdatePowerOption } from '@/utils/agentReboot';
 import { requestFullInventory } from '@/utils/agentInventoryRefresh';
 import InventoryRefreshModal from '@/components/agents/InventoryRefreshModal';
@@ -134,8 +134,8 @@ function compareAgentsBySort(
   } else if (sortBy === 'client') {
     baseComparison = compareText(a.clientName, b.clientName);
   } else if (sortBy === 'status') {
-    const aRank = isAgentOnlineNow(a, now) ? 0 : 1;
-    const bRank = isAgentOnlineNow(b, now) ? 0 : 1;
+    const aRank = isAgentOnlineNow(a, now) ? 0 : isAgentStaleNow(a, now) ? 1 : 2;
+    const bRank = isAgentOnlineNow(b, now) ? 0 : isAgentStaleNow(b, now) ? 1 : 2;
     baseComparison = aRank - bRank;
   } else if (sortBy === 'lastSeen') {
     const aSeen = getAgentLastSeenMs(a);
@@ -205,9 +205,9 @@ export default function AgentList() {
   const deferredSearch = useDeferredValue(search);
   const [filterClient, setFilterClient] = useState(() => searchParams.get('client') ?? '');
   const [filterSite, setFilterSite] = useState(() => searchParams.get('site') ?? '');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'online' | 'offline' | 'maintenance'>(() => {
+  const [filterStatus, setFilterStatus] = useState<'all' | 'online' | 'offline' | 'stale' | 'maintenance'>(() => {
     const raw = searchParams.get('status');
-    return raw === 'online' || raw === 'offline' || raw === 'maintenance' ? raw : 'all';
+    return raw === 'online' || raw === 'offline' || raw === 'stale' || raw === 'maintenance' ? raw : 'all';
   });
   const [filterProvisioning, setFilterProvisioning] = useState<ProvisioningFilter>(() => {
     const raw = searchParams.get('prov');
@@ -1094,22 +1094,27 @@ export default function AgentList() {
 
   const { totalOnline, totalOffline, totalPendingApproval } = useMemo(() => {
     let online = 0;
+    let offline = 0;
     let pendingApproval = 0;
     for (const agent of agentsWithStableIp) {
-      if (isAgentOnlineNow(agent, now)) online += 1;
+      const isOnline = isAgentOnlineNow(agent, now);
+      if (isOnline) online += 1;
+      else if (!isAgentStaleNow(agent, now)) offline += 1;
       if (agent.zeroTouchPending === true) pendingApproval += 1;
     }
     return {
       totalOnline: online,
-      totalOffline: agentsWithStableIp.length - online,
+      totalOffline: offline,
       totalPendingApproval: pendingApproval,
     };
   }, [agentsWithStableIp, now]);
 
   const baseFiltered = useMemo(() => agentsWithStableIp.filter(a => {
     const online = isAgentOnlineNow(a, now);
+    const stale = isAgentStaleNow(a, now);
     if (filterStatus === 'online' && !online) return false;
-    if (filterStatus === 'offline' && online) return false;
+    if (filterStatus === 'stale' && !stale) return false;
+    if (filterStatus === 'offline' && (online || stale)) return false;
     if (filterStatus === 'maintenance' && !a.maintenanceEnabled) return false;
     if (filterClient && a.clientId !== filterClient) return false;
     if (filterSite && a.siteId !== filterSite) return false;
@@ -1307,6 +1312,7 @@ export default function AgentList() {
     { value: 'all', label: 'Todos os status' },
     { value: 'online', label: 'Online' },
     { value: 'offline', label: 'Offline' },
+    { value: 'stale', label: 'Indeterminado' },
     { value: 'maintenance', label: 'Em manutenção' },
   ];
 
@@ -1548,7 +1554,7 @@ export default function AgentList() {
                 options={statusOptions}
                 value={filterStatus}
                 disabled={showDeleted}
-                onChange={e => setFilterStatus(e.target.value as 'all' | 'online' | 'offline' | 'maintenance')}
+                onChange={e => setFilterStatus(e.target.value as 'all' | 'online' | 'offline' | 'stale' | 'maintenance')}
               />
               <Select
                 label="Provisionamento"
@@ -1587,7 +1593,7 @@ export default function AgentList() {
                 options={statusOptions}
                 value={filterStatus}
                 disabled={showDeleted}
-                onChange={e => setFilterStatus(e.target.value as 'all' | 'online' | 'offline' | 'maintenance')}
+                onChange={e => setFilterStatus(e.target.value as 'all' | 'online' | 'offline' | 'stale' | 'maintenance')}
               />
               <Select
                 fullWidth={false}

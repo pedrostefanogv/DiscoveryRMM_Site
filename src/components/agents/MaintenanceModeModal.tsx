@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import toast from "react-hot-toast";
 import { ApiError } from "@/api/client";
 import { Button, Icon, Input, Modal } from "@/components/ui";
@@ -62,7 +62,9 @@ function computeUntilUtc(preset: DurationPreset, customLocal: string): string | 
     case "custom": {
       if (!customLocal) return null;
       const parsed = new Date(customLocal);
-      return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
+      return Number.isFinite(parsed.getTime()) && parsed.getTime() > now.getTime()
+        ? parsed.toISOString()
+        : null;
     }
     case "indefinite":
     default:
@@ -87,9 +89,21 @@ function describeTarget(target: MaintenanceTarget): string {
   }
 }
 
+function formatLocalDateTimeMin(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function getTargetKey(target: MaintenanceTarget): string {
+  return target.scope === "bulk"
+    ? `bulk:${[...target.ids].sort().join(",")}`
+    : `${target.scope}:${target.id}`;
+}
+
 export function MaintenanceModeModal(props: MaintenanceModeModalProps) {
   if (!props.open || !props.target) return null;
-  return <MaintenanceModeModalContent {...props} target={props.target} />;
+  const contentKey = `${props.mode}:${getTargetKey(props.target)}`;
+  return <MaintenanceModeModalContent key={contentKey} {...props} target={props.target} />;
 }
 
 function MaintenanceModeModalContent({
@@ -114,20 +128,12 @@ function MaintenanceModeModalContent({
     setSiteMaintenance.isPending ||
     setClientMaintenance.isPending;
 
-  useEffect(() => {
-    if (open) {
-      setDuration("2h");
-      setCustomDateTime("");
-      setReason("");
-    }
-  }, [open, mode, target]);
-
   const isEnable = mode === "enable";
   const customInvalid = isEnable && duration === "custom" && !computeUntilUtc("custom", customDateTime);
 
   const handleSubmit = async () => {
     if (customInvalid) {
-      toast.error("Informe uma data e hora válida para o término.");
+      toast.error("Informe uma data e hora futura válida para o término.");
       return;
     }
 
@@ -222,6 +228,7 @@ function MaintenanceModeModalContent({
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={duration === opt.id}
                     onClick={() => setDuration(opt.id)}
                     className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                       duration === opt.id
@@ -234,12 +241,21 @@ function MaintenanceModeModalContent({
                 ))}
               </div>
               {duration === "custom" && (
-                <input
-                  type="datetime-local"
-                  value={customDateTime}
-                  onChange={(e) => setCustomDateTime(e.target.value)}
-                  className="mt-2 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none"
-                />
+                <div>
+                  <input
+                    type="datetime-local"
+                    min={formatLocalDateTimeMin()}
+                    aria-invalid={Boolean(customDateTime && customInvalid)}
+                    value={customDateTime}
+                    onChange={(e) => setCustomDateTime(e.target.value)}
+                    className="mt-2 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none"
+                  />
+                  {customDateTime && customInvalid && (
+                    <p className="mt-1 text-xs text-danger">
+                      Informe uma data e hora futura para o término da manutenção.
+                    </p>
+                  )}
+                </div>
               )}
             </div>
 
@@ -252,7 +268,8 @@ function MaintenanceModeModalContent({
                   <button
                     key={chip}
                     type="button"
-                    onClick={() => setReason(chip)}
+                    aria-pressed={reason === chip}
+                    onClick={() => setReason((prev) => (prev === chip ? "" : chip))}
                     className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
                       reason === chip
                         ? "border-primary bg-primary/15 text-primary"

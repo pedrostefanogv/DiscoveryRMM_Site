@@ -262,8 +262,8 @@ export default function Dashboard() {
   const agentSegments = [
     { label: 'Online', value: agentsOnline, bg: 'bg-success' },
     { label: 'Offline', value: agentsOffline, bg: 'bg-danger' },
-    { label: 'Stale', value: agentsStale, bg: 'bg-warning' },
-    { label: 'Manutenção', value: agentsMaintenance, bg: 'bg-primary' },
+    { label: 'Indeterminado', value: agentsStale, bg: 'bg-warning' },
+    { label: 'Manutenção', value: agentsMaintenance, bg: 'bg-info' },
     { label: 'Erro', value: agentsError, bg: 'bg-danger' },
   ];
   const agentSegmentTotal = agentSegments.reduce((acc, segment) => acc + segment.value, 0);
@@ -582,12 +582,48 @@ export default function Dashboard() {
                 </div>
               )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <StatusBar label="Online" value={agentsOnline} total={agentTotalForBars(ds)} color="text-success" bg="bg-success" />
-                <StatusBar label="Offline" value={agentsOffline} total={agentTotalForBars(ds)} color="text-danger" bg="bg-danger" />
-                <StatusBar label="Stale" value={agentsStale} total={agentTotalForBars(ds)} color="text-warning" bg="bg-warning" />
-                <StatusBar label="Manutenção" value={agentsMaintenance} total={agentTotalForBars(ds)} color="text-primary" bg="bg-primary" />
+                <StatusBar
+                  label="Online"
+                  value={agentsOnline}
+                  total={agentTotalForBars(ds)}
+                  color="text-success"
+                  bg="bg-success"
+                  onClick={() => navigate('/agents?status=online')}
+                />
+                <StatusBar
+                  label="Offline"
+                  value={agentsOffline}
+                  total={agentTotalForBars(ds)}
+                  color="text-danger"
+                  bg="bg-danger"
+                  onClick={() => navigate('/agents?status=offline')}
+                />
+                <StatusBar
+                  label="Indeterminado"
+                  value={agentsStale}
+                  total={agentTotalForBars(ds)}
+                  color="text-warning"
+                  bg="bg-warning"
+                  title="Agentes sem atualização recente de heartbeat (status indeterminado)"
+                  onClick={() => navigate('/agents?status=stale')}
+                />
+                <StatusBar
+                  label="Manutenção"
+                  value={agentsMaintenance}
+                  total={agentTotalForBars(ds)}
+                  color="text-info"
+                  bg="bg-info"
+                  onClick={() => navigate('/agents?status=maintenance')}
+                />
                 {agentsError > 0 && (
-                  <StatusBar label="Erro" value={agentsError} total={agentTotalForBars(ds)} color="text-danger" bg="bg-danger" />
+                  <StatusBar
+                    label="Erro"
+                    value={agentsError}
+                    total={agentTotalForBars(ds)}
+                    color="text-danger"
+                    bg="bg-danger"
+                    onClick={() => navigate('/agents')}
+                  />
                 )}
               </div>
             </Card>
@@ -815,6 +851,7 @@ const BG_TO_TONE: Record<string, string> = {
   'bg-success': 'success',
   'bg-danger': 'danger',
   'bg-warning': 'warning',
+  'bg-info': 'info',
   'bg-primary': 'primary',
 };
 
@@ -824,17 +861,21 @@ const StatusBar = memo(function StatusBar({
   total,
   color,
   bg,
+  title,
+  onClick,
 }: {
   label: string;
   value: number;
   total: number;
   color: string;
   bg: string;
+  title?: string;
+  onClick?: () => void;
 }) {
   const pct = total > 0 ? Math.round((value / total) * 100) : 0;
   const tone = BG_TO_TONE[bg] ?? 'primary';
-  return (
-    <div className="rounded-lg bg-surface-light px-3 py-2">
+  const content = (
+    <>
       <div className="flex items-center justify-between text-xs">
         <span className="text-muted">{label}</span>
         <span className={`font-semibold tabular-nums ${color}`}>{value}</span>
@@ -845,6 +886,25 @@ const StatusBar = memo(function StatusBar({
         className={`status-bar status-bar-${tone} mt-1.5`}
         aria-label={`${label}: ${value} de ${total}`}
       />
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        title={title}
+        className="w-full cursor-pointer rounded-lg bg-surface-light px-3 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className="rounded-lg bg-surface-light px-3 py-2" title={title}>
+      {content}
     </div>
   );
 });

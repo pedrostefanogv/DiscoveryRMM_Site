@@ -18,6 +18,7 @@
   --color-danger: #b91c1c;   /* red-700 */
   --color-success: #15803d;  /* green-700 */
   --color-warning: #b45309;  /* amber-700 */
+  --color-info: #1d4ed8;     /* blue-700 */
 
   /* Semânticos — Light (default) */
   --color-background: #f8fafc;
@@ -46,6 +47,7 @@
   --color-danger: #ef4444;
   --color-success: #22c55e;
   --color-warning: #f59e0b;
+  --color-info: #3b82f6;
 
   --color-background: #050b16;
   --color-foreground: #e2e8f0;
@@ -273,6 +275,8 @@ select optgroup {
 .status-bar-danger::-moz-progress-bar        { background: var(--color-danger); }
 .status-bar-warning::-webkit-progress-value { background: var(--color-warning); }
 .status-bar-warning::-moz-progress-bar       { background: var(--color-warning); }
+.status-bar-info::-webkit-progress-value    { background: var(--color-info); }
+.status-bar-info::-moz-progress-bar          { background: var(--color-info); }
 .status-bar-primary::-webkit-progress-value { background: var(--color-primary); }
 .status-bar-primary::-moz-progress-bar       { background: var(--color-primary); }
 

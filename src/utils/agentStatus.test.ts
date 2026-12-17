@@ -3,6 +3,7 @@ import {
   AGENT_OFFLINE_FALLBACK_MS,
   isAgentOnlineNow,
   isAgentPossiblyOnline,
+  isAgentStaleNow,
 } from './agentStatus';
 
 const NOW = new Date('2026-01-01T12:00:00Z').getTime();
@@ -102,5 +103,34 @@ describe('isAgentPossiblyOnline', () => {
         expect(isAgentPossiblyOnline(candidate, NOW)).toBe(true);
       }
     }
+  });
+});
+
+describe('isAgentStaleNow', () => {
+  it('retorna true quando isStale=true e lastSeenAt expirou', () => {
+    expect(
+      isAgentStaleNow(
+        { isStale: true, status: 'Offline', lastSeenAt: new Date(NOW - 5 * 60_000).toISOString() },
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it('retorna false quando um heartbeat ao vivo fresco chega (mesmo com isStale=true do fetch anterior)', () => {
+    expect(
+      isAgentStaleNow(
+        { isStale: true, lastSeenAt: new Date(NOW - 10_000).toISOString() },
+        NOW,
+      ),
+    ).toBe(false);
+  });
+
+  it('retorna false para agente persistido como Offline sem isStale', () => {
+    expect(
+      isAgentStaleNow(
+        { status: 'Offline', isStale: false, lastSeenAt: new Date(NOW - 5 * 60_000).toISOString() },
+        NOW,
+      ),
+    ).toBe(false);
   });
 });
