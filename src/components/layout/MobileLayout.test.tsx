@@ -141,9 +141,9 @@ describe('Layout mobile — Sidebar, Header e AuthLayout', () => {
     expect(onOpenMenu).toHaveBeenCalledTimes(1);
     u1();
 
-    // 2. Detalhe do Agente (/agents/:id)
+    // 2. Detalhe do Agente (/agents/:id e com trailing slash /agents/:id/)
     const { unmount: u2 } = render(
-      <MemoryRouter initialEntries={['/agents/a-1']}>
+      <MemoryRouter initialEntries={['/agents/a-1/']}>
         <MobileBottomNav onOpenMenu={onOpenMenu} mobileMenuOpen={false} />
       </MemoryRouter>,
     );

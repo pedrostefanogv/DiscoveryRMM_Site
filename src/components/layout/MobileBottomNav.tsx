@@ -237,7 +237,8 @@ export function MobileBottomNav({ onOpenMenu, mobileMenuOpen }: MobileBottomNavP
   const [searchParams, setSearchParams] = useSearchParams();
   const { hasAnyPermission } = useAuthorization();
 
-  const visibleItems = resolveContextualItems(pathname, hasAnyPermission).slice(0, 4);
+  const normalizedPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  const visibleItems = resolveContextualItems(normalizedPath, hasAnyPermission).slice(0, 4);
   const currentTab = searchParams.get('tab');
 
   return (
@@ -280,7 +281,7 @@ export function MobileBottomNav({ onOpenMenu, mobileMenuOpen }: MobileBottomNavP
             );
           }
 
-          const active = isRouteItemActive(pathname, item);
+          const active = isRouteItemActive(normalizedPath, item);
           return (
             <li key={item.id} className="min-w-0 flex-1">
               <Link
