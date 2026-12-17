@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/ui";
 import { createPortal } from "react-dom";
+import { useIsBelowSm } from "@/hooks/useMediaQuery";
 
 export interface ContextMenuItem {
   key: string;
@@ -134,14 +135,15 @@ function SubmenuItem({
   item: ContextMenuItem;
   onClose: () => void;
 }) {
+  const isBelowSm = useIsBelowSm();
   const groupRef = useRef<HTMLDivElement>(null);
   const submenuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
 
-  // Posiciona o submenu no viewport: abre para a esquerda quando não cabe à
-  // direita e sobe quando passaria da base da tela.
+  // Posiciona o submenu no viewport (desktop): abre para a esquerda quando não cabe à
+  // direita e sobe quando passaria da base da tela. No mobile expande inline.
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || isBelowSm) return;
     const submenu = submenuRef.current;
     const trigger = groupRef.current;
     if (!submenu || !trigger) return;
@@ -164,14 +166,14 @@ function SubmenuItem({
 
     submenu.style.left = `${left}px`;
     submenu.style.top = `${top}px`;
-  }, [open]);
+  }, [open, isBelowSm]);
 
   return (
     <div
       ref={groupRef}
       className="relative"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
+      onMouseEnter={() => { if (!isBelowSm) setOpen(true); }}
+      onMouseLeave={() => { if (!isBelowSm) setOpen(false); }}
     >
       <button
         type="button"
@@ -180,28 +182,44 @@ function SubmenuItem({
         }`}
         aria-haspopup="menu"
         aria-expanded={open}
-        // Abrir por foco/click (não alternar): o foco do mousedown dispara
-        // primeiro, então um toggle fecharia o submenu no mesmo clique.
-        onFocus={() => setOpen(true)}
-        onClick={() => setOpen(true)}
+        // Desktop: abrir por foco/click (não alternar, pois foco do mousedown dispara antes).
+        // Mobile: alterna acordeão inline no toque.
+        onFocus={() => { if (!isBelowSm) setOpen(true); }}
+        onClick={() => {
+          if (isBelowSm) setOpen((prev) => !prev);
+          else setOpen(true);
+        }}
       >
         {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
         <span className="flex-1 truncate">{item.label}</span>
-        <Icon name="chevron_right" className="h-4 w-4 text-muted" />
+        <Icon
+          name="chevron_right"
+          className={`h-4 w-4 text-muted transition-transform ${open && isBelowSm ? "rotate-90" : ""}`}
+        />
       </button>
-      <div
-        ref={submenuRef}
-        role="menu"
-        className={`fixed z-[210] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface py-1.5 shadow-2xl transition-opacity ${
-          open ? "visible opacity-100" : "invisible opacity-0"
-        }`}
-        style={{ left: 0, top: 0 }}
-        onContextMenu={(event) => event.preventDefault()}
-      >
-        {item.children?.map((child) => (
-          <ContextMenuItemView key={child.key} item={child} onClose={onClose} />
-        ))}
-      </div>
+      {isBelowSm ? (
+        open && (
+          <div role="menu" className="border-t border-border/60 bg-surface-light/60 pl-4">
+            {item.children?.map((child) => (
+              <ContextMenuItemView key={child.key} item={child} onClose={onClose} />
+            ))}
+          </div>
+        )
+      ) : (
+        <div
+          ref={submenuRef}
+          role="menu"
+          className={`fixed z-[210] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface py-1.5 shadow-2xl transition-opacity ${
+            open ? "visible opacity-100" : "invisible opacity-0"
+          }`}
+          style={{ left: 0, top: 0 }}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          {item.children?.map((child) => (
+            <ContextMenuItemView key={child.key} item={child} onClose={onClose} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -24,6 +24,7 @@ import {
 import { useTickets } from '@/hooks/useTickets';
 import { useLogs } from '@/hooks/useLogs';
 import { Icon, Button, Card, CardHeader, Badge, Loading, ErrorDisplay, Input, ConfirmDialog, StatCard, Tooltip, PageHeader } from '@/components/ui';
+import { useIsBelowSm } from '@/hooks/useMediaQuery';
 import { ensureArray } from '@/utils/ensureArray';
 import PowerActionModal from '@/components/agents/PowerActionModal';
 import UpdatePowerActionModal from '@/components/agents/UpdatePowerActionModal';
@@ -153,6 +154,7 @@ function agentCommitHash(commitHash: string | null | undefined): string | null {
 export default function AgentDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const isBelowSm = useIsBelowSm();
   const queryClient = useQueryClient();
   const [isAddingManualLabel, setIsAddingManualLabel] = useState(false);
     const [showLabelPicker, setShowLabelPicker] = useState(false);
@@ -1304,7 +1306,29 @@ export default function AgentDetail() {
             <Icon name="expand_more" className="h-4 w-4" />
           </Button>
           {isPowerMenuOpen && (
-            <div role="menu" className="absolute right-0 top-full z-50 mt-2 min-w-[220px] rounded-lg border border-border bg-surface shadow-xl">
+            <>
+              <div
+                aria-hidden="true"
+                onClick={() => setIsPowerMenuOpen(false)}
+                className="fixed inset-0 z-40 bg-overlay backdrop-blur-sm sm:hidden"
+              />
+              <div
+                role="menu"
+                className="fixed inset-x-3 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-50 max-h-[75dvh] overflow-y-auto rounded-2xl border border-border bg-surface py-1 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:min-w-[220px] sm:overflow-visible sm:rounded-lg sm:py-0 sm:shadow-xl"
+              >
+                <div className="flex items-center justify-between border-b border-border px-3 py-2 sm:hidden">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+                    Ações do agente
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsPowerMenuOpen(false)}
+                    aria-label="Fechar ações"
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-light hover:text-foreground"
+                  >
+                    <Icon name="close" className="h-4 w-4" />
+                  </button>
+                </div>
               <button
                 type="button"
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
@@ -1390,9 +1414,9 @@ export default function AgentDetail() {
                   Catálogo/ordem vêm de advancedActions.tsx (fonte única dos três
                   menus); aqui só se resolve o handler de cada kind. */}
               <div
-                className="relative flex w-full"
-                onMouseEnter={() => setAdvancedSubmenuOpen(true)}
-                onMouseLeave={() => setAdvancedSubmenuOpen(false)}
+                className="relative flex w-full flex-col sm:flex-row"
+                onMouseEnter={() => { if (!isBelowSm) setAdvancedSubmenuOpen(true); }}
+                onMouseLeave={() => { if (!isBelowSm) setAdvancedSubmenuOpen(false); }}
               >
                 <button
                   type="button"
@@ -1400,23 +1424,23 @@ export default function AgentDetail() {
                   aria-haspopup="menu"
                   aria-expanded={advancedSubmenuOpen}
                   onClick={() => setAdvancedSubmenuOpen((open) => !open)}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
+                  className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover sm:min-h-0"
                 >
                   <Icon name={ADVANCED_MENU_ICON} className="h-4 w-4" />
                   Avançado
-                  <Icon name="chevron_right" className="ml-auto h-4 w-4" />
+                  <Icon name="chevron_right" className={`ml-auto h-4 w-4 transition-transform ${advancedSubmenuOpen ? 'rotate-90 sm:rotate-0' : ''}`} />
                 </button>
                 {advancedSubmenuOpen && (
                   <div
                     role="menu"
                     aria-label="Opções avançadas"
-                    className="absolute right-full top-0 z-50 min-w-[200px] overflow-hidden rounded-lg border border-border bg-surface shadow-xl"
+                    className="w-full border-t border-border/60 bg-surface-light/60 pl-4 sm:absolute sm:right-full sm:top-0 sm:z-50 sm:w-auto sm:min-w-[200px] sm:overflow-hidden sm:rounded-lg sm:border sm:border-border sm:bg-surface sm:pl-0 sm:shadow-xl"
                   >
                     {ADVANCED_ACTIONS.map((action) => (
                       <button
                         key={action.kind}
                         type="button"
-                        className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${action.separatorBefore ? 'border-t border-border ' : ''}${action.danger ? 'text-danger hover:bg-danger/10' : 'text-foreground hover:bg-surface-hover'}`}
+                        className={`flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0 ${action.separatorBefore ? 'border-t border-border ' : ''}${action.danger ? 'text-danger hover:bg-danger/10' : 'text-foreground hover:bg-surface-hover'}`}
                         onClick={() => handleAdvancedAction(action.kind)}
                         disabled={isAdvancedActionDisabled(action.kind)}
                         title={advancedActionTitle(action.kind)}
@@ -1433,9 +1457,9 @@ export default function AgentDetail() {
 
               {isOnlineNow ? (
                 <div
-                  className="relative flex w-full"
-                  onMouseEnter={() => setPowerSubmenuOpen(true)}
-                  onMouseLeave={() => setPowerSubmenuOpen(false)}
+                  className="relative flex w-full flex-col sm:flex-row"
+                  onMouseEnter={() => { if (!isBelowSm) setPowerSubmenuOpen(true); }}
+                  onMouseLeave={() => { if (!isBelowSm) setPowerSubmenuOpen(false); }}
                 >
                   <button
                     type="button"
@@ -1443,18 +1467,18 @@ export default function AgentDetail() {
                     aria-haspopup="menu"
                     aria-expanded={powerSubmenuOpen}
                     onClick={() => setPowerSubmenuOpen((open) => !open)}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-warning transition-colors hover:bg-warning/10 dark:text-amber-300 dark:hover:bg-amber-500/10"
+                    className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-warning transition-colors hover:bg-warning/10 sm:min-h-0 dark:text-amber-300 dark:hover:bg-amber-500/10"
                     disabled={restartAgent.isPending || shutdownAgent.isPending}
                   >
                     <Icon name="bolt" className="h-4 w-4" />
                     Energia
-                    <Icon name="chevron_right" className="ml-auto h-4 w-4" />
+                    <Icon name="chevron_right" className={`ml-auto h-4 w-4 transition-transform ${powerSubmenuOpen ? 'rotate-90 sm:rotate-0' : ''}`} />
                   </button>
                   {powerSubmenuOpen && (
-                    <div className="absolute right-full top-0 z-50 min-w-[180px] overflow-hidden rounded-lg border border-border bg-surface shadow-xl">
+                    <div className="w-full border-t border-border/60 bg-surface-light/60 pl-4 sm:absolute sm:right-full sm:top-0 sm:z-50 sm:w-auto sm:min-w-[180px] sm:overflow-hidden sm:rounded-lg sm:border sm:border-border sm:bg-surface sm:pl-0 sm:shadow-xl">
                       <button
                         type="button"
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+                        className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0"
                         onClick={() => handleOpenPowerAction('restart')}
                         disabled={restartAgent.isPending || shutdownAgent.isPending}
                       >
@@ -1463,7 +1487,7 @@ export default function AgentDetail() {
                       </button>
                       <button
                         type="button"
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0"
                         onClick={() => handleOpenPowerAction('shutdown')}
                         disabled={restartAgent.isPending || shutdownAgent.isPending}
                       >
@@ -1478,7 +1502,7 @@ export default function AgentDetail() {
                         <button
                           key={verb.kind}
                           type="button"
-                          className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 ${verb.separatorBefore ? 'border-t border-border ' : ''}${verb.danger ? 'text-danger hover:bg-danger/10' : 'text-foreground'}`}
+                          className={`flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0 ${verb.separatorBefore ? 'border-t border-border ' : ''}${verb.danger ? 'text-danger hover:bg-danger/10' : 'text-foreground'}`}
                           onClick={() => handleOpenPowerVerb(verb)}
                           disabled={restartAgent.isPending || shutdownAgent.isPending || powerActionMutation.isPending}
                           title={verb.hint}
@@ -1491,7 +1515,7 @@ export default function AgentDetail() {
                         <>
                           <button
                             type="button"
-                            className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+                            className="flex min-h-11 w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0"
                             onClick={() => {
                               setPowerSubmenuOpen(false);
                               setIsPowerMenuOpen(false);
@@ -1504,7 +1528,7 @@ export default function AgentDetail() {
                           </button>
                           <button
                             type="button"
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
+                            className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0"
                             onClick={() => {
                               setPowerSubmenuOpen(false);
                               setIsPowerMenuOpen(false);
@@ -1578,7 +1602,8 @@ export default function AgentDetail() {
                   {deleteAgent.isPending ? 'Movendo...' : 'Mover para a lixeira'}
                 </button>
               )}
-            </div>
+              </div>
+            </>
           )}
         </div>
       </PageHeader>
