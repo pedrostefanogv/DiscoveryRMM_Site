@@ -5,11 +5,14 @@ import {
   RtpStallWatchdog,
   buildAgentFpsTitle,
   buildAgentRtpTitle,
+  buildPipelineLabel,
+  buildPipelineTitle,
   formatAgentFps,
   hasVideoProof,
   isCanvasLayerVisible,
   isVideoLayerVisible,
   resolveActiveFps,
+  resolveVideoFpsDelta,
   resolveVideoPath,
   shouldSendVideoReady,
 } from './videoPath';
@@ -255,5 +258,59 @@ describe('métricas do agente no HUD', () => {
   it('prefere rtpSamples (nome novo) e cai em rtpPackets (agente antigo)', () => {
     expect(buildAgentRtpTitle({ rtpSamples: 42, rtpPackets: 900 })).toBe('amostras 42');
     expect(buildAgentRtpTitle({ rtpPackets: 900 })).toBe('amostras 900');
+  });
+});
+
+describe('resolveVideoFpsDelta (regressão do 0 FPS em modo vídeo)', () => {
+  it('com rVFC usa o contador por janela e IGNORA a base acumulada', () => {
+    // Regressão: o ontimeupdate (~4×/s) reescrevia lastTotalFrames para o
+    // total corrente. O tick de 1 s media então quase nada e o HUD ficava em
+    // 0 FPS com o vídeo fluindo. O contador por janela é imune a isso.
+    const resetByTimeupdate = { usesRvfc: true, windowFrames: 30, totalDecodedFrames: 5000, lastTotalFrames: 5000 };
+    expect(resolveVideoFpsDelta(resetByTimeupdate)).toEqual({ delta: 30, nextLastTotalFrames: 5000 });
+    expect(resolveVideoFpsDelta({ ...resetByTimeupdate, windowFrames: 0 }).delta).toBe(0);
+  });
+
+  it('sem rVFC (Safari) cai no Δ acumulado e guarda a nova base', () => {
+    expect(resolveVideoFpsDelta({ usesRvfc: false, windowFrames: 30, totalDecodedFrames: 120, lastTotalFrames: 90 }))
+      .toEqual({ delta: 30, nextLastTotalFrames: 120 });
+    expect(resolveVideoFpsDelta({ usesRvfc: false, windowFrames: 0, totalDecodedFrames: 50, lastTotalFrames: 80 }).delta).toBe(0);
+  });
+});
+
+describe('buildPipelineLabel (o que está na tela)', () => {
+  it('distingue codec nativo por hardware de software', () => {
+    expect(buildPipelineLabel({ videoCodec: 'h264', videoHW: true, rtpBound: true }))
+      .toBe('Vídeo H264 · HW');
+    expect(buildPipelineLabel({ videoCodec: 'h264', videoHW: false, rtpBound: true }))
+      .toBe('Vídeo H264 · SW');
+  });
+
+  it('mostra o pipeline de frames com o tipo de captura quando o vídeo está suspenso', () => {
+    expect(buildPipelineLabel({ videoDisabled: true, capturer: 'dxgi', capturerHW: true }))
+      .toBe('Frames · DXGI HW (vídeo suspenso)');
+    expect(buildPipelineLabel({ videoStreamPath: 'frames-suspended', capturer: 'gdi', capturerHW: false }))
+      .toBe('Frames · GDI (vídeo suspenso)');
+  });
+
+  it('sem track RTP mostra frames (captura) ou o codec sem track; e null sem dados', () => {
+    expect(buildPipelineLabel({ capturer: 'dxgi', capturerHW: true, tileMode: true }))
+      .toBe('Frames · DXGI HW · tiles');
+    expect(buildPipelineLabel({ videoCodec: 'av1', videoHW: true }))
+      .toBe('Vídeo AV1 · HW (sem track)');
+    expect(buildPipelineLabel({})).toBeNull();
+  });
+});
+
+describe('buildPipelineTitle (detalhes)', () => {
+  it('detalha encoder, caminho, captura e motivo do fallback', () => {
+    const t = buildPipelineTitle({
+      videoCodec: 'h264', videoHW: false, videoBackend: 'openh264', rtpBound: true,
+      videoStreamPath: 'webrtc-rtp', capturer: 'dxgi', capturerHW: true, tileMode: false,
+    });
+    expect(t).toBe('codec H264 (software) · encoder openh264 · track RTP ligado · caminho webrtc-rtp · captura DXGI (dirty rects por hardware) · tile-mode desligado');
+    expect(buildPipelineTitle({ videoDisabled: true, videoFallbackReason: 'watchdog: sem prova' }))
+      .toBe('vídeo suspenso pelo watchdog/viewer · motivo: watchdog: sem prova');
+    expect(buildPipelineTitle({})).toBeNull();
   });
 });

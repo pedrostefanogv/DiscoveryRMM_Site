@@ -1,6 +1,13 @@
-export type RemoteAnnotationTool = 'arrow' | 'ellipse' | 'rect' | 'freehand' | 'laser';
+export type RemoteAnnotationTool =
+  | 'arrow'
+  | 'ellipse'
+  | 'rect'
+  | 'freehand'
+  | 'laser'
+  // Etiqueta numerada: um selo circular com o número (texto em `text`).
+  | 'number';
 
-export type AnnotationTool = RemoteAnnotationTool | 'magnifier';
+export type AnnotationTool = RemoteAnnotationTool | 'magnifier' | 'eraser';
 
 export interface AnnotationPoint {
   x: number;
@@ -15,6 +22,8 @@ export interface AnnotationAddCommand {
   width: number;
   ttlMs: number;
   points: AnnotationPoint[];
+  /** Texto do selo (ferramenta 'number'): "1", "2", … */
+  text?: string;
 }
 
 export interface AnnotationUndoCommand {
@@ -212,6 +221,7 @@ export function buildAddAnnotationCommand(
   settings: Omit<AnnotationSettings, 'tool'> & { tool: RemoteAnnotationTool },
   points: AnnotationPoint[],
   id = generateAnnotationId(),
+  text?: string,
 ): AnnotationAddCommand {
   const preparedPoints =
     settings.tool === 'freehand' || settings.tool === 'laser'
@@ -232,6 +242,7 @@ export function buildAddAnnotationCommand(
     width: settings.width,
     ttlMs: settings.tool === 'laser' ? ANNOTATION_LASER_TTL_MS : settings.ttlMs,
     points: preparedPoints,
+    ...(text !== undefined ? { text } : {}),
   };
 }
 
@@ -309,8 +320,35 @@ export function drawPreviewShape(
   strokeWidth: number,
   points: AnnotationPoint[],
   opacity = 1,
+  text?: string,
 ): void {
-  if (points.length < 2 || width <= 0 || height <= 0) return;
+  if (width <= 0 || height <= 0) return;
+  if (tool === 'number') {
+    // Selo numerado: círculo preenchido + número branco (igual ao overlay do
+    // agente, para o preview local e o modo apresentação).
+    if (points.length < 1) return;
+    const cx = points[0].x * width;
+    const cy = points[0].y * height;
+    const r = Math.max(12, strokeWidth * 4.5);
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 3, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `bold ${Math.round(r * 1.2)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text ?? '', cx, cy + r * 0.05);
+    ctx.restore();
+    return;
+  }
+  if (points.length < 2) return;
 
   const p0 = { x: points[0].x * width, y: points[0].y * height };
   const pLast = {
@@ -428,4 +466,77 @@ export function drawPreviewShape(
     drawPass(color, strokeWidth);
   }
   ctx.restore();
+}
+
+function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(px - ax, py - ay);
+  let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+/**
+ * Hit-test de uma forma para a borracha (clique na forma para removê-la).
+ * Trabalha em coordenadas normalizadas com o X multiplicado pelo aspecto
+ * (largura/altura), para a distância ser "fração da altura" nos dois eixos.
+ * tolerance é a folga em fração da altura (0.02 = 2%).
+ */
+export function hitTestAnnotation(
+  shape: Pick<AnnotationAddCommand, "tool" | "points">,
+  pt: AnnotationPoint,
+  aspectRatio: number,
+  tolerance = 0.02,
+): boolean {
+  const pts = shape.points;
+  if (!pts || pts.length === 0) return false;
+  const aspect = aspectRatio > 0 && Number.isFinite(aspectRatio) ? aspectRatio : 1;
+  const X = (p: AnnotationPoint) => p.x * aspect;
+  const px = pt.x * aspect;
+  const py = pt.y;
+  const t = Math.max(0.005, tolerance);
+
+  switch (shape.tool) {
+    case "number":
+      return Math.hypot(X(pts[0]) - px, pts[0].y - py) <= Math.max(t, 0.025);
+    case "arrow": {
+      if (pts.length < 2) return false;
+      const a = pts[0];
+      const b = pts[pts.length - 1];
+      return distToSegment(px, py, X(a), a.y, X(b), b.y) <= t;
+    }
+    case "freehand": {
+      for (let i = 1; i < pts.length; i++) {
+        if (distToSegment(px, py, X(pts[i - 1]), pts[i - 1].y, X(pts[i]), pts[i].y) <= t) return true;
+      }
+      return false;
+    }
+    case "rect": {
+      if (pts.length < 2) return false;
+      const a = pts[0];
+      const b = pts[pts.length - 1];
+      const x0 = Math.min(X(a), X(b)) - t;
+      const x1 = Math.max(X(a), X(b)) + t;
+      const y0 = Math.min(a.y, b.y) - t;
+      const y1 = Math.max(a.y, b.y) + t;
+      return px >= x0 && px <= x1 && py >= y0 && py <= y1;
+    }
+    case "ellipse": {
+      if (pts.length < 2) return false;
+      const a = pts[0];
+      const b = pts[pts.length - 1];
+      const cx = (X(a) + X(b)) / 2;
+      const cy = (a.y + b.y) / 2;
+      const rx = Math.abs(X(b) - X(a)) / 2 + t;
+      const ry = Math.abs(b.y - a.y) / 2 + t;
+      if (rx <= 0 || ry <= 0) return false;
+      const dx = (px - cx) / rx;
+      const dy = (py - cy) / ry;
+      return dx * dx + dy * dy <= 1;
+    }
+    default:
+      return false;
+  }
 }

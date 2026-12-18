@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef } from 'react';
 import {
+  ANNOTATION_COLORS,
   ANNOTATION_MAGNIFIER_MAX_ZOOM,
   ANNOTATION_MAGNIFIER_MIN_ZOOM,
+  ANNOTATION_WIDTHS,
   buildAddAnnotationCommand,
   buildLaserCommand,
   buildMagnifierCommand,
   constrainShapePoint,
   drawPreviewShape,
+  hitTestAnnotation,
   normalizePoint,
+  type AnnotationAddCommand,
   type AnnotationCommand,
   type AnnotationLaserCommand,
   type AnnotationMagnifierCommand,
@@ -21,7 +25,17 @@ interface AnnotationCanvasProps {
   active: boolean;
   settings: AnnotationSettings;
   onCommit: (cmd: AnnotationCommand) => void;
+  /** Próximo número da etiqueta numerada (1,2,3…). */
+  nextNumber?: number;
+  /** Formas ativas (para a borracha por clique). */
+  shapes?: AnnotationAddCommand[];
+  /** Remover a forma clicada (borracha): o viewer envia undo por id. */
+  onErase?: (id: string) => void;
+  /** Modo apresentação: imagem congelada; as formas são desenhadas localmente. */
+  presentation?: boolean;
   onUndo: () => void;
+  /** Refazer a última anotação desfeita (Ctrl+Shift+Z / Ctrl+Y). Opcional. */
+  onRedo?: () => void;
   onExit: () => void;
   sourceCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
   onChangeSettings?: (next: AnnotationSettings) => void;
@@ -43,6 +57,8 @@ const TOOL_SHORTCUTS: Record<string, AnnotationTool> = {
   '4': 'freehand',
   '5': 'laser',
   '6': 'magnifier',
+  '7': 'number',
+  '8': 'eraser',
 };
 
 const OPTIMISTIC_PREVIEW_MS = 220;
@@ -53,7 +69,12 @@ export default function AnnotationCanvas({
   active,
   settings,
   onCommit,
+  nextNumber = 1,
+  shapes,
+  onErase,
+  presentation = false,
   onUndo,
+  onRedo,
   onExit,
   sourceCanvasRef: _sourceCanvasRef,
   onChangeSettings,
@@ -104,14 +125,19 @@ export default function AnnotationCanvas({
     magPendingCmdRef.current = null;
   }, []);
 
-  const computeNormalizedRadius = useCallback((magnifierSize: number): number => {
-    const canvas = canvasRef.current;
-    if (!canvas) return 0.15;
-    const rect = canvas.getBoundingClientRect();
-    const minDim = Math.min(rect.width, rect.height);
-    if (minDim <= 0) return 0.15;
-    return Math.min(0.45, Math.max(0.05, magnifierSize / 2 / minDim));
-  }, []);
+  const computeNormalizedRadius = useCallback(
+    (magnifierSize: number, rectHint?: Pick<DOMRect, 'width' | 'height'>): number => {
+      // OTIMIZAÇÃO: os handlers de ponteiro já têm o rect do evento; passar o
+      // rect evita um getBoundingClientRect() extra a cada pointermove (o
+      // layout-read forçado era o custo dominante da lupa).
+      const rect = rectHint ?? canvasRef.current?.getBoundingClientRect();
+      if (!rect) return 0.15;
+      const minDim = Math.min(rect.width, rect.height);
+      if (minDim <= 0) return 0.15;
+      return Math.min(0.45, Math.max(0.05, magnifierSize / 2 / minDim));
+    },
+    [],
+  );
 
   const sendMagnifierNow = useCallback(
     (cmd: AnnotationMagnifierCommand) => {
@@ -223,10 +249,12 @@ export default function AnnotationCanvas({
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   }, []);
 
-  const syncSize = useCallback(() => {
+  const syncSize = useCallback((rectHint?: Pick<DOMRect, 'width' | 'height'>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
+    // rectHint: o chamador (pointermove) já mediu o rect deste evento — não
+    // repetir o layout-read dentro do renderPreview a cada movimento.
+    const rect = rectHint ?? canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cssW = Math.max(1, rect.width);
     const cssH = Math.max(1, rect.height);
@@ -333,6 +361,20 @@ export default function AnnotationCanvas({
         return;
       }
 
+      // Refazer: Ctrl+Shift+Z ou Ctrl+Y. Vem ANTES do desfazer porque o
+      // handler de undo aceitava a combinação com Shift também e desfaria.
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        pendingPreviewRef.current = null;
+        clearPendingTimer();
+        onRedo?.();
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         e.stopPropagation();
@@ -361,6 +403,29 @@ export default function AnnotationCanvas({
         if (shortcutTool !== currentSettings.tool) {
           changeSettings({ ...currentSettings, tool: shortcutTool });
         }
+        return;
+      }
+
+      // Espessura: [ (fina) / ] (grossa). Cor: C cicla as cores.
+      if ((e.key === '[' || e.key === ']') && changeSettings) {
+        e.preventDefault();
+        e.stopPropagation();
+        const values: number[] = ANNOTATION_WIDTHS.map((w) => w.value);
+        const idx = values.indexOf(currentSettings.width);
+        const step = e.key === ']' ? 1 : -1;
+        const next = values[Math.min(values.length - 1, Math.max(0, (idx < 0 ? 1 : idx) + step))];
+        if (next !== currentSettings.width) {
+          changeSettings({ ...currentSettings, width: next });
+        }
+        return;
+      }
+      if (e.key.toLowerCase() === 'c' && changeSettings) {
+        e.preventDefault();
+        e.stopPropagation();
+        const idx = ANNOTATION_COLORS.findIndex((c) => c.value === currentSettings.color);
+        const next = ANNOTATION_COLORS[(idx + 1) % ANNOTATION_COLORS.length].value;
+        changeSettings({ ...currentSettings, color: next });
+        return;
       }
     };
 
@@ -376,14 +441,15 @@ export default function AnnotationCanvas({
     hideRemoteLaser,
     hideRemoteMagnifier,
     onExit,
+    onRedo,
     onUndo,
     sendMagnifierNow,
   ]);
 
-  const renderPreview = useCallback(() => {
+  const renderPreview = useCallback((rectHint?: Pick<DOMRect, 'width' | 'height'>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    syncSize();
+    syncSize(rectHint);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -391,6 +457,15 @@ export default function AnnotationCanvas({
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // MODO APRESENTAÇÃO: a imagem está congelada no canvas principal e os
+    // frames do agente (que trariam o overlay desenhado lá) não são aplicados.
+    // Então as formas ativas são desenhadas AQUI, na camada de anotação.
+    if (presentation && shapes) {
+      for (const sh of shapes) {
+        drawPreviewShape(ctx, cssW, cssH, sh.tool, sh.color, sh.width, sh.points, 1, sh.text);
+      }
+    }
 
     const pending = pendingPreviewRef.current;
     if (pending && pending.points.length >= 2) {
@@ -406,7 +481,7 @@ export default function AnnotationCanvas({
       );
     }
 
-    if (settings.tool !== 'magnifier' && pointsRef.current.length >= 2) {
+    if (settings.tool !== 'magnifier' && settings.tool !== 'eraser' && pointsRef.current.length >= 2) {
       drawPreviewShape(
         ctx,
         cssW,
@@ -417,7 +492,13 @@ export default function AnnotationCanvas({
         pointsRef.current,
       );
     }
-  }, [settings.color, settings.tool, settings.width, syncSize]);
+  }, [settings.color, settings.tool, settings.width, syncSize, presentation, shapes]);
+
+  // Redesenha a camada de anotação quando as formas ou o modo apresentação
+  // mudam (sem isso, congelar/desfazer não refletiria no que está na tela).
+  useEffect(() => {
+    renderPreview();
+  }, [presentation, shapes, renderPreview]);
 
   // Sincronização da lupa remota ao trocar ferramenta ou ajustar zoom/tamanho
   useEffect(() => {
@@ -489,9 +570,39 @@ export default function AnnotationCanvas({
           x: pt.x,
           y: pt.y,
           zoom: settings.magnifierZoom,
-          radius: computeNormalizedRadius(settings.magnifierSize),
+          radius: computeNormalizedRadius(settings.magnifierSize, rect),
           pinned: lensPinnedRef.current,
         }),
+      );
+      return;
+    }
+
+    if (settings.tool === 'eraser') {
+      // Borracha: clique remove a forma mais acima (hit-test local) → o viewer
+      // manda undo com o ID dela. Sem formas ou sem handler, é no-op.
+      if (!shapes || shapes.length === 0 || !onErase) return;
+      const pt = normalizePoint(e.clientX, e.clientY, rect);
+      const aspect = rect.height > 0 ? rect.width / rect.height : 1;
+      for (let i = shapes.length - 1; i >= 0; i--) {
+        if (hitTestAnnotation(shapes[i], pt, aspect)) {
+          onErase(shapes[i].id);
+          return;
+        }
+      }
+      return;
+    }
+
+    if (settings.tool === 'number') {
+      // Etiqueta numerada: um CLIQUE coloca o selo com o próximo número
+      // (numeração automática 1,2,3…; o viewer calcula o próximo).
+      const pt = normalizePoint(e.clientX, e.clientY, rect);
+      onCommit(
+        buildAddAnnotationCommand(
+          { ...settings, tool: 'number' },
+          [pt, pt],
+          undefined,
+          String(Math.max(1, Math.floor(nextNumber))),
+        ),
       );
       return;
     }
@@ -517,7 +628,7 @@ export default function AnnotationCanvas({
     const pt = normalizePoint(e.clientX, e.clientY, rect);
     drawingRef.current = true;
     pointsRef.current = [pt, pt];
-    renderPreview();
+    renderPreview(rect);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -536,7 +647,7 @@ export default function AnnotationCanvas({
             x: pt.x,
             y: pt.y,
             zoom: settings.magnifierZoom,
-            radius: computeNormalizedRadius(settings.magnifierSize),
+            radius: computeNormalizedRadius(settings.magnifierSize, rect),
             pinned: false,
           }),
         );
@@ -558,6 +669,7 @@ export default function AnnotationCanvas({
       return;
     }
 
+    if (settings.tool === 'eraser') return;
     if (!drawingRef.current) return;
     e.preventDefault();
     e.stopPropagation();
@@ -566,15 +678,40 @@ export default function AnnotationCanvas({
     const pt = constrainShapePoint(settings.tool, pointsRef.current[0], rawPt, aspect, e.shiftKey);
 
     if (settings.tool === 'freehand') {
-      pointsRef.current.push(pt);
+      // getCoalescedEvents: em mouse/caneta de alta taxa o browser agrupa vários
+      // pontos num único pointermove. Usar só o último deixava o traço com
+      // quinas em movimento rápido. Os eventos coalescidos trazem TODOS os
+      // pontos desde o último evento — o traço fica fiel ao movimento.
+      const native = e.nativeEvent as PointerEvent & { getCoalescedEvents?: () => PointerEvent[] };
+      const coalesced = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
+      if (coalesced.length > 0) {
+        for (const ev of coalesced) {
+          pointsRef.current.push(normalizePoint(ev.clientX, ev.clientY, rect));
+        }
+        // A spec diz que o próprio evento costuma ser o ÚLTIMO coalescido, mas
+        // nem todo browser garante isso: se o ponto atual não estiver na lista,
+        // acrescenta (sem duplicar quando já está).
+        const last = pointsRef.current[pointsRef.current.length - 1];
+        if (Math.abs(last.x - pt.x) > 1e-6 || Math.abs(last.y - pt.y) > 1e-6) {
+          pointsRef.current.push(pt);
+        }
+      } else {
+        pointsRef.current.push(pt);
+      }
     } else {
       pointsRef.current = [pointsRef.current[0], pt];
     }
-    renderPreview();
+    renderPreview(rect);
   };
 
   const finishStroke = (e: React.PointerEvent<HTMLCanvasElement>, commit: boolean) => {
-    if (settings.tool === 'magnifier' || settings.tool === 'laser' || !drawingRef.current) return;
+    if (
+      settings.tool === 'magnifier' ||
+      settings.tool === 'laser' ||
+      settings.tool === 'eraser' ||
+      !drawingRef.current
+    )
+      return;
     e.preventDefault();
     e.stopPropagation();
     const canvas = canvasRef.current;
@@ -673,7 +810,11 @@ export default function AnnotationCanvas({
   }, [active, settings.tool]);
 
   const cursorClass =
-    settings.tool === 'magnifier' ? 'cursor-zoom-in' : 'cursor-crosshair';
+    settings.tool === 'magnifier'
+      ? 'cursor-zoom-in'
+      : settings.tool === 'eraser'
+        ? 'cursor-pointer'
+        : 'cursor-crosshair';
 
   return (
     <canvas

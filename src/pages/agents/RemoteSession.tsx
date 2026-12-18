@@ -2851,9 +2851,14 @@ export default function RemoteSession() {
                 }}
                 aria-expanded={inputLockState?.locked ? undefined : lockConfirmOpen}
                 aria-haspopup="dialog"
+                aria-label={inputLockButtonLabel(inputLockState)}
                 title={inputLockButtonTitle(inputLockState)}
               >
-                {inputLockButtonLabel(inputLockState)}
+                <Icon
+                  name={inputLockState?.locked ? 'lock_open' : 'lock'}
+                  className="h-3.5 w-3.5"
+                  aria-hidden
+                />
               </button>
               {lockConfirmOpen && !inputLockState?.locked && (
                 <div
@@ -2907,14 +2912,14 @@ export default function RemoteSession() {
                   ? 'Sair do modo de anotação (Esc)'
                   : 'Desenhar anotações e usar lupa na tela do usuário remoto'
               }
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded transition-colors ${
+              aria-label={annotating ? 'Desenhando' : 'Desenhar'}
+              className={`inline-flex items-center px-2 py-1 rounded transition-colors ${
                 annotating
                   ? 'bg-primary text-primary-foreground font-medium'
                   : 'bg-surface-hover hover:bg-border text-foreground'
               }`}
             >
-              <Icon name="edit" className="h-3.5 w-3.5" />
-              <span>{annotating ? 'Desenhando' : 'Desenhar'}</span>
+              <Icon name="edit" className="h-3.5 w-3.5" aria-hidden />
             </button>
             </>
           )}
@@ -3492,14 +3497,14 @@ export default function RemoteSession() {
                   ? 'Sair do modo de anotação (Esc)'
                   : 'Desenhar anotações e usar lupa na tela do usuário remoto'
               }
-              className={`inline-flex h-7 items-center gap-1 rounded px-2 text-xs shadow ring-1 ring-border backdrop-blur-sm transition-opacity ${
+              aria-label={annotating ? 'Desenhando' : 'Desenhar'}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded text-xs shadow ring-1 ring-border backdrop-blur-sm transition-opacity ${
                 annotating
                   ? 'bg-primary text-primary-foreground opacity-100 font-medium'
                   : 'bg-surface/70 text-foreground opacity-70 hover:bg-surface hover:opacity-100'
               }`}
             >
-              <Icon name="edit" className="h-3.5 w-3.5" />
-              <span>{annotating ? 'Desenhando' : 'Desenhar'}</span>
+              <Icon name="edit" className="h-3.5 w-3.5" aria-hidden />
             </button>
           )}
         </div>

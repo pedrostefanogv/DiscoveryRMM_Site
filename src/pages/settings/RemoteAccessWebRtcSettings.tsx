@@ -437,8 +437,9 @@ export default function RemoteAccessWebRtcSettings({ embedded = false }: { embed
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-muted">
-                  O terminal fica de fora de propósito: o gargalo dele é um único round-trip e o
-                  volume é de poucos KB/s — o WebRTC adicionaria handshake ICE sem ganho perceptível.
+                  Terminal e processos/serviços também podem usar WebRTC — o ganho é o caminho
+                  P2P (sem broker) em redes com NAT agressivo. Registry fica de fora: a resposta
+                  já é paginada em 500 itens e o gargalo é o tamanho da página.
                 </p>
                 {issueFor("kinds") && (
                   <p className="mt-1 text-xs text-danger">{issueFor("kinds")}</p>

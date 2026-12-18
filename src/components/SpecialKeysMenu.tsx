@@ -78,9 +78,10 @@ export default function SpecialKeysMenu({
         disabled={disabled}
         aria-expanded={open}
         aria-haspopup="menu"
+        aria-label="Teclas especiais"
         title={title}
       >
-        ⌨ Teclas
+        <span aria-hidden="true">⌨</span>
       </button>
       {open && (
         <div

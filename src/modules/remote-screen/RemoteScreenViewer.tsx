@@ -28,7 +28,10 @@ import {
   RtpStallWatchdog,
   buildAgentFpsTitle,
   buildAgentRtpTitle,
+  buildPipelineLabel,
+  buildPipelineTitle,
   resolveActiveFps,
+  resolveVideoFpsDelta,
   resolveVideoPath,
   shouldSendVideoReady,
   type VideoPath,
@@ -46,6 +49,7 @@ import {
   buildClearAnnotationsCommand,
   buildUndoAnnotationCommand,
   DEFAULT_ANNOTATION_SETTINGS,
+  type AnnotationAddCommand,
   type AnnotationCommand,
   type AnnotationSettings,
 } from './annotations/types';
@@ -142,6 +146,15 @@ interface AgentMetrics {
   // Campos NOVOS e OPCIONAIS do caminho RTP/WebRTC (agentes antigos não os
   // enviam) — telemetria do HUD, sempre tratar como possivelmente ausentes.
   rtpBound?: boolean;
+  // Identificação do pipeline (codec/backend/HW/captura) — usada no rótulo do
+  // HUD para o operador saber O QUE está vendo.
+  videoCodec?: string;
+  videoBackend?: string;
+  videoHW?: boolean;
+  videoStreamPath?: string;
+  capturer?: string;
+  capturerHW?: boolean;
+  tileMode?: boolean;
   /** Nº de AMOSTRAS de vídeo entregues ao track RTP (nome novo do agente). */
   rtpSamples?: number;
   /** Compat: agentes antigos chamavam a mesma contagem de "rtpPackets". */
@@ -276,6 +289,9 @@ export default function RemoteScreenViewer({
   const lastRtpTotalFramesRef = useRef(0);
   const lastNonZeroFpsRef = useRef(0);
   const rtpFallbackFramesRef = useRef(0);
+  // Frames de vídeo apresentados DENTRO da janela de 1 s do HUD (fonte
+  // primária do FPS em modo vídeo). Zerado a cada tick.
+  const videoFrameCountRef = useRef(0);
   const rtpStatsSeenRef = useRef(false);
   // video-ready: prova positiva já enviada para o TRACK atual (uma vez).
   const videoReadySentRef = useRef(false);
@@ -323,13 +339,27 @@ export default function RemoteScreenViewer({
   // o WebSocket vivem) — o JSX não enxerga essas variáveis locais.
   const sendSpecialKeyRef = useRef<(combo: string) => void>(() => {});
   // Ponte para publicação de anotações visuais no subject .annotate.
-  const sendAnnotationRef = useRef<(cmd: AnnotationCommand) => void>(() => {});
+  // Devolve true/false = a publicação foi (ou não) possível — quem chama pode
+  // avisar o operador em vez de perder a anotação em silêncio.
+  const sendAnnotationRef = useRef<(cmd: AnnotationCommand) => boolean>(() => false);
   const annotatingRef = useRef(annotating);
   annotatingRef.current = annotating;
+  // MODO APRESENTAÇÃO: congela a imagem exibida (ignora frames novos) e as
+  // anotações passam a ser desenhadas localmente, na camada de anotação.
+  const [presentationMode, setPresentationMode] = useState(false);
+  const presentationModeRef = useRef(false);
+  presentationModeRef.current = presentationMode;
   const [annotationSettings, setAnnotationSettings] = useState<AnnotationSettings>(
     DEFAULT_ANNOTATION_SETTINGS,
   );
-  const annotationHistoryRef = useRef<{ id: string; expiresAt: number | null }[]>([]);
+  const annotationHistoryRef = useRef<{ id: string; expiresAt: number | null; cmd: AnnotationAddCommand }[]>([]);
+  // Pilha de refazer (o comando ADD original). Nova anotação/limpar zera.
+  const annotationRedoRef = useRef<AnnotationAddCommand[]>([]);
+  const [annotationRedoCount, setAnnotationRedoCount] = useState(0);
+  // Próximo número da etiqueta numerada (1,2,3…; recalculado ao vivo).
+  const [nextLabelNumber, setNextLabelNumber] = useState(1);
+  // Formas ativas (comandos ADD) — a borracha faz hit-test local sobre elas.
+  const [annotationShapes, setAnnotationShapes] = useState<AnnotationAddCommand[]>([]);
   const annotationPruneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeAnnotationCount, setActiveAnnotationCount] = useState(0);
   const [annotationResetToken, setAnnotationResetToken] = useState(0);
@@ -571,6 +601,11 @@ export default function RemoteScreenViewer({
       closeBitmaps();
       return;
     }
+    // MODO APRESENTAÇÃO: imagem congelada — frames novos são descartados.
+    if (presentationModeRef.current) {
+      closeBitmaps();
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) {
       closeBitmaps();
@@ -703,6 +738,7 @@ export default function RemoteScreenViewer({
       // Aba oculta/sessão pausada: o browser já estrangula o decoder; copiar
       // quadro para o canvas aqui é CPU jogada fora na main thread.
       if (isPausedRef.current || !activeRef.current) return;
+      if (presentationModeRef.current) return;
       const videoEl = videoRef.current;
       const canvas = canvasRef.current;
       if (!videoEl || !canvas) return;
@@ -743,6 +779,9 @@ export default function RemoteScreenViewer({
     const startVideoFrameCounter = () => {
       const videoEl = videoRef.current as VideoFrameCallbackVideo | null;
       if (!videoEl) return;
+      // videoFrameCountRef: contador POR JANELA (zerado a cada tick do HUD).
+      // É a fonte PRIMÁRIA do FPS em modo vídeo: independe de baseline do
+      // totalVideoFrames (que o ontimeupdate reescrevia — ver o bug do 0 FPS).
       if (typeof videoEl.requestVideoFrameCallback !== 'function') {
         // Safari/antigos: sem rvfc, desenha a ~30 Hz (o drawImage do mesmo
         // quadro é idempotente e garante que a imagem apareça).
@@ -761,6 +800,7 @@ export default function RemoteScreenViewer({
           if (t !== lastCountedTime) {
             lastCountedTime = t;
             rtpFallbackFramesRef.current++;
+            videoFrameCountRef.current++;
           }
         }, 33);
         return;
@@ -769,6 +809,7 @@ export default function RemoteScreenViewer({
       const step = () => {
         if (cancelled) return;
         rtpFallbackFramesRef.current++;
+        videoFrameCountRef.current++;
         paintVideoFrameToCanvas();
         rvfcHandle = videoEl.requestVideoFrameCallback?.(step) ?? null;
       };
@@ -857,6 +898,7 @@ export default function RemoteScreenViewer({
             // Caminho de vídeo RTP ativo: o canvas é desenhado pelo <video>
             // (paintVideoFrameToCanvas); HVID atrasado não sobrescreve.
             if (videoPathRef.current === 'video') return;
+            if (presentationModeRef.current) return;
             const canvas = canvasRef.current;
             const ctx = canvas?.getContext('2d', { alpha: false, desynchronized: true });
             if (!canvas || !ctx) return;
@@ -1433,9 +1475,10 @@ export default function RemoteScreenViewer({
                       if (quality) {
                         if (quality.totalVideoFrames <= lastDecodedFrames) return;
                         lastDecodedFrames = quality.totalVideoFrames;
-                        // Semeia a base do HUD: o 1º Δ não pode ser o acumulado
-                        // de toda a vida do elemento.
-                        lastRtpTotalFrames = quality.totalVideoFrames;
+                        // NÃO mexer em lastRtpTotalFrames aqui (BUG DO 0 FPS):
+                        // o ontimeupdate roda ~4x/s e reescrevia a base do Δ do
+                        // HUD; o tick de 1 Hz media então só os poucos quadros
+                        // desde o último timeupdate → "0 FPS" com vídeo fluindo.
                       } else if (!fromTimeUpdate) {
                         return;
                       }
@@ -1712,6 +1755,9 @@ export default function RemoteScreenViewer({
       if (isPausedRef.current || !activeRef.current) {
         // Aba oculta/inativa: o browser estrangula rAF e decoders — não mede.
         frameCountRef.current = 0;
+        // Zera também o contador POR JANELA do vídeo: qualquer frame que tenha
+        // sido contado antes de pausar não pode virar um pico no próximo tick.
+        videoFrameCountRef.current = 0;
         // Reancora a base do Δ: sem isso, ao voltar para a aba o primeiro tick
         // veria o acumulado do período oculto como delta de 1 s (pico de FPS).
         const pausedVideo = videoRef.current;
@@ -1729,9 +1775,22 @@ export default function RemoteScreenViewer({
         ? videoEl.getVideoPlaybackQuality()
         : null;
       const totalDecodedFrames = quality ? quality.totalVideoFrames : rtpFallbackFramesRef.current;
-      const rtpDelta = Math.max(0, totalDecodedFrames - lastRtpTotalFrames);
-      const decodedFramesGrew = totalDecodedFrames > lastRtpTotalFrames;
-      lastRtpTotalFrames = totalDecodedFrames;
+      // Frames de vídeo apresentados NA JANELA (contados pelo rVFC/intervalo).
+      // Fonte primária: não depende de baseline e não é afetada por callbacks
+      // do elemento (era o que zerava o FPS em modo vídeo). A regra vive em
+      // resolveVideoFpsDelta (pura, testada) — ver regressão do 0 FPS.
+      const videoWindowFrames = videoFrameCountRef.current;
+      videoFrameCountRef.current = 0;
+      const usesRvfc = !!videoEl && typeof (videoEl as VideoFrameCallbackVideo).requestVideoFrameCallback === 'function';
+      const fpsDelta = resolveVideoFpsDelta({
+        usesRvfc,
+        windowFrames: videoWindowFrames,
+        totalDecodedFrames,
+        lastTotalFrames: lastRtpTotalFrames,
+      });
+      const rtpDelta = fpsDelta.delta;
+      const decodedFramesGrew = rtpDelta > 0;
+      lastRtpTotalFrames = fpsDelta.nextLastTotalFrames;
 
       // Frames de canvas/HVID pintados desde o último tick.
       const canvasDelta = frameCountRef.current;
@@ -1870,6 +1929,7 @@ export default function RemoteScreenViewer({
       lastRtpTotalFramesRef.current = 0;
       lastNonZeroFpsRef.current = 0;
       rtpFallbackFramesRef.current = 0;
+      videoFrameCountRef.current = 0;
       rtpStatsSeenRef.current = false;
       videoReadySentRef.current = false;
       rtpWatchdogRef.current?.reset();
@@ -2020,11 +2080,12 @@ export default function RemoteScreenViewer({
     };
 
     sendAnnotationRef.current = (cmd: AnnotationCommand) => {
-      if (wsRef.current?.readyState !== WebSocket.OPEN || !natsSubject) return;
+      if (wsRef.current?.readyState !== WebSocket.OPEN || !natsSubject) return false;
       const payload = JSON.stringify(cmd);
       wsRef.current.send(
         `PUB ${natsSubject}.annotate ${new TextEncoder().encode(payload).length}\r\n${payload}\r\n`,
       );
+      return true;
     };
 
     const onMouseDown = (e: MouseEvent) => {
@@ -2178,7 +2239,7 @@ export default function RemoteScreenViewer({
       clearInterval(netstatsTimer);
       sendSpecialKeyRef.current = () => {};
       sendInputLockRef.current = () => {};
-      sendAnnotationRef.current = () => {};
+      sendAnnotationRef.current = () => false;
       sendFrameAckRef.current = () => {};
       if (lockPendingRef.current) {
         clearTimeout(lockPendingRef.current);
@@ -2338,6 +2399,16 @@ export default function RemoteScreenViewer({
       (entry) => entry.expiresAt === null || entry.expiresAt > now,
     );
     setActiveAnnotationCount(annotationHistoryRef.current.length);
+    setAnnotationShapes(annotationHistoryRef.current.map((entry) => entry.cmd));
+
+    // Próximo número do selo = maior número ativo + 1 (Limpar volta ao 1).
+    let maxLabel = 0;
+    for (const entry of annotationHistoryRef.current) {
+      if (entry.cmd.tool !== 'number') continue;
+      const n = Number(entry.cmd.text);
+      if (Number.isFinite(n) && n > maxLabel) maxLabel = n;
+    }
+    setNextLabelNumber(Math.floor(maxLabel) + 1);
 
     let nextExpiry: number | null = null;
     for (const entry of annotationHistoryRef.current) {
@@ -2368,6 +2439,8 @@ export default function RemoteScreenViewer({
 
   resetAnnotationHistoryRef.current = () => {
     annotationHistoryRef.current = [];
+    annotationRedoRef.current = [];
+    setAnnotationRedoCount(0);
     syncAnnotationHistory();
     setAnnotationResetToken((t) => t + 1);
     setAnnotationClearToken((t) => t + 1);
@@ -2390,6 +2463,8 @@ export default function RemoteScreenViewer({
       },
       clearAnnotations: () => {
         annotationHistoryRef.current = [];
+        annotationRedoRef.current = [];
+        setAnnotationRedoCount(0);
         syncAnnotationHistory();
         setAnnotationResetToken((t) => t + 1);
         setAnnotationClearToken((t) => t + 1);
@@ -2400,14 +2475,24 @@ export default function RemoteScreenViewer({
   );
 
   const handleCommitAnnotation = useCallback((cmd: AnnotationCommand) => {
-    if (cmd.op === 'add') {
+    const sent = sendAnnotationRef.current(cmd);
+    if (!sent && cmd.op === 'add') {
+      // Antes isto era silencioso: a anotação ficava no "histórico" local mas
+      // NUNCA chegava ao desktop remoto. Avisa o operador e não a contabiliza.
+      toast.error('Sessão de tela não está conectada — a anotação não foi enviada.');
+      return;
+    }
+    if (cmd.op === 'add' && sent) {
       annotationHistoryRef.current.push({
         id: cmd.id,
         expiresAt: cmd.ttlMs > 0 ? Date.now() + cmd.ttlMs : null,
+        cmd,
       });
+      // Nova anotação invalida o que estava na pilha de refazer.
+      annotationRedoRef.current = [];
+      setAnnotationRedoCount(0);
       syncAnnotationHistory();
     }
-    sendAnnotationRef.current(cmd);
   }, [syncAnnotationHistory]);
 
   const handleUndoAnnotation = useCallback(() => {
@@ -2415,16 +2500,78 @@ export default function RemoteScreenViewer({
     const last = annotationHistoryRef.current.pop();
     syncAnnotationHistory();
     setAnnotationResetToken((t) => t + 1);
+    if (last) {
+      // Guarda o comando original para poder refazer (re-add com o mesmo id).
+      annotationRedoRef.current.push(last.cmd);
+      setAnnotationRedoCount(annotationRedoRef.current.length);
+    }
     sendAnnotationRef.current(buildUndoAnnotationCommand(last?.id));
+  }, [syncAnnotationHistory]);
+
+  const handleRedoAnnotation = useCallback(() => {
+    const cmd = annotationRedoRef.current.pop();
+    if (!cmd) return;
+    if (!sendAnnotationRef.current(cmd)) {
+      annotationRedoRef.current.push(cmd);
+      toast.error('Sessão de tela não está conectada — não foi possível refazer.');
+      return;
+    }
+    annotationHistoryRef.current.push({
+      id: cmd.id,
+      expiresAt: cmd.ttlMs > 0 ? Date.now() + cmd.ttlMs : null,
+      cmd,
+    });
+    setAnnotationRedoCount(annotationRedoRef.current.length);
+    setAnnotationResetToken((t) => t + 1);
+    syncAnnotationHistory();
   }, [syncAnnotationHistory]);
 
   const handleClearAnnotations = useCallback(() => {
     annotationHistoryRef.current = [];
+    annotationRedoRef.current = [];
+    setAnnotationRedoCount(0);
     syncAnnotationHistory();
     setAnnotationResetToken((t) => t + 1);
     setAnnotationClearToken((t) => t + 1);
     sendAnnotationRef.current(buildClearAnnotationsCommand());
   }, [syncAnnotationHistory]);
+
+  // Borracha: clique na forma → remove do histórico local e manda undo por id
+  // (o agente apaga exatamente aquela forma). Nova ação zera a pilha de refazer.
+  const handleEraseAnnotation = useCallback((id: string) => {
+    const before = annotationHistoryRef.current.length;
+    annotationHistoryRef.current = annotationHistoryRef.current.filter((entry) => entry.id !== id);
+    if (annotationHistoryRef.current.length === before) return;
+    annotationRedoRef.current = [];
+    setAnnotationRedoCount(0);
+    syncAnnotationHistory();
+    setAnnotationResetToken((t) => t + 1);
+    sendAnnotationRef.current(buildUndoAnnotationCommand(id));
+  }, [syncAnnotationHistory]);
+
+  // Salva a captura atual (canvas do viewer, já com o que está sendo exibido —
+  // inclusive as anotações, que o overlay do agente desenha na tela remota e
+  // portanto entram no quadro capturado).
+  const handleSaveScreenshot = useCallback(() => {
+    const c = canvasRef.current;
+    if (!c || typeof c.toBlob !== 'function') return;
+    try {
+      c.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        a.href = url;
+        a.download = `tela-remota-${stamp}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }, 'image/png');
+    } catch {
+      toast.error('Não foi possível salvar a captura.');
+    }
+  }, []);
 
   /**
    * Reaplica o clamp com o tamanho ATUAL da barra e o container de agora.
@@ -2559,9 +2706,15 @@ export default function RemoteScreenViewer({
   }, [annotating, clampToolbarPositionToCurrentView]);
 
   const handleExitAnnotating = useCallback(() => {
+    // Ao sair do modo anotação a imagem volta ao vivo.
+    setPresentationMode(false);
     onAnnotatingChange?.(false);
     canvasRef.current?.focus();
   }, [onAnnotatingChange]);
+
+  const handleTogglePresentation = useCallback(() => {
+    setPresentationMode((v) => !v);
+  }, []);
 
 
   // Keyboard shortcuts
@@ -2578,6 +2731,9 @@ export default function RemoteScreenViewer({
 
   // Estado RTP relatado pelo agente (campos novos, opcionais).
   const agentRtpTitle = agentMetrics ? buildAgentRtpTitle(agentMetrics) : null;
+  // Rótulo do pipeline (codec/HW/captura) — o que o operador está vendo.
+  const pipelineLabel = agentMetrics ? buildPipelineLabel(agentMetrics) : null;
+  const pipelineTitle = agentMetrics ? buildPipelineTitle(agentMetrics) : null;
 
   return (
     <div
@@ -2615,7 +2771,12 @@ export default function RemoteScreenViewer({
           active={annotating}
           settings={annotationSettings}
           onCommit={handleCommitAnnotation}
+          nextNumber={nextLabelNumber}
+          shapes={annotationShapes}
+          onErase={handleEraseAnnotation}
+          presentation={presentationMode}
           onUndo={handleUndoAnnotation}
+          onRedo={handleRedoAnnotation}
           onExit={handleExitAnnotating}
           sourceCanvasRef={canvasRef}
           onChangeSettings={updateAnnotationSettings}
@@ -2629,9 +2790,14 @@ export default function RemoteScreenViewer({
           settings={annotationSettings}
           onChange={updateAnnotationSettings}
           onUndo={handleUndoAnnotation}
+          onRedo={handleRedoAnnotation}
           onClear={handleClearAnnotations}
           onExit={handleExitAnnotating}
+          onSaveScreenshot={handleSaveScreenshot}
+          presentation={presentationMode}
+          onTogglePresentation={handleTogglePresentation}
           canUndo={activeAnnotationCount > 0}
+          canRedo={annotationRedoCount > 0}
           activeCount={activeAnnotationCount}
           position={annotationToolbarPosition}
           onPositionChange={handleAnnotationToolbarPositionChange}
@@ -2656,6 +2822,14 @@ export default function RemoteScreenViewer({
       >
         <div className="flex max-w-[420px] flex-wrap items-center gap-x-3 gap-y-0.5">
           <span className="text-success font-medium">{fps} FPS</span>
+          {/* O QUE está na tela: codec nativo (e se é HW), ou pipeline de
+              frames, e qual captura. Sem este rótulo o operador só via
+              "0 FPS" e não sabia distinguir decode por hardware de software. */}
+          {pipelineLabel && (
+            <span className="text-muted-foreground" title={pipelineTitle ?? undefined}>
+              {pipelineLabel}
+            </span>
+          )}
           <span className="text-muted-foreground">{rtt}ms</span>
           {connectionState === 'connecting' && <span className="text-warning animate-pulse">conectando…</span>}
           {connectionState === 'error' && <span className="text-danger">desconectado</span>}

@@ -202,6 +202,46 @@ export function resolveActiveFps(input: ActiveFpsInput): ActiveFpsResult {
   return { fps: 0, source: 'canvas' };
 }
 
+export interface VideoFpsDeltaInput {
+  /** requestVideoFrameCallback disponível: existe contador POR JANELA confiável. */
+  usesRvfc: boolean;
+  /** Quadros de vídeo apresentados DENTRO da janela de 1 s (contador por janela). */
+  windowFrames: number;
+  /** totalVideoFrames acumulado do <video> (ou contador alternativo do Safari). */
+  totalDecodedFrames: number;
+  /** Base anterior do Δ acumulado. */
+  lastTotalFrames: number;
+}
+
+export interface VideoFpsDeltaResult {
+  /** Quadros de vídeo no último segundo (Δ do HUD). */
+  delta: number;
+  /** Nova base acumulada a guardar para o próximo tile. */
+  nextLastTotalFrames: number;
+}
+
+/**
+ * Calcula o Δ de quadros de vídeo da janela de 1 s do HUD.
+ *
+ * REGRESSÃO (bug do "0 FPS em modo vídeo", 2026-12-18): o Δ era sempre
+ * `totalVideoFrames − lastTotalFrames`, e o `ontimeupdate` (~4×/s) reescrevia
+ * `lastTotalFrames`. O tick de 1 Hz media então só os quadros desde o último
+ * timeupdate → quase sempre 0 com o vídeo fluindo.
+ * Com rVFC, o Δ vem do contador POR JANELA e é imune a quem mexe na base
+ * acumulada. Sem rVFC (Safari), cai no Δ acumulado.
+ */
+export function resolveVideoFpsDelta(input: VideoFpsDeltaInput): VideoFpsDeltaResult {
+  if (input.usesRvfc) {
+    return {
+      delta: Math.max(0, input.windowFrames),
+      nextLastTotalFrames: input.totalDecodedFrames,
+    };
+  }
+  return {
+    delta: Math.max(0, input.totalDecodedFrames - input.lastTotalFrames),
+    nextLastTotalFrames: input.totalDecodedFrames,
+  };
+}
 export interface AgentFpsLike {
   effectiveFps?: number | null;
   profileFps?: number | null;
@@ -280,4 +320,66 @@ export function buildAgentRtpTitle(m: AgentRtpMetricsLike): string | null {
     parts.push(`fallback: ${m.videoFallbackReason}`);
   }
   return parts.length > 0 ? parts.join(' · ') : null;
+}
+/** Campos de IDENTIFICAÇÃO do pipeline publicados pelo agente. */
+export interface PipelineInfoLike {
+  videoCodec?: string;
+  videoBackend?: string;
+  videoHW?: boolean;
+  videoStreamPath?: string;
+  capturer?: string;
+  capturerHW?: boolean;
+  tileMode?: boolean;
+  videoDisabled?: boolean;
+  rtpBound?: boolean;
+  videoFallbackReason?: string;
+}
+
+/**
+ * Rótulo CURTO do que está na tela:
+ *   "Vídeo H264 · HW"  → codec nativo acelerado por hardware;
+ *   "Vídeo H264 · SW"  → codec nativo em software (OpenH264);
+ *   "Frames · DXGI"    → pipeline de frames (WebP/JPEG) sobre a captura DXGI;
+ *   "Frames · GDI"     → captura GDI (fallback sem GPU).
+ *
+ * Existe porque o operador via só "0 FPS" e não tinha como saber se estava
+ * num decode por hardware, num software lento ou no fallback de frames.
+ * Devolve null quando o agente ainda não reportou nada (agente antigo).
+ */
+export function buildPipelineLabel(m: PipelineInfoLike): string | null {
+  const codec = typeof m.videoCodec === "string" ? m.videoCodec.toUpperCase() : "";
+  const suspended = m.videoDisabled === true || (m.videoStreamPath ?? "").startsWith("frames-suspended");
+  const capture = typeof m.capturer === "string" && m.capturer.length > 0
+    ? m.capturer.toUpperCase() + (m.capturerHW ? " HW" : "")
+    : "";
+  if (suspended) {
+    // Vídeo suspenso: a tela está andando pelo pipeline de frames.
+    return capture ? `Frames · ${capture} (vídeo suspenso)` : "Frames (vídeo suspenso)";
+  }
+  if (codec && m.rtpBound === true) {
+    return `Vídeo ${codec} · ${m.videoHW ? "HW" : "SW"}`;
+  }
+  if (capture) return `Frames · ${capture}${m.tileMode ? " · tiles" : ""}`;
+  if (codec) return `Vídeo ${codec} · ${m.videoHW ? "HW" : "SW"} (sem track)`;
+  return null;
+}
+
+/** Detalhes completos do pipeline (title/tooltip do rótulo). */
+export function buildPipelineTitle(m: PipelineInfoLike): string | null {
+  const parts: string[] = [];
+  if (typeof m.videoCodec === "string" && m.videoCodec.length > 0) {
+    parts.push(`codec ${m.videoCodec.toUpperCase()}${typeof m.videoHW === "boolean" ? (m.videoHW ? " (hardware)" : " (software)") : ""}`);
+  }
+  if (typeof m.videoBackend === "string" && m.videoBackend.length > 0) parts.push(`encoder ${m.videoBackend}`);
+  if (typeof m.rtpBound === "boolean") parts.push(m.rtpBound ? "track RTP ligado" : "track RTP não ligado");
+  if (typeof m.videoStreamPath === "string" && m.videoStreamPath.length > 0) parts.push(`caminho ${m.videoStreamPath}`);
+  if (typeof m.capturer === "string" && m.capturer.length > 0) {
+    parts.push(`captura ${m.capturer.toUpperCase()}${m.capturerHW ? " (dirty rects por hardware)" : ""}`);
+  }
+  if (typeof m.tileMode === "boolean") parts.push(m.tileMode ? "tile-mode ligado" : "tile-mode desligado");
+  if (m.videoDisabled === true) parts.push("vídeo suspenso pelo watchdog/viewer");
+  if (typeof m.videoFallbackReason === "string" && m.videoFallbackReason.length > 0) {
+    parts.push(`motivo: ${m.videoFallbackReason}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
 }

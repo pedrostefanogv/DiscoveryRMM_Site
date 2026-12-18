@@ -18,17 +18,16 @@ export const DEFAULT_STUN_CLOUDFLARE = "stun:stun.cloudflare.com:3478";
 /**
  * Kinds que PODEM usar WebRTC. Precisa espelhar AllowedKinds do backend.
  *
- * Excluídos, com o motivo (é decisão MEDIDA, não esquecimento):
- *   - Terminal: gargalo é 1 round-trip + coalescimento local de 16 ms, volume de
- *     poucos KB/s. WebRTC adicionaria handshake ICE sem ganho perceptível.
- *   - Registry: a resposta já é paginada em 500 itens porque estouraria o limite
- *     do NATS — o gargalo é o tamanho da página, não o transporte.
- *   - Processos/Serviços: request/response por clique, volume pequeno.
+ * terminal e processes entraram em 2026-11-21 junto com o caminho de dados
+ * deles (canais "terminal" e "processes" no agente e no console). Antes
+ * ficavam fora porque o caminho não existia — liberar aqui sem ele faria o
+ * peer conectar e o tráfego seguir no NATS, com o selo verde mentindo.
  *
- * Proxy ENTRA: usa o mesmo SessionTunnel do RDP no agente, e o destino
- * (Proxmox, iDRAC, switch) costuma estar em outra rede — onde o P2P mais ajuda.
+ * Registry segue de fora: a resposta já é paginada em 500 itens porque
+ * estouraria o limite do NATS — o gargalo é o tamanho da página, não o
+ * transporte.
  */
-export const WEBRTC_KINDS = ["screen", "rdp", "files", "proxy"] as const;
+export const WEBRTC_KINDS = ["screen", "rdp", "files", "proxy", "terminal", "processes"] as const;
 export type WebRtcKind = (typeof WEBRTC_KINDS)[number];
 
 export const WEBRTC_KIND_LABELS: Record<WebRtcKind, string> = {
@@ -36,6 +35,8 @@ export const WEBRTC_KIND_LABELS: Record<WebRtcKind, string> = {
   rdp: "Túnel RDP / TCP",
   files: "Transferência de arquivos",
   proxy: "Proxy LAN / túnel de rede",
+  terminal: "Terminal (shell)",
+  processes: "Processos / serviços",
 };
 
 export interface WebRtcIceOptions {

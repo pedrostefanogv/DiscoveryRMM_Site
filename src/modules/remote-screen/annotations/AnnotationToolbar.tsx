@@ -15,9 +15,17 @@ interface AnnotationToolbarProps {
   settings: AnnotationSettings;
   onChange: (next: AnnotationSettings) => void;
   onUndo: () => void;
+  /** Refazer a última anotação desfeita (Ctrl+Shift+Z). Opcional. */
+  onRedo?: () => void;
   onClear: () => void;
   onExit: () => void;
+  /** Salvar a captura atual (canvas do viewer) como PNG. Opcional. */
+  onSaveScreenshot?: () => void;
+  /** Modo apresentação (imagem congelada para anotar). */
+  presentation?: boolean;
+  onTogglePresentation?: () => void;
   canUndo?: boolean;
+  canRedo?: boolean;
   activeCount?: number;
   /**
    * Posição do canto superior esquerdo da barra, em px, relativa ao container
@@ -93,6 +101,25 @@ const TOOLS: { id: AnnotationTool; label: string; shortcut: string; icon: ReactN
     shortcut: '6',
     icon: <Icon name="search" className="h-4 w-4" />,
   },
+  {
+    id: 'eraser',
+    label: 'Borracha (clique na forma)',
+    shortcut: '8',
+    icon: <Icon name="ink_eraser" className="h-4 w-4" />,
+  },
+  {
+    id: 'number',
+    label: 'Número',
+    shortcut: '7',
+    icon: (
+      <svg viewBox="0 0 16 16" className="h-4 w-4" aria-hidden="true">
+        <circle cx="8" cy="8" r="6" fill="currentColor" />
+        <text x="8" y="11" textAnchor="middle" fontSize="8" fontWeight="700" fill="var(--color-surface, white)">
+          1
+        </text>
+      </svg>
+    ),
+  },
 ];
 
 const WIDTH_DOT_PX: Record<number, number> = {
@@ -151,9 +178,14 @@ export default function AnnotationToolbar({
   settings,
   onChange,
   onUndo,
+  onRedo,
   onClear,
   onExit,
+  onSaveScreenshot,
+  presentation = false,
+  onTogglePresentation,
   canUndo = true,
+  canRedo = false,
   activeCount,
   position,
   onPositionChange,
@@ -484,6 +516,7 @@ export default function AnnotationToolbar({
       ref={rootRef}
       role="toolbar"
       aria-label="Ferramentas de anotação na tela"
+      title="Atalhos: 1–6 ferramentas · [ ] espessura · C cor · Ctrl+Z desfazer · Ctrl+Shift+Z refazer · Esc sair"
       className={position ? POSITIONED_CLASSES : DEFAULT_CLASSES}
       style={position ? { transform: `translate3d(${position.x}px, ${position.y}px, 0)` } : undefined}
       onMouseDown={(e) => e.stopPropagation()}
@@ -738,6 +771,50 @@ export default function AnnotationToolbar({
             </span>
           )}
         </button>
+        {onRedo && (
+          <button
+            type="button"
+            disabled={!canRedo}
+            title="Refazer a última anotação desfeita (Ctrl+Shift+Z)"
+            aria-label="Refazer"
+            onClick={onRedo}
+            className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {/* Não há glyph "redo" no conjunto: o undo espelhado é o redo. */}
+            <Icon name="undo" className="h-3.5 w-3.5" style={{ transform: 'scaleX(-1)' }} />
+            <span>Refazer</span>
+          </button>
+        )}
+        {onTogglePresentation && (
+          <button
+            type="button"
+            title={
+              presentation
+                ? 'Voltar ao vivo (descongelar a imagem)'
+                : 'Congelar a imagem para anotar (modo apresentação)'
+            }
+            aria-label={presentation ? 'Voltar ao vivo' : 'Congelar imagem'}
+            onClick={onTogglePresentation}
+            className={`inline-flex h-8 items-center gap-1 rounded-lg px-2 transition-colors hover:bg-surface-hover ${
+              presentation ? 'bg-warning/20 text-warning' : 'text-foreground'
+            }`}
+          >
+            <Icon name={presentation ? 'play_arrow' : 'lock'} className="h-3.5 w-3.5" />
+            <span>{presentation ? 'Ao vivo' : 'Congelar'}</span>
+          </button>
+        )}
+        {onSaveScreenshot && (
+          <button
+            type="button"
+            title="Salvar a captura atual da tela remota como PNG"
+            aria-label="Salvar captura"
+            onClick={onSaveScreenshot}
+            className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-foreground transition-colors hover:bg-surface-hover"
+          >
+            <Icon name="download" className="h-3.5 w-3.5" />
+            <span>Salvar</span>
+          </button>
+        )}
         <button
           type="button"
           title="Limpar todas as anotações da tela"

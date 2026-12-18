@@ -14,6 +14,7 @@ import {
   constrainShapePoint,
   DEFAULT_ANNOTATION_SETTINGS,
   drawPreviewShape,
+  hitTestAnnotation,
   normalizePoint,
   simplifyFreehandPoints,
 } from './types';
@@ -124,7 +125,65 @@ describe('annotations helpers', () => {
   });
 });
 
+
+describe('hitTestAnnotation (borracha)', () => {
+  const arrow = { tool: 'arrow' as const, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] };
+  it('seta: acerta o segmento e erra longe dele', () => {
+    expect(hitTestAnnotation(arrow, { x: 0.5, y: 0.5 }, 1)).toBe(true);
+    expect(hitTestAnnotation(arrow, { x: 0.9, y: 0.1 }, 1)).toBe(false);
+  });
+  it('retângulo: dentro acerta; fora não', () => {
+    const r = { tool: 'rect' as const, points: [{ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.6 }] };
+    expect(hitTestAnnotation(r, { x: 0.4, y: 0.4 }, 1)).toBe(true);
+    expect(hitTestAnnotation(r, { x: 0.8, y: 0.8 }, 1)).toBe(false);
+  });
+  it('número: acerta perto do centro do selo', () => {
+    const n = { tool: 'number' as const, points: [{ x: 0.5, y: 0.5 }, { x: 0.5, y: 0.5 }] };
+    expect(hitTestAnnotation(n, { x: 0.51, y: 0.5 }, 1.5)).toBe(true);
+    expect(hitTestAnnotation(n, { x: 0.9, y: 0.9 }, 1.5)).toBe(false);
+  });
+});
+
 describe('AnnotationToolbar', () => {
+  it('Refazer (canRedo) e Salvar captura ficam disponíveis na barra', () => {
+    const onRedo = vi.fn();
+    const onSave = vi.fn();
+    const base = {
+      settings: DEFAULT_ANNOTATION_SETTINGS,
+      onChange: vi.fn(),
+      onUndo: vi.fn(),
+      onClear: vi.fn(),
+      onExit: vi.fn(),
+    };
+    const { rerender } = render(
+      <AnnotationToolbar {...base} onRedo={onRedo} canRedo={false} onSaveScreenshot={onSave} />,
+    );
+    const redo = screen.getByLabelText('Refazer') as HTMLButtonElement;
+    expect(redo.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Salvar captura'));
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    rerender(<AnnotationToolbar {...base} onRedo={onRedo} canRedo onSaveScreenshot={onSave} />);
+    fireEvent.click(screen.getByLabelText('Refazer'));
+    expect(onRedo).toHaveBeenCalledTimes(1);
+  });
+
+  it('mostra o botão do modo apresentação e dispara onTogglePresentation', () => {
+    const onToggle = vi.fn();
+    render(
+      <AnnotationToolbar
+        settings={DEFAULT_ANNOTATION_SETTINGS}
+        onChange={vi.fn()}
+        onUndo={vi.fn()}
+        onClear={vi.fn()}
+        onExit={vi.fn()}
+        presentation={false}
+        onTogglePresentation={onToggle}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('Congelar imagem'));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
   it('permite trocar ferramenta, cor, duração e acionar undo/clear/exit', () => {
     const onChange = vi.fn();
     const onUndo = vi.fn();
@@ -269,6 +328,89 @@ describe('AnnotationCanvas', () => {
     expect(onExit).toHaveBeenCalledTimes(1);
   });
 
+  it('atalhos: Ctrl+Shift+Z chama onRedo (não onUndo), [ ] trocam espessura e C cicla a cor', () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    const onChangeSettings = vi.fn();
+    render(
+      <AnnotationCanvas
+        active
+        settings={DEFAULT_ANNOTATION_SETTINGS}
+        onCommit={vi.fn()}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        onExit={vi.fn()}
+        onChangeSettings={onChangeSettings}
+      />,
+    );
+
+    // Ctrl+Shift+Z e Ctrl+Y = refazer; NÃO podem cair no desfazer (Ctrl+Z).
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true });
+    expect(onRedo).toHaveBeenCalledTimes(1);
+    expect(onUndo).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'y', ctrlKey: true });
+    expect(onRedo).toHaveBeenCalledTimes(2);
+    expect(onUndo).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: ']' });
+    expect(onChangeSettings).toHaveBeenLastCalledWith({ ...DEFAULT_ANNOTATION_SETTINGS, width: 8 });
+    fireEvent.keyDown(window, { key: '[' });
+    expect(onChangeSettings).toHaveBeenLastCalledWith({ ...DEFAULT_ANNOTATION_SETTINGS, width: 3 });
+
+    fireEvent.keyDown(window, { key: 'c' });
+    expect(onChangeSettings).toHaveBeenLastCalledWith({ ...DEFAULT_ANNOTATION_SETTINGS, color: '#FFCC00' });
+  });
+
+  it('ferramenta Número: um clique emite ADD number com nextNumber (numeração automática)', () => {
+    const onCommit = vi.fn();
+    render(
+      <AnnotationCanvas
+        active
+        settings={{ ...DEFAULT_ANNOTATION_SETTINGS, tool: 'number' }}
+        nextNumber={3}
+        onCommit={onCommit}
+        onUndo={vi.fn()}
+        onExit={vi.fn()}
+      />,
+    );
+    const canvas = screen.getByTestId('annotation-canvas');
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 100, 100));
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 50, clientY: 25 });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    const cmd = onCommit.mock.calls[0][0];
+    expect(cmd.op).toBe('add');
+    expect(cmd.tool).toBe('number');
+    expect(cmd.text).toBe('3');
+    expect(cmd.points[0]).toEqual({ x: 0.5, y: 0.25 });
+  });
+
+  it('borracha: clique numa forma chama onErase com o id dela', () => {
+    const onErase = vi.fn();
+    const shape = {
+      op: 'add' as const,
+      id: 'shape-1',
+      tool: 'arrow' as const,
+      color: '#FF3B30',
+      width: 5,
+      ttlMs: 8000,
+      points: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+    };
+    render(
+      <AnnotationCanvas
+        active
+        settings={{ ...DEFAULT_ANNOTATION_SETTINGS, tool: 'eraser' }}
+        shapes={[shape]}
+        onErase={onErase}
+        onCommit={vi.fn()}
+        onUndo={vi.fn()}
+        onExit={vi.fn()}
+      />,
+    );
+    const canvas = screen.getByTestId('annotation-canvas');
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 100, 100));
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 50, clientY: 50 });
+    expect(onErase).toHaveBeenCalledWith('shape-1');
+  });
   it('envia comandos de lupa remota ao mover, fixar, ajustar zoom e desativar', () => {
     const onCommit = vi.fn();
     const onChangeSettings = vi.fn();
@@ -486,6 +628,51 @@ describe('AnnotationCanvas', () => {
       />,
     );
     expect(onCommit).toHaveBeenLastCalledWith({ op: 'laser', active: false });
+  });
+
+  it('no traço livre usa os eventos COALESCED do pointermove (pontos intermediários)', () => {
+    const onCommit = vi.fn();
+    render(
+      <AnnotationCanvas
+        active
+        settings={{ ...DEFAULT_ANNOTATION_SETTINGS, tool: 'freehand' }}
+        onCommit={onCommit}
+        onUndo={vi.fn()}
+        onExit={vi.fn()}
+      />,
+    );
+    const canvas = screen.getByTestId('annotation-canvas') as HTMLCanvasElement;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 100, 100));
+    // jsdom não implementa pointer capture.
+    (canvas as unknown as { setPointerCapture: unknown }).setPointerCapture = vi.fn();
+    (canvas as unknown as { releasePointerCapture: unknown }).releasePointerCapture = vi.fn();
+    (canvas as unknown as { hasPointerCapture: unknown }).hasPointerCapture = vi.fn(() => false);
+
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 0, clientY: 0 });
+
+    const move = new MouseEvent('pointermove', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 80,
+      clientY: 80,
+    });
+    Object.defineProperty(move, 'getCoalescedEvents', {
+      value: () => [
+        { clientX: 20, clientY: 20 },
+        { clientX: 50, clientY: 50 },
+        { clientX: 80, clientY: 80 },
+      ],
+    });
+    fireEvent(canvas, move);
+
+    fireEvent.pointerUp(canvas, { button: 0, clientX: 80, clientY: 80 });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    const cmd = onCommit.mock.calls[0][0];
+    expect(cmd.op).toBe('add');
+    expect(cmd.tool).toBe('freehand');
+    // Antes só o último ponto (80) entrava; com coalesced os intermediários
+    // (20 e 50) também entram — é o que deixa o traço fiel em movimento rápido.
+    expect(cmd.points.map((p: { x: number }) => Math.round(p.x * 100))).toEqual([0, 20, 50, 80]);
   });
 });
 

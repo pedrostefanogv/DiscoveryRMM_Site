@@ -44,9 +44,9 @@ describe("parsePolicy", () => {
     expect(policy.ice.stunUrls).toEqual([]);
   });
 
-  it("descarta kinds desconhecidos (incluindo terminal)", () => {
-    const policy = parsePolicy('{"enabled":true,"kinds":["screen","terminal","banana"]}');
-    expect(policy.kinds).toEqual(["screen"]);
+  it("descarta kinds desconhecidos (registry/banana) e preserva terminal", () => {
+    const policy = parsePolicy('{"enabled":true,"kinds":["screen","terminal","banana","registry"]}');
+    expect(policy.kinds).toEqual(["screen", "terminal"]);
   });
 
   it("deriva h264Enabled do videoCodecMode e usa defaults hw/openh264/nats", () => {
@@ -273,15 +273,15 @@ describe("validações de URL e kind", () => {
     expect(isValidTurnUrl("stun:host:3478")).toBe(false);
   });
 
-  it("aceita apenas os kinds suportados (terminal fora)", () => {
+  it("aceita os kinds do backend — terminal e processes incluídos", () => {
     expect(isValidKind("screen")).toBe(true);
     expect(isValidKind("rdp")).toBe(true);
     expect(isValidKind("files")).toBe(true);
-    // Proxy entra: mesmo SessionTunnel do RDP no agente.
     expect(isValidKind("proxy")).toBe(true);
-    // Excluídos, com motivo medido.
-    expect(isValidKind("terminal")).toBe(false);
-    expect(isValidKind("processes")).toBe(false);
+    // Entraram junto com o data channel de cada um (mirror AllowedKinds da API).
+    expect(isValidKind("terminal")).toBe(true);
+    expect(isValidKind("processes")).toBe(true);
+    // Registro continua fora (paginado em 500 itens; gargalo é o tamanho).
     expect(isValidKind("registry")).toBe(false);
   });
 
