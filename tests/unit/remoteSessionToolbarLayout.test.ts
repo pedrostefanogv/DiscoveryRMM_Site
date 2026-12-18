@@ -43,11 +43,29 @@ describe('barra superior da conexão remota', () => {
 
     // Seletor e selo no MESMO item flex: quando a barra quebra em 2 linhas em
     // janelas estreitas, o par não pode se separar.
-    expect(SESSION_SRC).toContain(
-      '<div className="flex items-center gap-2">\n' +
-        '            <div className="flex items-center gap-0.5">\n' +
-        '              <Icon name={TAB_ICONS[activeTab]}',
-    );
+    //
+    // A checagem é pelo WRAPPER imediatamente acima do par, e não pela string
+    // exata de className: o wrapper já ganhou classes utilitárias de
+    // responsividade (`hidden ... lg:flex`) e a asserção literal quebrava por
+    // isso, sem nenhuma mudança de layout. O que importa é o item flex que
+    // contém os dois.
+    // Ancorado no PRÓPRIO select para não depender de quantas vezes o mesmo div
+    // aparece no arquivo: o grupo interno é o <div className= mais próximo ANTES
+    // do select; o wrapper do par é o <div className= anterior a esse.
+    const beforeSelect = SESSION_SRC.slice(0, typeSelect);
+    const innerDiv = beforeSelect.lastIndexOf('<div className="');
+    expect(innerDiv).toBeGreaterThan(-1);
+    expect(beforeSelect.slice(innerDiv).split('\n')[0]).toContain('gap-0.5');
+
+    const beforeInner = beforeSelect.slice(0, innerDiv);
+    const wrapperDiv = beforeInner.lastIndexOf('<div className="');
+    expect(wrapperDiv).toBeGreaterThan(-1);
+    const wrapperLine = beforeInner.slice(wrapperDiv).split('\n')[0];
+    expect(wrapperLine).toContain('items-center');
+    expect(wrapperLine).toContain('gap-2');
+
+    // E o selo de transporte fecha o MESMO grupo (vem depois do par).
+    expect(transportBadge).toBeGreaterThan(typeSelect);
   });
 
   it('tem um único seletor de tipo (sem duplicar a barra)', () => {

@@ -49,7 +49,23 @@ function parseTagsCsv(raw: string): string[] | undefined {
   return tags.length > 0 ? tags : undefined;
 }
 
-export function P2pPreloadModal({
+// Gate de montagem: o CORPO do modal só existe com ele ABERTO.
+//
+// POR QUE ISTO EXISTE (2026-12-18): os hooks de dados (useQueryClient,
+// useClients, useSites e a query do catálogo) rodavam no topo do componente
+// mesmo FECHADO. Como os pais (AgentList, AgentDetail, AgentBulkActionsBar,
+// ClientDetail, SiteDetail, AutomationOperationsPage) renderizam este modal
+// INCONDICIONALMENTE, toda renderização deles passou a exigir
+// QueryClientProvider e os mocks de useClients/useSites — 114 testes dessas
+// suítes quebravam sem defeito real no produto (o App.tsx provê o provider).
+// De quebra, uma página inteira deixava de consultar clientes/sites/catálogo
+// apenas por manter um modal fechado montado.
+export function P2pPreloadModal(props: P2pPreloadModalProps) {
+  if (!props.open) return null;
+  return <P2pPreloadModalBody {...props} />;
+}
+
+function P2pPreloadModalBody({
   open,
   onClose,
   target,

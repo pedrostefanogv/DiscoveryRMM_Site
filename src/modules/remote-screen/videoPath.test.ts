@@ -1,0 +1,241 @@
+import { describe, expect, it } from 'vitest';
+import {
+  RTP_STALL_KEYFRAME_MS,
+  RTP_STALL_SUSPEND_MS,
+  RtpStallWatchdog,
+  buildAgentFpsTitle,
+  buildAgentRtpTitle,
+  formatAgentFps,
+  hasVideoProof,
+  isCanvasLayerVisible,
+  isVideoLayerVisible,
+  resolveActiveFps,
+  resolveVideoPath,
+  shouldSendVideoReady,
+} from './videoPath';
+
+describe('RtpStallWatchdog', () => {
+  it('pede keyframe em 2 s sem crescimento e video-suspend em ~4 s (uma vez)', () => {
+    const watchdog = new RtpStallWatchdog();
+    // t=0: baseline (sem crescimento medido ainda) — não é stall.
+    expect(watchdog.sample(120, 0)).toBe('none');
+    // 1 s: sem crescimento (120 == 120).
+    expect(watchdog.sample(120, 1000)).toBe('none');
+    // 2 s sem crescer → keyframe.
+    expect(watchdog.sample(120, RTP_STALL_KEYFRAME_MS)).toBe('keyframe');
+    // NÃO repete keyframe no segundo seguinte.
+    expect(watchdog.sample(120, 3000)).toBe('none');
+    // 4 s sem crescer → video-suspend.
+    expect(watchdog.sample(120, RTP_STALL_SUSPEND_MS)).toBe('suspend');
+    expect(watchdog.suspended).toBe(true);
+    // Depois de suspender, o watchdog não emite mais ações em loop.
+    expect(watchdog.sample(120, 5000)).toBe('none');
+    expect(watchdog.sample(120, 60_000)).toBe('none');
+  });
+
+  it('limpa o estado quando os frames voltam a crescer (e pode armar de novo)', () => {
+    const watchdog = new RtpStallWatchdog();
+    watchdog.sample(10, 0);
+    expect(watchdog.sample(10, 2000)).toBe('keyframe');
+    expect(watchdog.sample(10, 4000)).toBe('suspend');
+    // Recuperação: frames voltaram a crescer.
+    expect(watchdog.sample(40, 5000)).toBe('none');
+    expect(watchdog.suspended).toBe(false);
+    // Novo episódio de stall volta a pedir keyframe 2 s depois do crescimento.
+    expect(watchdog.sample(40, 6000)).toBe('none');
+    expect(watchdog.sample(40, 7000)).toBe('keyframe');
+  });
+
+  it('não trata ausência de estatística (null) como stall', () => {
+    const watchdog = new RtpStallWatchdog();
+    expect(watchdog.sample(5, 0)).toBe('none');
+    expect(watchdog.sample(null, 1000)).toBe('none');
+    expect(watchdog.sample(null, 10_000)).toBe('none');
+    expect(watchdog.suspended).toBe(false);
+  });
+
+  it('rebaseia quando o contador regride (peer/decoder recriado)', () => {
+    const watchdog = new RtpStallWatchdog();
+    watchdog.sample(1000, 0);
+    // Regressão do acumulado: novo baseline, sem keyframe imediato.
+    expect(watchdog.sample(0, 1000)).toBe('none');
+    expect(watchdog.sample(0, 2000)).toBe('none');
+    expect(watchdog.sample(0, 3000)).toBe('keyframe');
+  });
+});
+
+describe('resolveVideoPath (prioridade com histerese)', () => {
+  it('não derruba o vídeo quando um frame de canvas é pintado', () => {
+    // O caso do bug: patch de tile chega por NATS durante o caminho de vídeo.
+    // decodedFramesGrew=false porque NENHUM frame novo do RTP chegou nesta
+    // janela — e mesmo assim o caminho ativo continua 'video'.
+    const decision = resolveVideoPath({
+      current: 'video',
+      hasTrack: true,
+      totalDecodedFrames: 900,
+      decodedFramesGrew: false,
+      stallSuspended: false,
+    });
+    expect(decision.path).toBe('video');
+  });
+
+  it('só entra em vídeo com track E quadro decodificado', () => {
+    expect(resolveVideoPath({
+      current: 'canvas',
+      hasTrack: true,
+      totalDecodedFrames: 0,
+      decodedFramesGrew: false,
+      stallSuspended: false,
+    }).path).toBe('canvas');
+
+    expect(resolveVideoPath({
+      current: 'canvas',
+      hasTrack: true,
+      totalDecodedFrames: 1,
+      decodedFramesGrew: true,
+      stallSuspended: false,
+    }).path).toBe('video');
+
+    // Sem track não existe caminho de vídeo, mesmo com o contador antigo > 0.
+    expect(resolveVideoPath({
+      current: 'video',
+      hasTrack: false,
+      totalDecodedFrames: 500,
+      decodedFramesGrew: false,
+      stallSuspended: false,
+    }).path).toBe('canvas');
+  });
+
+  it('vai para suspended em stall e volta a video quando os frames crescem', () => {
+    expect(resolveVideoPath({
+      current: 'video',
+      hasTrack: true,
+      totalDecodedFrames: 500,
+      decodedFramesGrew: false,
+      stallSuspended: true,
+    }).path).toBe('suspended');
+
+    expect(resolveVideoPath({
+      current: 'suspended',
+      hasTrack: true,
+      totalDecodedFrames: 501,
+      decodedFramesGrew: true,
+      stallSuspended: false,
+    }).path).toBe('video');
+
+    // Suspenso sem quadro novo segue suspenso (não volta a 'video' no escuro).
+    expect(resolveVideoPath({
+      current: 'suspended',
+      hasTrack: true,
+      totalDecodedFrames: 500,
+      decodedFramesGrew: false,
+      stallSuspended: false,
+    }).path).toBe('suspended');
+  });
+
+  it('respeita o pedido explícito do usuário de retomar o vídeo', () => {
+    expect(resolveVideoPath({
+      current: 'suspended',
+      hasTrack: true,
+      totalDecodedFrames: 300,
+      decodedFramesGrew: false,
+      stallSuspended: false,
+      userWantsVideo: true,
+    }).path).toBe('video');
+
+    // Sem quadro decodificado ainda: fica no canvas até o 1º quadro.
+    expect(resolveVideoPath({
+      current: 'suspended',
+      hasTrack: true,
+      totalDecodedFrames: 0,
+      decodedFramesGrew: false,
+      stallSuspended: false,
+      userWantsVideo: true,
+    }).path).toBe('canvas');
+  });
+
+  it('mostra o <video> assim que o track existe, com o canvas por cima', () => {
+    // canvas ativo + track presente: video visível, canvas visível (por cima).
+    expect(isVideoLayerVisible('canvas', true)).toBe(true);
+    expect(isCanvasLayerVisible('canvas')).toBe(true);
+    // só o caminho de vídeo esconde o canvas.
+    expect(isCanvasLayerVisible('video')).toBe(false);
+    expect(isCanvasLayerVisible('suspended')).toBe(true);
+    // sem track, o <video> fica escondido (nada a exibir).
+    expect(isVideoLayerVisible('canvas', false)).toBe(false);
+  });
+});
+
+describe('resolveActiveFps (HUD do caminho ativo)', () => {
+  it('usa o Δ de totalVideoFrames no caminho de vídeo', () => {
+    expect(resolveActiveFps({
+      path: 'video', rtpDelta: 30, canvasDelta: 0, totalDecodedFrames: 930, lastFps: 0,
+    })).toEqual({ fps: 30, source: 'rtp' });
+  });
+
+  it('usa o contador de canvas/HVID nos caminhos de canvas e suspended', () => {
+    expect(resolveActiveFps({
+      path: 'canvas', rtpDelta: 0, canvasDelta: 12, totalDecodedFrames: 0, lastFps: 0,
+    })).toEqual({ fps: 12, source: 'canvas' });
+
+    expect(resolveActiveFps({
+      path: 'suspended', rtpDelta: 0, canvasDelta: 7, totalDecodedFrames: 500, lastFps: 30,
+    })).toEqual({ fps: 7, source: 'canvas' });
+  });
+
+  it('nunca imprime 0 FPS quando há frames decodificados', () => {
+    // Janela sem Δ (amostra perdida/atrasada) mas com histórico decodificado:
+    // mantém o último valor não-zero em vez de piscar 0.
+    expect(resolveActiveFps({
+      path: 'video', rtpDelta: 0, canvasDelta: 0, totalDecodedFrames: 900, lastFps: 30,
+    })).toEqual({ fps: 30, source: 'held' });
+
+    // Nenhum frame decodificado ainda: 0 é honesto.
+    expect(resolveActiveFps({
+      path: 'video', rtpDelta: 0, canvasDelta: 0, totalDecodedFrames: 0, lastFps: 0,
+    })).toEqual({ fps: 0, source: 'rtp' });
+
+    // Canvas ativo parado, mas o RTP está decodificando: mostra o Δ do RTP.
+    expect(resolveActiveFps({
+      path: 'canvas', rtpDelta: 24, canvasDelta: 0, totalDecodedFrames: 924, lastFps: 0,
+    })).toEqual({ fps: 24, source: 'rtp' });
+  });
+});
+
+describe('shouldSendVideoReady (prova positiva para o agente)', () => {
+  it('envia uma única vez quando há quadro decodificado/apresentado', () => {
+    expect(shouldSendVideoReady({ alreadySent: false, totalDecodedFrames: 1 })).toBe(true);
+    expect(shouldSendVideoReady({ alreadySent: false, totalDecodedFrames: 0, statsFramesDecoded: 5 })).toBe(true);
+    // Uma vez por track: repetir viraria spam no .control.
+    expect(shouldSendVideoReady({ alreadySent: true, totalDecodedFrames: 900 })).toBe(false);
+  });
+
+  it('não envia sem prova (track presente mas nenhum quadro)', () => {
+    expect(shouldSendVideoReady({ alreadySent: false, totalDecodedFrames: 0 })).toBe(false);
+    expect(shouldSendVideoReady({ alreadySent: false, totalDecodedFrames: 0, statsFramesDecoded: 0 })).toBe(false);
+    expect(shouldSendVideoReady({ alreadySent: false, totalDecodedFrames: 0, statsFramesDecoded: null })).toBe(false);
+    expect(hasVideoProof({ alreadySent: false, totalDecodedFrames: 0, statsFramesDecoded: null })).toBe(false);
+    expect(hasVideoProof({ alreadySent: false, totalDecodedFrames: 0, statsFramesDecoded: 3 })).toBe(true);
+  });
+});
+
+describe('métricas do agente no HUD', () => {
+  it('mostra ilimitado quando effectiveFps/profileFps é 0', () => {
+    expect(formatAgentFps(0)).toBe('ilimitado');
+    expect(formatAgentFps(undefined)).toBe('ilimitado');
+    expect(formatAgentFps(null)).toBe('ilimitado');
+    expect(formatAgentFps(30)).toBe('30');
+
+    const title = buildAgentFpsTitle({ effectiveFps: 0, profileFps: 30, totalFrames: 120 });
+    expect(title).toContain('agent ilimitado/30 FPS');
+    expect(title).toContain('frames #120');
+  });
+
+  it('trata os campos novos de RTP como opcionais (agente antigo)', () => {
+    expect(buildAgentRtpTitle({})).toBeNull();
+    expect(buildAgentRtpTitle({ rtpBound: true, rtpPackets: 900, videoFallbackReason: 'sem IDR' }))
+      .toBe('RTP ligado · pacotes 900 · fallback: sem IDR');
+    expect(buildAgentRtpTitle({ videoDisabled: true, videoProof: 'video_ready' }))
+      .toBe('vídeo desabilitado · prova: video_ready');
+  });
+});

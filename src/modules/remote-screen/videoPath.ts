@@ -1,0 +1,263 @@
+// Política (pura, testável) do caminho de vídeo do viewer remoto.
+//
+// MOTIVAÇÃO (bug do freeze em 0 FPS):
+//  - O <video> do track RTP só aparecia quando getVideoPlaybackQuality()
+//    .totalVideoFrames crescia; sem IDR decodificável o canvas ficava com o
+//    último quadro para sempre e o HUD em 0 FPS.
+//  - Pintar um frame no canvas DESLIGAVA o RTP (prioridade último-que-escreveu)
+//    — um patch de dirty-rect vindo por NATS derrubava o caminho de vídeo bom.
+//
+// Aqui ficam as regras, sem React/DOM, para poderem ser testadas em vitest:
+//  1. Path explícito: 'canvas' | 'video' | 'suspended' + histerese (um frame de
+//     canvas NUNCA derruba o vídeo; só stall/timeout, video-suspend ou o
+//     usuário trocam de caminho).
+//  2. Watchdog de stall do RTP (keyframe em 2 s sem crescimento; video-suspend
+//     uma única vez em ~4 s).
+//  3. FPS honesto do caminho ATIVO (nunca 0 FPS com frames decodificados).
+
+export type VideoPath = 'canvas' | 'video' | 'suspended';
+
+/** Sem crescimento de framesDecoded por este tempo → pede keyframe. */
+export const RTP_STALL_KEYFRAME_MS = 2000;
+/** Sem crescimento por este tempo (total, desde o último crescimento) → video-suspend. */
+export const RTP_STALL_SUSPEND_MS = 4000;
+
+export type RtpWatchdogAction = 'none' | 'keyframe' | 'suspend';
+
+/**
+ * Watchdog de stall do caminho RTP (WebRTC).
+ *
+ * Amostrado a cada 1 s com `framesDecoded` de getVideoStats():
+ *  - 2 s sem crescimento  → 'keyframe' (uma vez por episódio de stall);
+ *  - 4 s sem crescimento  → 'suspend' (uma vez por episódio de stall);
+ *  - frames voltaram a crescer → estado limpo (pode armar de novo).
+ *
+ * Nunca repete em loop: cada ação é emitida no máximo uma vez até que haja
+ * crescimento. `framesDecoded === null` (peer sem estatística) NÃO conta como
+ * stall — ausência de dados não é prova de congelamento.
+ */
+export class RtpStallWatchdog {
+  private lastFrames: number | null = null;
+  private lastGrowthMs: number | null = null;
+  private keyframeRequested = false;
+  private suspendRequested = false;
+
+  reset(): void {
+    this.lastFrames = null;
+    this.lastGrowthMs = null;
+    this.keyframeRequested = false;
+    this.suspendRequested = false;
+  }
+
+  /** true depois de um episódio de stall ter pedido video-suspend. */
+  get suspended(): boolean {
+    return this.suspendRequested;
+  }
+
+  sample(framesDecoded: number | null, nowMs: number = Date.now()): RtpWatchdogAction {
+    if (framesDecoded === null || !Number.isFinite(framesDecoded)) return 'none';
+
+    const grew = this.lastFrames === null || framesDecoded > this.lastFrames;
+    const reset = this.lastFrames !== null && framesDecoded < this.lastFrames;
+    if (grew || reset) {
+      this.lastFrames = framesDecoded;
+      this.lastGrowthMs = nowMs;
+      this.keyframeRequested = false;
+      this.suspendRequested = false;
+      return 'none';
+    }
+
+    const stalledForMs = this.lastGrowthMs === null ? 0 : nowMs - this.lastGrowthMs;
+    if (!this.keyframeRequested && stalledForMs >= RTP_STALL_KEYFRAME_MS) {
+      this.keyframeRequested = true;
+      return 'keyframe';
+    }
+    if (!this.suspendRequested && stalledForMs >= RTP_STALL_SUSPEND_MS) {
+      this.suspendRequested = true;
+      return 'suspend';
+    }
+    return 'none';
+  }
+}
+
+export interface VideoPathInput {
+  current: VideoPath;
+  /** O track de vídeo WebRTC existe (onVideoTrack recebido). */
+  hasTrack: boolean;
+  /** getVideoPlaybackQuality().totalVideoFrames (acumulado). */
+  totalDecodedFrames: number;
+  /** O acumulado cresceu nesta amostra. */
+  decodedFramesGrew: boolean;
+  /** O watchdog concluiu que o track é inutilizável e pediu video-suspend. */
+  stallSuspended: boolean;
+  /** O operador clicou em 'Retomar vídeo' (video-resume). */
+  userWantsVideo?: boolean;
+}
+
+export interface VideoPathDecision {
+  path: VideoPath;
+  reason: string;
+}
+
+/**
+ * Decide o caminho ativo com histerese determinística.
+ *
+ * Regras (nesta ordem):
+ *  - sem track → 'canvas';
+ *  - usuário pediu retomar → 'video' se já houver quadro decodificado, senão
+ *    segue no canvas até o primeiro quadro;
+ *  - stall confirmado → 'suspended' (volta a exibir o canvas);
+ *  - já em 'video' → MANTÉM 'video' (um frame de canvas não derruba o vídeo);
+ *  - em 'suspended' → volta para 'video' quando os frames voltarem a crescer;
+ *  - em 'canvas' → vai para 'video' só quando o track existir E houver quadro
+ *    decodificado.
+ */
+export function resolveVideoPath(input: VideoPathInput): VideoPathDecision {
+  const { current, hasTrack, totalDecodedFrames, decodedFramesGrew, stallSuspended } = input;
+  const userWantsVideo = input.userWantsVideo === true;
+  if (!hasTrack) return { path: 'canvas', reason: 'sem track RTP' };
+
+  const decodable = decodedFramesGrew || totalDecodedFrames > 0;
+  if (userWantsVideo) {
+    return decodable
+      ? { path: 'video', reason: 'usuário pediu retomar o vídeo' }
+      : { path: 'canvas', reason: 'retomada pedida, aguardando quadro decodificado' };
+  }
+  if (stallSuspended) return { path: 'suspended', reason: 'stall do RTP (video-suspend enviado)' };
+  if (current === 'video') return { path: 'video', reason: 'histerese: mantém o vídeo' };
+  if (current === 'suspended') {
+    // O acumulado > 0 NÃO basta para voltar: ele pode ser histórico de antes do
+    // stall. Só um crescimento NOVO prova que o track voltou a ser utilizável.
+    return decodedFramesGrew
+      ? { path: 'video', reason: 'frames RTP voltaram a ser decodificados' }
+      : { path: 'suspended', reason: 'aguardando quadro decodificado' };
+  }
+  return decodable
+    ? { path: 'video', reason: 'primeiro quadro RTP decodificado' }
+    : { path: 'canvas', reason: 'track presente sem quadro decodificado' };
+}
+
+/**
+ * O <video> fica visível assim que o track existe (o canvas continua por cima
+ * até o primeiro quadro decodificado — o canvas vem depois no DOM).
+ */
+export function isVideoLayerVisible(path: VideoPath, hasTrack: boolean): boolean {
+  return hasTrack || path === 'video';
+}
+
+/** O canvas só é escondido quando o caminho de vídeo está de fato ativo. */
+export function isCanvasLayerVisible(path: VideoPath): boolean {
+  return path !== 'video';
+}
+
+export interface ActiveFpsInput {
+  path: VideoPath;
+  /** Δ de getVideoPlaybackQuality().totalVideoFrames na última janela de 1 s. */
+  rtpDelta: number;
+  /** Frames de canvas/HVID pintados na última janela de 1 s. */
+  canvasDelta: number;
+  totalDecodedFrames: number;
+  /** Último FPS não-zero exibido (para não piscar 0 com frames decodificados). */
+  lastFps: number;
+}
+
+export interface ActiveFpsResult {
+  fps: number;
+  source: 'rtp' | 'canvas' | 'held';
+}
+
+/**
+ * FPS do caminho ATIVO, medido na janela de 1 s.
+ *
+ * - 'video': Δ de totalVideoFrames. Se a amostra der 0 mas já houver frames
+ *   decodificados (totalVideoFrames > 0), mantém o último valor não-zero — o
+ *   HUD nunca imprime 0 FPS com frames decodificados (o stall real é tratado
+ *   pelo watchdog, que troca o caminho em ~4 s).
+ * - 'canvas'/'suspended': contador de frames de canvas/HVID; se ele zerar mas o
+ *   RTP estiver decodificando, usa o Δ do RTP (nunca 0 FPS com frames vivos).
+ */
+export function resolveActiveFps(input: ActiveFpsInput): ActiveFpsResult {
+  const { path, rtpDelta, canvasDelta, totalDecodedFrames, lastFps } = input;
+  if (path === 'video') {
+    if (rtpDelta > 0) return { fps: rtpDelta, source: 'rtp' };
+    if (totalDecodedFrames > 0 && lastFps > 0) return { fps: lastFps, source: 'held' };
+    return { fps: 0, source: 'rtp' };
+  }
+  if (canvasDelta > 0) return { fps: canvasDelta, source: 'canvas' };
+  if (rtpDelta > 0) return { fps: rtpDelta, source: 'rtp' };
+  return { fps: 0, source: 'canvas' };
+}
+
+export interface AgentFpsLike {
+  effectiveFps?: number | null;
+  profileFps?: number | null;
+  totalFrames?: number | null;
+}
+
+/** 0 no agente significa 'sem limite' — nunca exibir '0 FPS' nesse caso. */
+export function formatAgentFps(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? String(value)
+    : 'ilimitado';
+}
+
+export function buildAgentFpsTitle(m: AgentFpsLike): string {
+  const total = typeof m.totalFrames === 'number' ? m.totalFrames : 0;
+  return `Resolução da tela remota — agent ${formatAgentFps(m.effectiveFps)}/${formatAgentFps(m.profileFps)} FPS · frames #${total}`;
+}
+
+/** Campos NOVOS e OPCIONAIS do evento `metrics` (agentes antigos não enviam). */
+export interface AgentRtpMetricsLike {
+  rtpBound?: boolean;
+  rtpPackets?: number;
+  rtpBytes?: number;
+  videoSkips?: number;
+  videoIdr?: number;
+  videoDisabled?: boolean;
+  /** Prova positiva de recebimento do agente (ex.: 'video_ready' | 'rtcp'). */
+  videoProof?: string | boolean;
+  videoFallbackReason?: string;
+}
+
+export interface VideoReadyInput {
+  /** Já enviamos video-ready para o track atual. */
+  alreadySent: boolean;
+  /** getVideoPlaybackQuality().totalVideoFrames (ou contador de frames apresentados). */
+  totalDecodedFrames: number;
+  /** getVideoStats().framesDecoded (null/undefined quando indisponível). */
+  statsFramesDecoded?: number | null;
+}
+
+/**
+ * Prova POSITIVA de que o caminho RTP está entregando imagem: um quadro
+ * decodificado/apresentado, pela via do elemento OU pela estatística do RTP.
+ * O agente usa essa prova (video-ready ou RTCP RR) para não suspender um
+ * caminho que está bom (sem prova, ele suspende o vídeo em ~6 s).
+ */
+export function hasVideoProof(input: VideoReadyInput): boolean {
+  if (input.totalDecodedFrames > 0) return true;
+  return typeof input.statsFramesDecoded === 'number' && input.statsFramesDecoded > 0;
+}
+
+/** Envia video-ready UMA vez por track, somente com prova positiva. */
+export function shouldSendVideoReady(input: VideoReadyInput): boolean {
+  return !input.alreadySent && hasVideoProof(input);
+}
+
+/** Title extra com o estado RTP reportado pelo agente (null se nada chegou). */
+export function buildAgentRtpTitle(m: AgentRtpMetricsLike): string | null {
+  const parts: string[] = [];
+  if (typeof m.rtpBound === 'boolean') parts.push(m.rtpBound ? 'RTP ligado' : 'RTP desligado');
+  if (typeof m.rtpPackets === 'number') parts.push(`pacotes ${m.rtpPackets}`);
+  if (typeof m.rtpBytes === 'number') parts.push(`bytes ${m.rtpBytes}`);
+  if (typeof m.videoIdr === 'number') parts.push(`IDR ${m.videoIdr}`);
+  if (typeof m.videoSkips === 'number') parts.push(`skips ${m.videoSkips}`);
+  if (typeof m.videoDisabled === 'boolean') {
+    parts.push(m.videoDisabled ? 'vídeo desabilitado' : 'vídeo habilitado');
+  }
+  if (m.videoProof !== undefined && m.videoProof !== '') parts.push(`prova: ${String(m.videoProof)}`);
+  if (typeof m.videoFallbackReason === 'string' && m.videoFallbackReason.length > 0) {
+    parts.push(`fallback: ${m.videoFallbackReason}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+}

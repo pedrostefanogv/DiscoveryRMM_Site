@@ -189,6 +189,11 @@ vi.mock('@/hooks/useSensorsRealtime', () => ({ useSensorsRealtime: () => {} }));
 
 vi.mock('@/hooks/useAutomation', () => ({
   useForceAutomationSync: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  // A página passou a usar este hook (executar tarefa agora) e o mock não o
+  // expunha: vi.mock substitui o módulo inteiro, então a ausência derrubava as
+  // 35 provas com "No useRunAutomationTaskNow export is defined on the mock".
+  // A página chama mutateAsync (AgentDetail.tsx:383), por isso os dois.
+  useRunAutomationTaskNow: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
   useAgentAutomationPolicies: () => ({
     data: {
       agentId: 'a1',

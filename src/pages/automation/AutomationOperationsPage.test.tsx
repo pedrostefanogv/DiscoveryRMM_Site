@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -225,7 +226,15 @@ function renderPage(entry = "/automation/operations?agentId=agent-1") {
     ],
     { initialEntries: [entry] },
   );
-  return render(<RouterProvider router={router} />);
+  // A página monta painéis (P2pCampaignsPanel) que usam o QueryClient — como
+  // no app, onde o App.tsx provê o provider. Sem ele o painel derruba a
+  // renderização inteira com "No QueryClient set" (11 provas).
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
 }
 
 /** Texto da tabela de histórico (evita casar com opções dos selects). */
