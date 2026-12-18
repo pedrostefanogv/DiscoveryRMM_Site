@@ -1491,8 +1491,24 @@ export default function RemoteScreenViewer({
 
     connect();
 
+    let lastRtpTotalFrames = 0;
+    const rtpFpsTimer = setInterval(() => {
+      if (cancelled || !rtpVideoActiveRef.current) return;
+      const videoEl = videoRef.current;
+      const q = videoEl && typeof videoEl.getVideoPlaybackQuality === 'function'
+        ? videoEl.getVideoPlaybackQuality()
+        : null;
+      if (!q) return;
+      const delta = Math.max(0, q.totalVideoFrames - lastRtpTotalFrames);
+      lastRtpTotalFrames = q.totalVideoFrames;
+      setFps(delta);
+      setRtt(lastLatMsRef.current);
+      netFramesRef.current += delta;
+    }, 1000);
+
     return () => {
       cancelled = true;
+      clearInterval(rtpFpsTimer);
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
