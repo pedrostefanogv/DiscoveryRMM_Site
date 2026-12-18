@@ -13,6 +13,7 @@ import {
   type ChangeQualityRequest,
   type RemoteSessionResponse,
   type StartRemoteSessionRequest,
+  type TerminalRunAs,
 } from '@/api/remote-sessions';
 import { useRemoteSessionLiveness } from '@/hooks/useRemoteSessionLiveness';
 import { agentsApi } from '@/api/agents';
@@ -741,15 +742,19 @@ export default function RemoteSession() {
   }, [hasActiveSessions]);
   // Shell ativo do terminal (powershell | cmd). Trocar reinicia a sessão de terminal.
   const [shell, setShell] = useState('powershell');
-  // Run-as do terminal: "user" (identidade do usuário logado — default do
-  // agent) ou "system". O agent confirma o efetivo no term.ready (runAs).
-  const [terminalRunAs, setTerminalRunAs] = useState<'user' | 'system'>('user');
-  // Ref espelho do terminalRunAs: os payloads de start vivem dentro de
-  // useCallback com deps longas — o ref garante o valor ATUAL na hora do
-  // request, sem risco de valor obsoleto.
-  const terminalRunAsRef = useRef<'user' | 'system'>('user');
+  // Run-as do terminal: "user" (padrão) | "admin" | "system" | "custom".
+  const [terminalRunAs, setTerminalRunAs] = useState<TerminalRunAs>('user');
+  const terminalRunAsRef = useRef<TerminalRunAs>('user');
   useEffect(() => { terminalRunAsRef.current = terminalRunAs; }, [terminalRunAs]);
   const [shellSwitching, setShellSwitching] = useState(false);
+  // Modal de credenciais para runAs="custom" (estilo RDP — senha nunca persistida).
+  const [customUserModalOpen, setCustomUserModalOpen] = useState(false);
+  const [customUsername, setCustomUsername] = useState('');
+  const [customPassword, setCustomPassword] = useState('');
+  const [customElevate, setCustomElevate] = useState(true);
+  const [pendingCustomShell, setPendingCustomShell] = useState<string | null>(null);
+  // Aviso não-fatal retornado pelo agente (ex.: usuário não é admin -> mantido como user).
+  const [runAsWarningMsg, setRunAsWarningMsg] = useState<string | null>(null);
   // Shells disponíveis reportados pelo agent via term.ready (populará o seletor).
   const [availableShells, setAvailableShells] = useState<string[]>([]);
   // Status de conexão do terminal (reportado pelo RemoteTerminal).
@@ -759,7 +764,24 @@ export default function RemoteSession() {
     backend?: string;
     shellKind?: string;
     startupMs?: number;
+    runAs?: string;
+    elevated?: boolean;
+    identity?: string;
+    runAsWarning?: string;
   }>({ natsConnected: false, ready: false });
+
+  useEffect(() => {
+    if (!terminalStatus.ready) return;
+    const eff = terminalStatus.runAs;
+    if (eff === 'user' || eff === 'admin' || eff === 'system' || eff === 'custom') {
+      if (eff !== terminalRunAsRef.current) {
+        setTerminalRunAs(eff);
+      }
+    }
+    if (terminalStatus.runAsWarning) {
+      setRunAsWarningMsg(terminalStatus.runAsWarning);
+    }
+  }, [terminalStatus.ready, terminalStatus.runAs, terminalStatus.runAsWarning]);
   // Sinaliza que o backend rejeitou a criação de sessão por já existir uma
   // ativa no agent (conflito). Mantém visível a ação "Forçar conexão" mesmo
   // sem uma sessão no estado local — caso comum quando outra janela/fluxo
@@ -1177,7 +1199,9 @@ export default function RemoteSession() {
           : {}),
         // Run-as do terminal: "user" (identidade do usuário logado — default)
         // ou "system". Enviado só na aba terminal (aditivo; agent valida).
-        ...(tab === 'terminal' ? { runAs: terminalRunAsRef.current } : {}),
+        ...(tab === 'terminal'
+          ? { runAs: terminalRunAsRef.current === 'custom' ? 'user' : terminalRunAsRef.current }
+          : {}),
       });
 
       if (!session.natsSubject) {
@@ -1391,7 +1415,11 @@ export default function RemoteSession() {
       setSessions((prev) => ({ ...prev, [tab]: undefined }));
     }
     // Reseta o status de conexão do terminal ao encerrar a sessão.
-    if (tab === 'terminal') setTerminalStatus({ natsConnected: false, ready: false });
+    if (tab === 'terminal') {
+      setTerminalStatus({ natsConnected: false, ready: false });
+      setRunAsWarningMsg(null);
+      if (terminalRunAsRef.current === 'custom') setTerminalRunAs('user');
+    }
     // Ao encerrar explicitamente, não há mais sessão presa — limpa o conflito.
     setSessionConflict(false);
   }, [agentId, sessions]);
@@ -1400,10 +1428,15 @@ export default function RemoteSession() {
   // nextRunAs: identidade alvo do console. Quando informado, a sessão é
   // reiniciada MESMO com o mesmo shell (trocar SYSTEM↔Usuário exige um novo
   // console — a identidade é fixada no spawn do shell).
-  const handleSwitchShell = useCallback(async (newShell: string, nextRunAs?: 'user' | 'system') => {
+  const handleSwitchShell = useCallback(async (
+    newShell: string,
+    nextRunAs?: TerminalRunAs,
+    customCreds?: { username: string; password: string; elevate: boolean },
+  ) => {
     if ((newShell === shell && nextRunAs === undefined) || shellSwitching || !agentId) return;
     setShellSwitching(true);
     setErrorMsg(null);
+    setRunAsWarningMsg(null);
     // Snapshot p/ reverter o seletor se a troca falhar (o onChange já setou
     // o estado — em falha o console ativo continua com a identidade antiga).
     const prevRunAs = terminalRunAsRef.current;
@@ -1415,6 +1448,7 @@ export default function RemoteSession() {
       try { await remoteSessionsApi.stopSession(agentId, current.sessionId); } catch { /* best-effort */ }
     }
 
+    const effectiveTargetRunAs = nextRunAs ?? terminalRunAsRef.current;
     const startNew = async (useForce: boolean) => {
       const session = await remoteSessionsApi.startSession(agentId, {
         agentId,
@@ -1430,9 +1464,14 @@ export default function RemoteSession() {
         shell: newShell,
         // Mesma lógica do startTabSession: console já nasce no tamanho do fit.
         ...(() => { const d = getLastFittedTermDims(); return d.cols > 0 && d.rows > 0 ? { termCols: d.cols, termRows: d.rows } : {}; })(),
-        // Sem nextRunAs (troca de shell apenas): MANTÉM o run-as atual —
-        // reiniciar o console não pode derrubar a identidade escolhida.
-        runAs: nextRunAs ?? terminalRunAsRef.current,
+        runAs: effectiveTargetRunAs,
+        ...(effectiveTargetRunAs === 'custom' && customCreds
+          ? {
+              runAsUsername: customCreds.username,
+              runAsPassword: customCreds.password,
+              runAsElevate: customCreds.elevate,
+            }
+          : {}),
       });
       if (!session.natsSubject) {
         throw new Error('Sessão criada sem subject NATS.');
@@ -2331,7 +2370,23 @@ export default function RemoteSession() {
             className="h-full flex-col"
             style={{ display: activeTab === 'terminal' ? 'flex' : 'none' }}
           >
-            <div className="flex-1">
+            {runAsWarningMsg && (
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-warning/15 border-b border-warning/30 text-warning text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Icon name="warning" className="text-sm shrink-0" />
+                  <span className="truncate">{runAsWarningMsg}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRunAsWarningMsg(null)}
+                  className="text-warning/80 hover:text-warning shrink-0 px-1"
+                  title="Dispensar aviso"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+            <div className="flex-1 min-h-0">
               <RemoteTerminal
                   key={`terminal-${sessions.terminal.sessionId}`}
                   handleRef={terminalHandleRef}
@@ -2631,7 +2686,15 @@ export default function RemoteSession() {
             <select
               value={shell}
               disabled={shellSwitching}
-              onChange={e => handleSwitchShell(e.target.value)}
+              onChange={(e) => {
+                const nextShell = e.target.value;
+                if (terminalRunAsRef.current === 'custom') {
+                  setPendingCustomShell(nextShell);
+                  setCustomUserModalOpen(true);
+                  return;
+                }
+                void handleSwitchShell(nextShell);
+              }}
               className="bg-surface border border-border rounded px-1 py-0.5 text-foreground text-xs disabled:opacity-50"
             >
               {/* Shells reportados pelo agent via term.ready; fallback estático */}
@@ -2645,18 +2708,52 @@ export default function RemoteSession() {
               value={terminalRunAs}
               disabled={shellSwitching}
               onChange={(e) => {
-                const next = e.target.value as 'user' | 'system';
+                const next = e.target.value as TerminalRunAs;
+                if (next === 'custom') {
+                  setCustomUserModalOpen(true);
+                  return;
+                }
                 if (next === terminalRunAsRef.current) return;
                 setTerminalRunAs(next);
                 // Console ativo: reinicia com a nova identidade (mesmo shell).
                 if (sessions.terminal && !shellSwitching) void handleSwitchShell(shell, next);
               }}
               className="bg-surface border border-border rounded px-1 py-0.5 text-foreground text-xs disabled:opacity-50"
-              title="Identidade do console: Usuário = usuário logado; SYSTEM = conta de serviço"
+              title="Identidade do console: Usuário | Usuário (Admin) | SYSTEM | Outro usuário"
             >
               <option value="user">Usuário</option>
+              <option value="admin">Usuário (Admin)</option>
               <option value="system">SYSTEM</option>
+              <option value="custom">Outro usuário…</option>
             </select>
+            {terminalRunAs === 'custom' && (
+              <button
+                type="button"
+                disabled={shellSwitching}
+                onClick={() => setCustomUserModalOpen(true)}
+                className="text-[11px] px-1.5 py-0.5 rounded border border-border bg-surface hover:bg-surface-hover text-foreground disabled:opacity-50"
+                title="Trocar credenciais do usuário conectado"
+              >
+                Trocar usuário
+              </button>
+            )}
+            {terminalStatus.ready && terminalStatus.elevated && (terminalStatus.runAs === 'admin' || terminalStatus.runAs === 'custom') && (
+              <span
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/30 text-[11px] font-medium"
+                title={terminalStatus.identity ? `Elevado como ${terminalStatus.identity}` : 'Executando como Administrador'}
+              >
+                <Icon name="shield" className="text-xs" />
+                Admin
+              </span>
+            )}
+            {terminalStatus.ready && terminalStatus.runAs === 'system' && (
+              <span
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/30 text-[11px] font-medium"
+                title={terminalStatus.identity || 'NT AUTHORITY\\SYSTEM'}
+              >
+                SYSTEM
+              </span>
+            )}
             {shellSwitching && <span className="text-muted">trocar shell…</span>}
             {(() => {
               // Verde só com o shell PRONTO (term.ready). NATS conectado sem
@@ -3413,6 +3510,108 @@ export default function RemoteSession() {
         <div className="absolute bottom-4 right-4 bg-danger/80 text-white px-4 py-2 rounded text-sm max-w-sm z-50">
           {errorMsg}
           <button className="ml-2 text-white/70 hover:text-white" onClick={() => setErrorMsg(null)}>✕</button>
+        </div>
+      )}
+      {/* Modal de login com usuário específico (runAs=custom) */}
+      {customUserModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-border bg-surface p-5 shadow-xl">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-foreground">Executar terminal como outro usuário</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomUserModalOpen(false);
+                  setCustomPassword('');
+                  setPendingCustomShell(null);
+                }}
+                className="text-muted hover:text-foreground text-sm px-1"
+              >
+                ✕
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const user = customUsername.trim();
+                const pass = customPassword;
+                if (!user || !pass) return;
+                const targetShell = pendingCustomShell ?? shell;
+                setCustomUserModalOpen(false);
+                setCustomPassword('');
+                setPendingCustomShell(null);
+                setTerminalRunAs('custom');
+                if (sessions.terminal && !shellSwitching) {
+                  void handleSwitchShell(targetShell, 'custom', {
+                    username: user,
+                    password: pass,
+                    elevate: customElevate,
+                  });
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs text-muted-foreground mb-1">
+                  Usuário (local ou domínio)
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={customUsername}
+                  onChange={(e) => setCustomUsername(e.target.value)}
+                  placeholder="usuario, DOMINIO\usuario ou usuario@dominio"
+                  className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-muted-foreground mb-1">Senha</label>
+                <input
+                  type="password"
+                  required
+                  autoComplete="new-password"
+                  value={customPassword}
+                  onChange={(e) => setCustomPassword(e.target.value)}
+                  placeholder="Senha do usuário na máquina remota"
+                  className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={customElevate}
+                  onChange={(e) => setCustomElevate(e.target.checked)}
+                  className="rounded border-border"
+                />
+                <span>Executar como Administrador (se o usuário for admin)</span>
+              </label>
+              <p className="text-[11px] text-muted-foreground">
+                As credenciais são usadas apenas para autenticar esta sessão no Windows e não são armazenadas nem registradas em log.
+              </p>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setCustomUserModalOpen(false);
+                    setCustomPassword('');
+                    setPendingCustomShell(null);
+                  }}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={!customUsername.trim() || !customPassword || shellSwitching}
+                >
+                  Conectar
+                </Button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

@@ -22,6 +22,8 @@ export type RemoteCodecInput = 'jpeg' | 'webp';
  */
 export type RemoteTransportInput = 'nats' | 'http' | 'webrtc';
 
+export type TerminalRunAs = 'user' | 'admin' | 'system' | 'custom';
+
 export interface StartRemoteSessionRequest {
     agentId: string;
     userId?: string;
@@ -38,8 +40,13 @@ export interface StartRemoteSessionRequest {
     shell?: string;
     /** Colunas iniciais do terminal. Default: 120. */
     termCols?: number;
-    /** Identidade do console do terminal: "user" (usuário logado — default) | "system". */
-    runAs?: string;
+    /** Identidade do console do terminal: "user" (padrão) | "admin" | "system" | "custom". */
+    runAs?: TerminalRunAs;
+    /** Credenciais quando runAs="custom" (nunca persistidas ou logadas). */
+    runAsUsername?: string;
+    runAsDomain?: string;
+    runAsPassword?: string;
+    runAsElevate?: boolean;
     /** Linhas iniciais do terminal. Default: 40. */
     termRows?: number;
     /** Raiz do explorador de arquivos no agent. Default: C:\\. */

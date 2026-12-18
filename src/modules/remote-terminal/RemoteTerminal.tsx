@@ -70,6 +70,10 @@ interface RemoteTerminalProps {
     backend?: string;
     shellKind?: string;
     startupMs?: number;
+    runAs?: string;
+    elevated?: boolean;
+    identity?: string;
+    runAsWarning?: string;
   }) => void;
   /** Reporta os shells disponíveis ao pai (para popular o seletor de shell). */
   onShells?: (shells: string[]) => void;
@@ -118,6 +122,10 @@ interface TermReadyPayload {
   encoding?: string;
   /** Tempo (ms) do remotesessionstart recebido até o ready (aditivo). */
   startupMs?: number;
+  runAs?: string;
+  elevated?: boolean;
+  identity?: string;
+  runAsWarning?: string;
 }
 
 // Últimas dimensões fitadas do terminal, POR SESSÃO: cada instância guarda as
@@ -714,6 +722,12 @@ export default function RemoteTerminal({
     backend: null,
     shellKind: null,
   });
+  const [runAsStatus, setRunAsStatus] = useState<{
+    runAs?: string;
+    elevated?: boolean;
+    identity?: string;
+    runAsWarning?: string;
+  }>({});
   // T4: telemetria do agent (.stats) continua publicada pelo agente, mas o
   // painel de métricas do viewer foi REMOVIDO (pedido 2026-10-27) — poluía o
   // console. O subject segue disponível p/ diagnóstico externo.
@@ -1038,6 +1052,12 @@ export default function RemoteTerminal({
         backend: info.backend ?? backendRef.current,
         shellKind: typeof info.shellKind === 'string' ? info.shellKind : null,
       });
+      setRunAsStatus({
+        runAs: typeof info.runAs === 'string' ? info.runAs : undefined,
+        elevated: typeof info.elevated === 'boolean' ? info.elevated : undefined,
+        identity: typeof info.identity === 'string' ? info.identity : undefined,
+        runAsWarning: typeof info.runAsWarning === 'string' ? info.runAsWarning : undefined,
+      });
       setShellReady(true);
       setStartupMs(typeof info.startupMs === 'number' ? info.startupMs : undefined);
     });
@@ -1204,8 +1224,12 @@ export default function RemoteTerminal({
       backend: backendRef.current ?? undefined,
       shellKind: shellKindRef.current ?? undefined,
       startupMs,
+      runAs: runAsStatus.runAs,
+      elevated: runAsStatus.elevated,
+      identity: runAsStatus.identity,
+      runAsWarning: runAsStatus.runAsWarning,
     });
-  }, [isConnected, shellReady, startupMs, onConnectionChange]);
+  }, [isConnected, shellReady, startupMs, runAsStatus, onConnectionChange]);
 
   // Mostra aviso de shell encerrado
   useEffect(() => {

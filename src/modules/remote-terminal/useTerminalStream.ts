@@ -69,6 +69,14 @@ export interface TerminalReadyInfo {
     /** Habilita completion.req/res (Ctrl+Espaço / Tab). */
     supportsCompletionQuery?: boolean;
     encoding?: string;
+    /** Identidade efetiva do console ('user' | 'admin' | 'system' | 'custom' | 'inherit'). */
+    runAs?: string;
+    /** true quando o console nasceu elevado (Admin UAC ou SYSTEM). */
+    elevated?: boolean;
+    /** Conta efetiva (ex.: DOMINIO\usuario ou NT AUTHORITY\SYSTEM). */
+    identity?: string;
+    /** Aviso não-fatal do agente (ex.: usuário não é admin -> mantido como usuário). */
+    runAsWarning?: string;
 }
 
 /** Contadores do subject 'stats' (agent->viewer, a cada ~2s). */
