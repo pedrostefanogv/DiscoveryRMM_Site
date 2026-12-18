@@ -2391,8 +2391,23 @@ const ALLOWED_TYPES_DEFAULT = [
   "application/pdf",
 ];
 
-// Presets AGRUPADOS por categoria. A allowlist salva é uma só (vale para
-// conversas e para o repositório do chamado); o agrupamento é apenas de UI.
+const DEFAULT_BLOCKED_TYPES = [
+  "application/x-msdownload",
+  "application/vnd.microsoft.portable-executable",
+  "application/x-msi",
+  "application/x-dosexec",
+  "application/x-msdos-program",
+  "application/x-sh",
+  "application/x-bat",
+  "application/x-csh",
+  "text/javascript",
+  "application/javascript",
+  "text/html",
+  "image/svg+xml",
+];
+
+// Presets AGRUPADOS por categoria. A lista salva (allowlist ou blocklist) é única
+// e vale para conversas e repositório do chamado; o agrupamento é apenas de UI.
 const MIME_PRESET_GROUPS: {
   title: string;
   presets: { label: string; value: string }[];
@@ -2409,6 +2424,32 @@ const MIME_PRESET_GROUPS: {
       { label: "SVG", value: "image/svg+xml" },
       { label: "HEIC", value: "image/heic" },
       { label: "AVIF", value: "image/avif" },
+      { label: "ICO", value: "image/x-icon" },
+    ],
+  },
+  {
+    title: "Vídeos",
+    presets: [
+      { label: "MP4", value: "video/mp4" },
+      { label: "WebM", value: "video/webm" },
+      { label: "MOV", value: "video/quicktime" },
+      { label: "MKV", value: "video/x-matroska" },
+      { label: "AVI", value: "video/x-msvideo" },
+      { label: "WMV", value: "video/x-ms-wmv" },
+      { label: "3GP", value: "video/3gpp" },
+      { label: "OGG Vídeo", value: "video/ogg" },
+    ],
+  },
+  {
+    title: "Áudio",
+    presets: [
+      { label: "MP3", value: "audio/mpeg" },
+      { label: "WAV", value: "audio/wav" },
+      { label: "OGG", value: "audio/ogg" },
+      { label: "M4A / MP4", value: "audio/mp4" },
+      { label: "WebM Áudio", value: "audio/webm" },
+      { label: "AAC", value: "audio/aac" },
+      { label: "FLAC", value: "audio/flac" },
     ],
   },
   {
@@ -2448,6 +2489,24 @@ const MIME_PRESET_GROUPS: {
       { label: "Markdown", value: "text/markdown" },
       { label: "JSON", value: "application/json" },
       { label: "XML", value: "application/xml" },
+      { label: "YAML", value: "application/x-yaml" },
+      { label: "E-mail (EML)", value: "message/rfc822" },
+      { label: "Outlook (MSG)", value: "application/vnd.ms-outlook" },
+    ],
+  },
+  {
+    title: "Logs, código e web",
+    presets: [
+      { label: "HTML", value: "text/html" },
+      { label: "CSS", value: "text/css" },
+      { label: "JS (application)", value: "application/javascript" },
+      { label: "JS (text)", value: "text/javascript" },
+      { label: "SQL", value: "application/sql" },
+      { label: "Shell (.sh)", value: "application/x-sh" },
+      { label: "Batch (.bat)", value: "application/x-bat" },
+      { label: "PowerShell (.ps1)", value: "text/x-powershell" },
+      { label: "Certificado CRT/CER", value: "application/x-x509-ca-cert" },
+      { label: "PKCS#12 (.pfx/.p12)", value: "application/x-pkcs12" },
     ],
   },
   {
@@ -2460,10 +2519,11 @@ const MIME_PRESET_GROUPS: {
       { label: "GZIP", value: "application/gzip" },
       { label: "BZIP2", value: "application/x-bzip2" },
       { label: "XZ", value: "application/x-xz" },
+      { label: "ISO", value: "application/x-iso9660-image" },
     ],
   },
   {
-    title: "Outros",
+    title: "Executáveis e binários",
     presets: [
       { label: "Binário", value: "application/octet-stream" },
       { label: "Executável Windows", value: "application/x-msdownload" },
@@ -2472,6 +2532,11 @@ const MIME_PRESET_GROUPS: {
         value: "application/vnd.microsoft.portable-executable",
       },
       { label: "MSI", value: "application/x-msi" },
+      { label: "DOS / EXE", value: "application/x-dosexec" },
+      { label: "APK (Android)", value: "application/vnd.android.package-archive" },
+      { label: "DMG (macOS)", value: "application/x-apple-diskimage" },
+      { label: "DEB (Linux)", value: "application/vnd.debian.binary-package" },
+      { label: "RPM (Linux)", value: "application/x-rpm" },
     ],
   },
 ];
@@ -2502,15 +2567,25 @@ export function TicketAttachmentSettingsCard({
 
   const [form, setForm] = useState<TicketAttachmentSettings>({
     enabled: true,
+    filterMode: "allowlist",
     maxFileSizeBytes: 10485760,
     maxLargeFileSizeBytes: DEFAULT_MAX_LARGE_FILE_SIZE_BYTES,
     allowedContentTypes: ALLOWED_TYPES_DEFAULT,
+    blockedContentTypes: [],
     presignedUploadUrlTtlMinutes: 15,
   });
   const [customTypeInput, setCustomTypeInput] = useState("");
   const [customTypeError, setCustomTypeError] = useState("");
   const [typesError, setTypesError] = useState("");
   const [loaded, setLoaded] = useState(false);
+
+  const isDenylist = form.filterMode === "denylist";
+  const activeTypeList = isDenylist
+    ? (form.blockedContentTypes ?? [])
+    : form.allowedContentTypes;
+  const activeChipStyle = isDenylist
+    ? "border-rose-500/50 bg-rose-500/15 text-rose-600 dark:text-rose-300"
+    : chipActive;
 
   const collapseButton = (
     <button
@@ -2529,6 +2604,8 @@ export function TicketAttachmentSettingsCard({
       // default de 2 GB evita input vazio/NaN.
       setForm({
         ...query.data,
+        filterMode: query.data.filterMode ?? "allowlist",
+        blockedContentTypes: query.data.blockedContentTypes ?? [],
         maxLargeFileSizeBytes:
           query.data.maxLargeFileSizeBytes ?? DEFAULT_MAX_LARGE_FILE_SIZE_BYTES,
       });
@@ -2536,39 +2613,56 @@ export function TicketAttachmentSettingsCard({
     }
   }, [query.data, loaded]);
 
-  const toggleType = (mime: string) => {
+  const setFilterMode = (mode: "allowlist" | "denylist") => {
     setTypesError("");
+    setCustomTypeError("");
     setForm((f) => {
-      const has = f.allowedContentTypes.includes(mime);
+      const nextBlocked =
+        mode === "denylist" && (f.blockedContentTypes ?? []).length === 0
+          ? [...DEFAULT_BLOCKED_TYPES]
+          : (f.blockedContentTypes ?? []);
       return {
         ...f,
-        allowedContentTypes: has
-          ? f.allowedContentTypes.filter((t) => t !== mime)
-          : [...f.allowedContentTypes, mime],
+        filterMode: mode,
+        blockedContentTypes: nextBlocked,
       };
     });
   };
 
+  const updateActiveList = (updater: (current: string[]) => string[]) => {
+    setTypesError("");
+    setForm((f) => {
+      if (f.filterMode === "denylist") {
+        return {
+          ...f,
+          blockedContentTypes: updater(f.blockedContentTypes ?? []),
+        };
+      }
+      return {
+        ...f,
+        allowedContentTypes: updater(f.allowedContentTypes),
+      };
+    });
+  };
+
+  const toggleType = (mime: string) => {
+    updateActiveList((current) =>
+      current.includes(mime)
+        ? current.filter((t) => t !== mime)
+        : [...current, mime],
+    );
+  };
+
   /** Liga todos os presets de um grupo (sem duplicar). */
   const selectGroup = (values: string[]) => {
-    setTypesError("");
-    setForm((f) => ({
-      ...f,
-      allowedContentTypes: Array.from(
-        new Set([...f.allowedContentTypes, ...values]),
-      ),
-    }));
+    updateActiveList((current) => Array.from(new Set([...current, ...values])));
   };
 
   /** Desliga todos os presets de um grupo (mantém tipos customizados). */
   const clearGroup = (values: string[]) => {
-    setTypesError("");
-    setForm((f) => ({
-      ...f,
-      allowedContentTypes: f.allowedContentTypes.filter(
-        (type) => !values.includes(type),
-      ),
-    }));
+    updateActiveList((current) =>
+      current.filter((type) => !values.includes(type)),
+    );
   };
 
   const addCustomType = () => {
@@ -2578,13 +2672,13 @@ export function TicketAttachmentSettingsCard({
       setCustomTypeError("Formato inválido. Use o padrão tipo/subtipo (ex.: image/svg+xml).");
       return;
     }
-    if (form.allowedContentTypes.includes(val)) {
+    if (activeTypeList.includes(val)) {
       setCustomTypeError("Este tipo já está na lista.");
       return;
     }
     setCustomTypeError("");
     setTypesError("");
-    setForm((f) => ({ ...f, allowedContentTypes: [...f.allowedContentTypes, val] }));
+    updateActiveList((current) => [...current, val]);
     setCustomTypeInput("");
   };
 
@@ -2596,7 +2690,7 @@ export function TicketAttachmentSettingsCard({
   const handleSave = async () => {
     let hasError = false;
 
-    if (form.allowedContentTypes.length === 0) {
+    if (!isDenylist && form.allowedContentTypes.length === 0) {
       setTypesError("Selecione ao menos um tipo de conteúdo permitido.");
       hasError = true;
     } else {
@@ -2637,6 +2731,8 @@ export function TicketAttachmentSettingsCard({
     try {
       await mutation.mutateAsync({
         ...form,
+        filterMode: form.filterMode ?? "allowlist",
+        blockedContentTypes: form.blockedContentTypes ?? [],
         maxFileSizeBytes: maxBytes,
         maxLargeFileSizeBytes: maxLargeBytes,
         presignedUploadUrlTtlMinutes: ttl,
@@ -2779,16 +2875,69 @@ export function TicketAttachmentSettingsCard({
         </div>
 
         <div className="space-y-3">
-          <div>
-            <label htmlFor="custom-mime-type" className="block text-sm font-medium text-muted-foreground">
-              Tipos de conteúdo permitidos
-            </label>
-            <p className="mt-0.5 text-xs text-muted">
-              Allowlist única: vale para comentários, chat do chamado, chat de
-              suporte e chat de IA/LLM, além do repositório de anexos do chamado.
-              Clique nos tipos para adicionar/remover; os ativos ficam
-              destacados.
-            </p>
+          <div className="space-y-2">
+            <span className="block text-sm font-medium text-muted-foreground">
+              Modo de filtragem de tipos
+            </span>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setFilterMode("allowlist")}
+                className={`rounded-xl border p-3 text-left transition-all ${
+                  !isDenylist
+                    ? `${selectedSurface} hover:border-sky-500/50`
+                    : unselectedSurface
+                }`}
+              >
+                <p className={`text-xs font-semibold ${!isDenylist ? "text-foreground" : "text-muted"}`}>
+                  Permitir apenas selecionados (Allowlist)
+                </p>
+                <p className="mt-0.5 text-xs text-muted">
+                  Somente os formatos marcados abaixo poderão ser anexados.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode("denylist")}
+                className={`rounded-xl border p-3 text-left transition-all ${
+                  isDenylist
+                    ? "border-rose-500/40 bg-rose-500/10 hover:border-rose-500/60"
+                    : unselectedSurface
+                }`}
+              >
+                <p className={`text-xs font-semibold ${isDenylist ? "text-foreground" : "text-muted"}`}>
+                  Permitir tudo, exceto bloqueados (Blocklist)
+                </p>
+                <p className="mt-0.5 text-xs text-muted">
+                  Libera qualquer arquivo (vídeos, logs, gravações) e bloqueia apenas os tipos marcados.
+                </p>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <label htmlFor="custom-mime-type" className="block text-sm font-medium text-muted-foreground">
+                {isDenylist ? "Tipos de conteúdo bloqueados" : "Tipos de conteúdo permitidos"}
+              </label>
+              <p className="mt-0.5 text-xs text-muted">
+                {isDenylist
+                  ? "Blocklist única: tudo é permitido em comentários, chats e repositório, exceto os tipos destacados em vermelho (o chat de IA continua restrito a imagens não bloqueadas)."
+                  : "Allowlist única: vale para comentários, chat do chamado, chat de suporte e chat de IA/LLM, além do repositório de anexos do chamado. Clique nos tipos para adicionar/remover; os ativos ficam destacados."}
+              </p>
+            </div>
+            {isDenylist && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTypesError("");
+                  setForm((f) => ({ ...f, blockedContentTypes: [...DEFAULT_BLOCKED_TYPES] }));
+                }}
+                className="shrink-0 text-xs text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+              >
+                Restaurar bloqueios recomendados
+              </button>
+            )}
           </div>
 
           {/* Presets agrupados por categoria */}
@@ -2796,7 +2945,7 @@ export function TicketAttachmentSettingsCard({
             {MIME_PRESET_GROUPS.map((group) => {
               const groupValues = group.presets.map((preset) => preset.value);
               const activeCount = groupValues.filter((value) =>
-                form.allowedContentTypes.includes(value),
+                activeTypeList.includes(value),
               ).length;
               return (
                 <div
@@ -2831,9 +2980,7 @@ export function TicketAttachmentSettingsCard({
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {group.presets.map((preset) => {
-                      const active = form.allowedContentTypes.includes(
-                        preset.value,
-                      );
+                      const active = activeTypeList.includes(preset.value);
                       return (
                         <button
                           key={preset.value}
@@ -2842,7 +2989,7 @@ export function TicketAttachmentSettingsCard({
                           onClick={() => toggleType(preset.value)}
                           className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-all ${
                             active
-                              ? chipActive
+                              ? activeChipStyle
                               : "border-border bg-surface-hover text-muted hover:border-border-strong hover:text-muted-foreground"
                           }`}
                         >
@@ -2866,16 +3013,18 @@ export function TicketAttachmentSettingsCard({
           </div>
 
           {/* Active custom types (chips com remoção) */}
-          {form.allowedContentTypes.filter(
+          {activeTypeList.filter(
             (t) => !MIME_PRESET_VALUES.includes(t),
           ).length > 0 && (
             <div className="flex flex-wrap gap-2">
-              {form.allowedContentTypes
+              {activeTypeList
                 .filter((t) => !MIME_PRESET_VALUES.includes(t))
                 .map((mime) => (
                   <span
                     key={mime}
-                    className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${chipCustom}`}
+                    className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+                      isDenylist ? activeChipStyle : chipCustom
+                    }`}
                   >
                     {mime}
                     <button
@@ -2901,10 +3050,15 @@ export function TicketAttachmentSettingsCard({
           )}
 
           {/* Resumo de todos os tipos ativos */}
-          {form.allowedContentTypes.length > 0 && (
+          {activeTypeList.length > 0 && (
             <p className="text-xs text-muted">
-              Ativos ({form.allowedContentTypes.length}):{" "}
-              {form.allowedContentTypes.join(", ")}
+              {isDenylist ? "Bloqueados" : "Ativos"} ({activeTypeList.length}):{" "}
+              {activeTypeList.join(", ")}
+            </p>
+          )}
+          {isDenylist && activeTypeList.length === 0 && (
+            <p className="text-xs text-muted">
+              Nenhum tipo bloqueado: todos os formatos são permitidos.
             </p>
           )}
 

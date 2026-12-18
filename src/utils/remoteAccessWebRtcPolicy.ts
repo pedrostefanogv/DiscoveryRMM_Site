@@ -52,15 +52,19 @@ export interface WebRtcIceOptions {
   keepAliveIntervalSeconds: number;
 }
 
+export const VIDEO_CODEC_MODES = ["auto", "h264", "av1", "tiles"] as const;
+export type VideoCodecMode = (typeof VIDEO_CODEC_MODES)[number];
+
 export interface RemoteAccessWebRtcPolicy {
   enabled: boolean;
   kinds: string[];
   ice: WebRtcIceOptions;
   fallbackToNats: boolean;
-  /**
-   * H.264 permanece desativado (patente AVC). O campo existe no contrato para
-   * tornar a decisão explícita; a UI nunca o liga e o backend recusa true.
-   */
+  videoCodecMode: VideoCodecMode;
+  hardwareEncodeEnabled: boolean;
+  openH264FallbackEnabled: boolean;
+  natsHardwareVideoEnabled: boolean;
+  playoutDelayMaxMs: number;
   h264Enabled: boolean;
 }
 
@@ -86,7 +90,12 @@ export const EMPTY_POLICY: RemoteAccessWebRtcPolicy = {
     keepAliveIntervalSeconds: 2,
   },
   fallbackToNats: true,
-  h264Enabled: false,
+  videoCodecMode: "auto",
+  hardwareEncodeEnabled: true,
+  openH264FallbackEnabled: true,
+  natsHardwareVideoEnabled: true,
+  playoutDelayMaxMs: 0,
+  h264Enabled: true,
 };
 
 const STUN_PREFIX = "stun:";
@@ -159,6 +168,13 @@ export function parsePolicy(json: string | null | undefined): RemoteAccessWebRtc
 
   const ttl = numOr(rawIce.turnCredentialTtlMinutes, EMPTY_POLICY.ice.turnCredentialTtlMinutes);
 
+  const rawMode = typeof obj.videoCodecMode === "string"
+    ? obj.videoCodecMode.trim().toLowerCase()
+    : "auto";
+  const videoCodecMode: VideoCodecMode = (VIDEO_CODEC_MODES as readonly string[]).includes(rawMode)
+    ? (rawMode as VideoCodecMode)
+    : "auto";
+
   return {
     enabled: obj.enabled === true,
     kinds,
@@ -180,8 +196,12 @@ export function parsePolicy(json: string | null | undefined): RemoteAccessWebRtc
         numOr(rawIce.keepAliveIntervalSeconds, 2), 1, 120, 2),
     },
     fallbackToNats: obj.fallbackToNats !== false,
-    // Sempre false: a UI nunca liga H.264 (patente AVC).
-    h264Enabled: false,
+    videoCodecMode,
+    hardwareEncodeEnabled: obj.hardwareEncodeEnabled !== false,
+    openH264FallbackEnabled: obj.openH264FallbackEnabled !== false,
+    natsHardwareVideoEnabled: obj.natsHardwareVideoEnabled !== false,
+    playoutDelayMaxMs: clamp(numOr(obj.playoutDelayMaxMs, 0), 0, 500, 0),
+    h264Enabled: videoCodecMode === "auto" || videoCodecMode === "h264",
   };
 }
 
@@ -225,6 +245,12 @@ export function serializePolicy(policy: RemoteAccessWebRtcPolicy): string {
 
   // Gravado só quando FALSE (o default é true): um "true" explícito é ruído.
   if (!policy.fallbackToNats) payload.fallbackToNats = false;
+
+  if (policy.videoCodecMode !== "auto") payload.videoCodecMode = policy.videoCodecMode;
+  if (!policy.hardwareEncodeEnabled) payload.hardwareEncodeEnabled = false;
+  if (!policy.openH264FallbackEnabled) payload.openH264FallbackEnabled = false;
+  if (!policy.natsHardwareVideoEnabled) payload.natsHardwareVideoEnabled = false;
+  if (policy.playoutDelayMaxMs !== 0) payload.playoutDelayMaxMs = policy.playoutDelayMaxMs;
 
   return JSON.stringify(payload);
 }
@@ -300,6 +326,14 @@ export function validatePolicy(policy: RemoteAccessWebRtcPolicy): WebRtcPolicyVa
     issues.push({
       field: "turnCredentialTtlMinutes",
       message: "Validade da credencial TURN: use um valor entre 1 e 1440 minutos.",
+    });
+  }
+
+  const pd = policy.playoutDelayMaxMs;
+  if (!Number.isFinite(pd) || pd < 0 || pd > 500) {
+    issues.push({
+      field: "playoutDelayMaxMs",
+      message: "Playout delay máximo: use um valor entre 0 e 500 ms.",
     });
   }
 

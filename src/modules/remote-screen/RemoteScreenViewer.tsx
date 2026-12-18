@@ -5,6 +5,11 @@ import { fullscreenApi } from '@/utils/fullscreen';
 import type { RemoteSessionResponse } from '@/api/remote-sessions';
 import { RemoteWebRtcPeer } from '@/modules/remote-shared/webrtcPeer';
 import {
+  WebCodecsScreenDecoder,
+  parseHvidPayload,
+  probeWebCodecsSupport,
+} from './webcodecsDecoder';
+import {
   buildViewerRemoteControlEnvelope,
   decodeRemoteControlEnvelope,
   type RemoteSessionControlEnvelope,
@@ -208,6 +213,9 @@ export default function RemoteScreenViewer({
   const activeRef = useRef(active);
   activeRef.current = active;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const rtpVideoActiveRef = useRef(false);
+  const [rtpVideoActive, setRtpVideoActive] = useState(false);
   const bgSnapshotRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cursorModeRef = useRef(cursorMode);
@@ -647,11 +655,82 @@ export default function RemoteScreenViewer({
       return !isJpeg && !isRiff && numRects >= 1 && numRects < 512;
     };
 
+    let webCodecsDecoder: WebCodecsScreenDecoder | null = null;
+    const ensureWebCodecsDecoder = () => {
+      if (webCodecsDecoder) return webCodecsDecoder;
+      webCodecsDecoder = new WebCodecsScreenDecoder({
+        onFrame: (videoFrame) => {
+          try {
+            if (cancelled || isPausedRef.current || !activeRef.current) return;
+            const canvas = canvasRef.current;
+            const ctx = canvas?.getContext('2d', { alpha: false, desynchronized: true });
+            if (!canvas || !ctx) return;
+
+            if (rtpVideoActiveRef.current) {
+              rtpVideoActiveRef.current = false;
+              setRtpVideoActive(false);
+            }
+            if (cursorModeRef.current !== 'local') {
+              restoreCursorArea(ctx);
+            }
+            let dimsChanged = false;
+            const dw = videoFrame.displayWidth || videoFrame.codedWidth;
+            const dh = videoFrame.displayHeight || videoFrame.codedHeight;
+            if (dw > 0 && dh > 0 && (canvas.width !== dw || canvas.height !== dh)) {
+              canvas.width = dw;
+              canvas.height = dh;
+              dimsChanged = true;
+            }
+            ctx.drawImage(videoFrame, 0, 0);
+            if (cursorModeRef.current !== 'local') {
+              captureBackgroundSnapshot();
+              drawCursorOverlay();
+            }
+            frameCountRef.current++;
+            const now = Date.now();
+            if (now - lastFpsUpdate.current >= 1000) {
+              setFps(frameCountRef.current);
+              setRtt(lastLatMsRef.current);
+              frameCountRef.current = 0;
+              lastFpsUpdate.current = now;
+            }
+            if (dimsChanged && scaleRef.current === 'fit') applyFitScale();
+          } finally {
+            videoFrame.close();
+          }
+        },
+        onKeyframeNeeded: () => {
+          requestKeyframeNow();
+        },
+      });
+      return webCodecsDecoder;
+    };
+
     const enqueueOrDecode = (buffer: ArrayBuffer) => {
       if (cancelled || isPausedRef.current || !activeRef.current) return;
       const hdr = decodeFrameHeader(buffer);
       if (hdr && !isNewerSeq(hdr.seq, lastRenderedSeq)) {
         return;
+      }
+
+      if (buffer.byteLength > 12) {
+        const hvid = parseHvidPayload(new Uint8Array(buffer, 12));
+        if (hvid) {
+          const dec = ensureWebCodecsDecoder();
+          const seq = hdr?.seq ?? 0;
+          if (dec.decode(seq, hvid)) {
+            netBytesRef.current += buffer.byteLength;
+            netFramesRef.current++;
+            if (hdr) {
+              lastRenderedSeq = hdr.seq;
+              const lat = computeFrameLatencyMs(hdr.ts);
+              lastLatMsRef.current = lat;
+              onLatencyRef.current?.(lat);
+              sendFrameAckRef.current(hdr.seq);
+            }
+          }
+          return;
+        }
       }
       if (isDecoding) {
         if (!isTilePayloadBuffer(buffer)) {
@@ -1136,6 +1215,24 @@ export default function RemoteScreenViewer({
               const peer = new RemoteWebRtcPeer({
                 config: webrtcRef.current,
                 channels: ['media', 'control'],
+                receiveVideo: true,
+                preferredVideoCodecs:
+                  webrtcRef.current.videoCodecMode === 'h264'
+                    ? ['video/H264']
+                    : webrtcRef.current.videoCodecMode === 'av1'
+                      ? ['video/AV1', 'video/H264']
+                      : ['video/AV1', 'video/H264'],
+                playoutDelayHintMs: webrtcRef.current.playoutDelayMaxMs ?? 0,
+                onVideoTrack: (stream) => {
+                  if (cancelled) return;
+                  const videoEl = videoRef.current;
+                  if (videoEl) {
+                    videoEl.srcObject = stream;
+                    void videoEl.play().catch(() => {});
+                    rtpVideoActiveRef.current = true;
+                    setRtpVideoActive(true);
+                  }
+                },
                 sendSignal: (frame) => {
                   const activeWs = wsRef.current;
                   if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
@@ -1149,7 +1246,14 @@ export default function RemoteScreenViewer({
                   }
                 },
                 onStateChange: (state) => {
-                  if (state === 'connected' || state === 'failed' || state === 'closed') {
+                  if (state === 'failed' || state === 'closed') {
+                    if (rtpVideoActiveRef.current) {
+                      rtpVideoActiveRef.current = false;
+                      setRtpVideoActive(false);
+                    }
+                    if (videoRef.current) videoRef.current.srcObject = null;
+                    requestKeyframeNow();
+                  } else if (state === 'connected') {
                     requestKeyframeNow();
                   }
                 },
@@ -1184,6 +1288,18 @@ export default function RemoteScreenViewer({
               controlSeqRef.current += 1;
               sendControlEnvelope(buildInputLockQuery(sessionId, controlSeqRef.current));
             }
+            // Informa ao agente os decoders WebCodecs suportados (H.264/AV1) para
+            // habilitar vídeo HW também pelo caminho NATS.
+            void probeWebCodecsSupport().then((videoDecoders) => {
+              if (cancelled || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+              const capPayload = JSON.stringify({
+                action: 'viewer_capabilities',
+                videoDecoders,
+              });
+              wsRef.current.send(
+                `PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(capPayload).length}\r\n${capPayload}\r\n`,
+              );
+            });
             // Pede keyframe SEMPRE que a conexão autentica — inclusive na
             // PRIMEIRA conexão. O agente publica a tela em modo dirty-rect
             // (tileMode é true por padrão, ver manager.go), e o canvas local
@@ -1375,6 +1491,8 @@ export default function RemoteScreenViewer({
       }
       webRtcPeerRef.current?.close();
       webRtcPeerRef.current = null;
+      webCodecsDecoder?.close();
+      webCodecsDecoder = null;
       resetAnnotationHistoryRef.current();
       if (ws) ws.close();
     };
@@ -1396,16 +1514,15 @@ export default function RemoteScreenViewer({
 
     const getFrameCoords = (clientX: number, clientY: number): { x: number; y: number } | null => {
       if (!canvas) return null;
-      const rect = canvas.getBoundingClientRect();
-      // canvas CSS size
+      const activeVideo = rtpVideoActiveRef.current ? videoRef.current : null;
+      const targetEl: HTMLElement | null = activeVideo && activeVideo.videoWidth > 0 ? activeVideo : canvas;
+      if (!targetEl) return null;
+      const rect = targetEl.getBoundingClientRect();
+      // canvas/video CSS size
       const cssW = rect.width;
       const cssH = rect.height;
-      // actual bitmap size rendered. NOTA: canvas.width/height são as dimensões
-      // do BITMAP (definidas por renderFrame = resolução nativa do frame), NÃO
-      // as CSS. Não dividir por devicePixelRatio — o DPR já é absorvido pela
-      // diferença entre cssW/cssH (getBoundingClientRect) e canvas.width/height.
-      const bmpW = canvas.width;
-      const bmpH = canvas.height;
+      const bmpW = activeVideo && activeVideo.videoWidth > 0 ? activeVideo.videoWidth : canvas.width;
+      const bmpH = activeVideo && activeVideo.videoHeight > 0 ? activeVideo.videoHeight : canvas.height;
       if (cssW <= 0 || cssH <= 0 || bmpW <= 0 || bmpH <= 0) return null;
 
       const ratio = Math.min(cssW / bmpW, cssH / bmpH);
@@ -1438,12 +1555,16 @@ export default function RemoteScreenViewer({
       // fora do canvas, e o scroll/botões parariam de funcionar no remoto.
       if (opts?.requireCoords && hasCoords && !frameCoords) return;
 
+      const activeVideo = rtpVideoActiveRef.current ? videoRef.current : null;
+      const frameW = activeVideo && activeVideo.videoWidth > 0 ? activeVideo.videoWidth : (canvas?.width ?? 1920);
+      const frameH = activeVideo && activeVideo.videoHeight > 0 ? activeVideo.videoHeight : (canvas?.height ?? 1080);
+
       const payload = JSON.stringify({
         type,
         ...data,
         ...(frameCoords ? { x: frameCoords.x, y: frameCoords.y } : {}),
-        frameWidth: canvas?.width ?? 1920,
-        frameHeight: canvas?.height ?? 1080,
+        frameWidth: frameW,
+        frameHeight: frameH,
         ts: Date.now(),
       });
       if (webRtcPeerRef.current?.send('control', payload)) return;
@@ -1622,13 +1743,17 @@ export default function RemoteScreenViewer({
     };
     const onContextMenu = (e: MouseEvent) => { e.preventDefault(); };
 
+    const videoEl = videoRef.current;
     canvas.addEventListener('mousedown', onMouseDown);
+    videoEl?.addEventListener('mousedown', onMouseDown);
     // mouseup é no DOCUMENT (não no canvas) — libera o botão mesmo se o cursor
     // terminar fora da área útil do frame após um arrasto (evita botão "preso").
     document.addEventListener('mouseup', onMouseUp);
     document.addEventListener('mousemove', onMouseMove);
     canvas.addEventListener('wheel', onWheel);
+    videoEl?.addEventListener('wheel', onWheel);
     canvas.addEventListener('contextmenu', onContextMenu);
+    videoEl?.addEventListener('contextmenu', onContextMenu);
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('keyup', onKeyUp);
 
@@ -1649,10 +1774,13 @@ export default function RemoteScreenViewer({
 
     return () => {
       canvas.removeEventListener('mousedown', onMouseDown);
+      videoEl?.removeEventListener('mousedown', onMouseDown);
       document.removeEventListener('mouseup', onMouseUp);
       document.removeEventListener('mousemove', onMouseMove);
       canvas.removeEventListener('wheel', onWheel);
+      videoEl?.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', onContextMenu);
+      videoEl?.removeEventListener('contextmenu', onContextMenu);
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('keyup', onKeyUp);
       if (moveThrottle) clearTimeout(moveThrottle);
@@ -2052,9 +2180,17 @@ export default function RemoteScreenViewer({
       }`}
     >
       <div className={`relative inline-flex ${scale === 'fit' ? 'shrink-0' : 'm-auto'}`}>
+        <video
+          ref={videoRef}
+          autoPlay
+          muted
+          playsInline
+          tabIndex={0}
+          className={`${rtpVideoActive ? 'block' : 'hidden'} ${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
+        />
         <canvas
           ref={canvasRef}
-          className={`${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
+          className={`${rtpVideoActive ? 'hidden' : 'block'} ${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
           tabIndex={0}
         />
         <AnnotationCanvas

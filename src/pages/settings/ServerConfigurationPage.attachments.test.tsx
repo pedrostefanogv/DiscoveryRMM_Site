@@ -47,10 +47,18 @@ describe("TicketAttachmentSettingsCard", () => {
     toastSuccess.mockReset();
   });
 
-  it("agrupa os presets em Imagens, Office e documentos, Compactados e Outros", () => {
+  it("agrupa os presets incluindo Vídeos, Áudio, Logs e Executáveis", () => {
     renderCard();
 
-    for (const title of ["Imagens", "Office e documentos", "Compactados", "Outros"]) {
+    for (const title of [
+      "Imagens",
+      "Vídeos",
+      "Áudio",
+      "Office e documentos",
+      "Logs, código e web",
+      "Compactados",
+      "Executáveis e binários",
+    ]) {
       expect(screen.getByText(title)).toBeTruthy();
     }
     // Default compatível: 4 tipos ativos.
@@ -74,8 +82,8 @@ describe("TicketAttachmentSettingsCard", () => {
       screen.getByRole("button", { name: "Selecionar todos de Compactados" }),
     );
 
-    // 4 default + 7 compactados (ZIP não estava ativo).
-    expect(screen.getByText(/Ativos \(11\)/)).toBeTruthy();
+    // 4 default + 8 compactados (ZIP não estava ativo).
+    expect(screen.getByText(/Ativos \(12\)/)).toBeTruthy();
   });
 
   it("mostra o limite de anexos grandes em GB com default 2", () => {
@@ -104,5 +112,31 @@ describe("TicketAttachmentSettingsCard", () => {
       );
     });
     expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("permite alternar para modo Blocklist, preenche bloqueios recomendados e salva denylist", async () => {
+    mutateAsync.mockResolvedValueOnce(undefined);
+    renderCard();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Permitir tudo, exceto bloqueados/i }),
+    );
+
+    expect(screen.getByText("Tipos de conteúdo bloqueados")).toBeTruthy();
+    expect(screen.getByText(/Bloqueados \(12\)/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Salvar Configurações de Anexos/i }));
+
+    await waitFor(() => {
+      expect(mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filterMode: "denylist",
+          blockedContentTypes: expect.arrayContaining([
+            "application/x-msdownload",
+            "text/html",
+          ]),
+        }),
+      );
+    });
   });
 });

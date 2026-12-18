@@ -28,6 +28,17 @@ export interface WebRtcPeerConfig {
   iceServers: RTCIceServer[];
   relayOnly: boolean;
   fallbackToNats: boolean;
+  videoCodecMode?: string;
+  playoutDelayMaxMs?: number;
+}
+
+export interface WebRtcVideoStats {
+  codecMimeType?: string;
+  decoderImplementation?: string;
+  jitterBufferDelayMs?: number;
+  framesDecoded?: number;
+  framesDropped?: number;
+  bytesReceived?: number;
 }
 
 export interface WebRtcSignalFrame {
@@ -44,6 +55,14 @@ export interface RemoteWebRtcPeerOptions {
   sendSignal: (frame: WebRtcSignalFrame) => void;
   onMessage: (label: WebRtcChannelLabel, data: ArrayBuffer) => void;
   onStateChange?: (state: RTCPeerConnectionState) => void;
+  /** Quando true, negocia um track RTP de vídeo recvonly (H.264/AV1). */
+  receiveVideo?: boolean;
+  /** Ordem preferida de MIME types de vídeo (ex.: ["video/AV1", "video/H264"]). */
+  preferredVideoCodecs?: string[];
+  /** Hint de playout-delay em ms (0 = render imediato sem jitter buffer). */
+  playoutDelayHintMs?: number;
+  /** Callback disparado quando o track de vídeo RTP é recebido. */
+  onVideoTrack?: (stream: MediaStream, receiver: RTCRtpReceiver) => void;
   /** Injetável em testes unitários para substituir o RTCPeerConnection nativo. */
   peerConnectionFactory?: (config: RTCConfiguration) => RTCPeerConnection;
   /** Tempo máximo (ms) aguardando candidatos iniciais antes de enviar a oferta. */
@@ -198,6 +217,54 @@ export class RemoteWebRtcPeer {
           }
           this.close();
         }
+      };
+
+      if (this.options.receiveVideo && typeof pc.addTransceiver === "function") {
+        const transceiver = pc.addTransceiver("video", { direction: "recvonly" });
+        if (
+          this.options.preferredVideoCodecs?.length &&
+          typeof transceiver.setCodecPreferences === "function" &&
+          typeof RTCRtpReceiver !== "undefined" &&
+          typeof RTCRtpReceiver.getCapabilities === "function"
+        ) {
+          const caps = RTCRtpReceiver.getCapabilities("video");
+          if (caps?.codecs?.length) {
+            const preferred = this.options.preferredVideoCodecs.map((m) => m.toLowerCase());
+            const sorted = [...caps.codecs].sort((a, b) => {
+              const ia = preferred.indexOf(a.mimeType.toLowerCase());
+              const ib = preferred.indexOf(b.mimeType.toLowerCase());
+              const ra = ia === -1 ? Number.MAX_SAFE_INTEGER : ia;
+              const rb = ib === -1 ? Number.MAX_SAFE_INTEGER : ib;
+              return ra - rb;
+            });
+            try {
+              transceiver.setCodecPreferences(sorted);
+            } catch {
+              // Nem todos os browsers aceitam todas as combinações de codec preferences.
+            }
+          }
+        }
+      }
+
+      pc.ontrack = (ev: RTCTrackEvent) => {
+        if (this.closed || ev.track?.kind !== "video") return;
+        const receiver = ev.receiver as RTCRtpReceiver & {
+          playoutDelayHint?: number;
+          jitterBufferTarget?: number;
+        };
+        const delayMs = this.options.playoutDelayHintMs ?? this.options.config.playoutDelayMaxMs ?? 0;
+        try {
+          if ("playoutDelayHint" in receiver) {
+            receiver.playoutDelayHint = Math.max(0, delayMs) / 1000;
+          }
+          if ("jitterBufferTarget" in receiver) {
+            receiver.jitterBufferTarget = Math.max(0, delayMs);
+          }
+        } catch {
+          // Propriedade opcional dependendo do browser.
+        }
+        const stream = ev.streams?.[0] ?? new MediaStream([ev.track]);
+        this.options.onVideoTrack?.(stream, ev.receiver);
       };
 
       const offer = await pc.createOffer();
@@ -384,6 +451,37 @@ export class RemoteWebRtcPeer {
       fn(ok);
     }
     waiters.clear();
+  }
+
+  async getVideoStats(): Promise<WebRtcVideoStats | null> {
+    if (this.closed || !this.pc || typeof this.pc.getStats !== "function") return null;
+    try {
+      const report = await this.pc.getStats();
+      let codecId: string | undefined;
+      let inbound: Record<string, unknown> | undefined;
+      const codecs = new Map<string, string>();
+      report.forEach((stat: Record<string, unknown>) => {
+        if (stat.type === "inbound-rtp" && stat.kind === "video") {
+          inbound = stat;
+          if (typeof stat.codecId === "string") codecId = stat.codecId;
+        } else if (stat.type === "codec" && typeof stat.id === "string" && typeof stat.mimeType === "string") {
+          codecs.set(stat.id, stat.mimeType);
+        }
+      });
+      if (!inbound) return null;
+      const emitted = typeof inbound.jitterBufferEmittedCount === "number" ? inbound.jitterBufferEmittedCount : 0;
+      const jbDelay = typeof inbound.jitterBufferDelay === "number" ? inbound.jitterBufferDelay : 0;
+      return {
+        codecMimeType: codecId ? codecs.get(codecId) : undefined,
+        decoderImplementation: typeof inbound.decoderImplementation === "string" ? inbound.decoderImplementation : undefined,
+        jitterBufferDelayMs: emitted > 0 ? Math.round((jbDelay / emitted) * 1000) : undefined,
+        framesDecoded: typeof inbound.framesDecoded === "number" ? inbound.framesDecoded : undefined,
+        framesDropped: typeof inbound.framesDropped === "number" ? inbound.framesDropped : undefined,
+        bytesReceived: typeof inbound.bytesReceived === "number" ? inbound.bytesReceived : undefined,
+      };
+    } catch {
+      return null;
+    }
   }
 
   close(): void {

@@ -1605,7 +1605,25 @@ export function validateFieldValue(
           payload.maxLargeFileSizeBytes !== "";
         const maxLargeFileSizeBytes = Number(payload.maxLargeFileSizeBytes);
         const presignedTtl = Number(payload.presignedUploadUrlTtlMinutes);
+        const filterMode = payload.filterMode;
         const allowedContentTypes = payload.allowedContentTypes;
+        const blockedContentTypes = payload.blockedContentTypes;
+
+        if (
+          filterMode !== undefined &&
+          filterMode !== "allowlist" &&
+          filterMode !== "denylist"
+        ) {
+          return "FilterMode deve ser 'allowlist' ou 'denylist'";
+        }
+
+        if (
+          blockedContentTypes !== undefined &&
+          (!Array.isArray(blockedContentTypes) ||
+            !blockedContentTypes.every((item) => typeof item === "string"))
+        ) {
+          return "BlockedContentTypes deve ser um array de strings";
+        }
 
         if (
           Number.isNaN(maxFileSizeBytes) ||
@@ -1633,12 +1651,20 @@ export function validateFieldValue(
           return "PresignedUploadUrlTtlMinutes deve estar entre 1 e 120";
         }
 
-        if (
-          !Array.isArray(allowedContentTypes) ||
-          allowedContentTypes.length === 0 ||
-          !allowedContentTypes.every((item) => typeof item === "string")
+        if (filterMode !== "denylist") {
+          if (
+            !Array.isArray(allowedContentTypes) ||
+            allowedContentTypes.length === 0 ||
+            !allowedContentTypes.every((item) => typeof item === "string")
+          ) {
+            return "AllowedContentTypes deve ser um array de strings não vazio";
+          }
+        } else if (
+          allowedContentTypes !== undefined &&
+          (!Array.isArray(allowedContentTypes) ||
+            !allowedContentTypes.every((item) => typeof item === "string"))
         ) {
-          return "AllowedContentTypes deve ser um array de strings não vazio";
+          return "AllowedContentTypes deve ser um array de strings";
         }
       }
 

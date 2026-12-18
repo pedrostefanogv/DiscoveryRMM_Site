@@ -24,6 +24,10 @@ export interface TransportInfo {
   hasStun?: boolean;
   hasTurn?: boolean;
   relayOnly?: boolean;
+  videoCodec?: string;
+  videoBackend?: string;
+  hwAccelerated?: boolean;
+  videoPath?: string;
 }
 
 export type TransportTone = "success" | "slate" | "warning";
@@ -77,6 +81,7 @@ export function describeTransport(info: TransportInfo | null | undefined): Trans
         title:
           "A sessão caiu para o transporte relayado (NATS) porque o WebRTC não estabeleceu."
           + (info.reason ? ` Motivo: ${info.reason}.` : "")
+          + formatVideoSummary(info)
           + " A sessão continua funcionando normalmente.",
       };
 
@@ -87,7 +92,8 @@ export function describeTransport(info: TransportInfo | null | undefined): Trans
         icon: "cloud",
         title:
           "Transporte relayado pelo servidor (NATS)."
-          + (info.reason ? ` ${info.reason}.` : ""),
+          + (info.reason ? ` ${info.reason}.` : "")
+          + formatVideoSummary(info),
       };
 
     default:
@@ -114,7 +120,18 @@ function buildWebRtcTitle(info: TransportInfo): string {
     parts.push("Nenhum STUN/TURN configurado: só conexões na mesma rede (LAN).");
   }
 
+  const videoSummary = formatVideoSummary(info);
+  if (videoSummary) parts.push(videoSummary.trim());
+
   return parts.join(" ");
+}
+
+function formatVideoSummary(info: TransportInfo): string {
+  if (!info.videoCodec) return "";
+  const hwLabel = info.hwAccelerated ? "HW" : "CPU";
+  const backend = info.videoBackend ? `/${info.videoBackend}` : "";
+  const path = info.videoPath ? ` (${info.videoPath})` : "";
+  return ` Vídeo: ${info.videoCodec.toUpperCase()} [${hwLabel}${backend}]${path}.`;
 }
 
 /**

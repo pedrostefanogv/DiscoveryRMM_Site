@@ -3066,6 +3066,8 @@ function CommentForm({
     return typeof raw === 'number' && raw > 0 ? raw : 10 * 1024 * 1024;
   }, [attachmentSettingsQuery.data]);
 
+  const commentFilterMode = attachmentSettingsQuery.data?.filterMode ?? 'allowlist';
+
   const commentAllowedTypes = useMemo(() => {
     const raw = attachmentSettingsQuery.data?.allowedContentTypes;
     const types = Array.isArray(raw)
@@ -3074,6 +3076,13 @@ function CommentForm({
     return types.length > 0
       ? types
       : ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+  }, [attachmentSettingsQuery.data]);
+
+  const commentBlockedTypes = useMemo(() => {
+    const raw = attachmentSettingsQuery.data?.blockedContentTypes;
+    return Array.isArray(raw)
+      ? raw.map((value) => value.trim().toLowerCase()).filter(Boolean)
+      : [];
   }, [attachmentSettingsQuery.data]);
 
   const uploadOne = async (commentId: string, entry: PendingFile) => {
@@ -3131,10 +3140,15 @@ function CommentForm({
       return;
     }
     Array.from(files).forEach((file) => {
-      const contentType = (file.type || '').toLowerCase();
+      const contentType = (file.type || 'application/octet-stream').split(';')[0].trim().toLowerCase();
       const key = `${file.name}:${file.size}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
 
-      if (contentType && !commentAllowedTypes.includes(contentType)) {
+      if (commentFilterMode === 'denylist') {
+        if (commentBlockedTypes.includes(contentType)) {
+          toast.error(`Tipo de arquivo bloqueado pelas configurações do servidor: ${file.name}.`);
+          return;
+        }
+      } else if (!commentAllowedTypes.includes(contentType)) {
         toast.error(
           `Tipo não permitido na conversa: ${file.name}. Para outros formatos use a aba Anexos.`,
         );
@@ -3850,6 +3864,12 @@ function AttachmentsPanel({
   const cfg = settings.data;
   const isEnabled = cfg?.enabled !== false;
 
+  const isDenylist = cfg?.filterMode === 'denylist';
+  const blockedMimeList = useMemo(
+    () => (cfg?.blockedContentTypes ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+    [cfg?.blockedContentTypes],
+  );
+
   // Allowlist ÚNICA (todos os contextos). O limite da aba Anexos/repositório
   // do chamado é o de arquivos grandes (maxLargeFileSizeBytes, 2 GB padrão).
   const allowedMimeList = useMemo(
@@ -3859,10 +3879,23 @@ function AttachmentsPanel({
         : ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
     [cfg?.allowedContentTypes],
   );
-  const accept = allowedMimeList.join(',');
+  const accept = isDenylist ? undefined : allowedMimeList.join(',');
   const acceptSummary = useMemo(
-    () => summarizeAcceptedMimeTypes(allowedMimeList),
-    [allowedMimeList],
+    () =>
+      isDenylist
+        ? {
+            categories:
+              blockedMimeList.length > 0
+                ? [
+                    'Todos os formatos',
+                    `exceto ${blockedMimeList.length} bloqueado(s)`,
+                  ]
+                : ['Todos os formatos'],
+            totalCount: 0,
+            groups: [],
+          }
+        : summarizeAcceptedMimeTypes(allowedMimeList),
+    [isDenylist, blockedMimeList, allowedMimeList],
   );
   const maxBytes = cfg?.maxLargeFileSizeBytes ?? 2147483648;
 
@@ -3874,9 +3907,16 @@ function AttachmentsPanel({
         entries.push({ file, status: 'error', error: `Arquivo excede o limite de ${formatBytes(maxBytes)}` });
         continue;
       }
-      if (cfg?.allowedContentTypes) {
+      const resolvedContentType = (file.type || 'application/octet-stream').split(';')[0].trim();
+      const mimeLower = resolvedContentType.toLowerCase();
+      if (isDenylist) {
+        if (blockedMimeList.includes(mimeLower)) {
+          entries.push({ file, status: 'error', error: `Tipo bloqueado: ${resolvedContentType}` });
+          continue;
+        }
+      } else if (cfg?.allowedContentTypes) {
         const allowedLower = cfg.allowedContentTypes.map(t => t.trim().toLowerCase());
-        if (!allowedLower.includes(file.type.toLowerCase())) {
+        if (!allowedLower.includes(mimeLower)) {
           entries.push({ file, status: 'error', error: `Tipo não permitido: ${file.type || 'desconhecido'}` });
           continue;
         }
@@ -3908,6 +3948,7 @@ function AttachmentsPanel({
       const idx = queueRef.current.findIndex((entry) => entry.file === file);
       if (idx < 0) continue;
       const entry = queueRef.current[idx];
+      const resolvedContentType = (entry.file.type || 'application/octet-stream').trim();
       updateEntry(idx, { status: 'preparing', error: undefined });
 
       let prepareRes: { attachmentId: string; objectKey: string; uploadUrl: string; httpMethod: string; expiresAtUtc: string };
@@ -3916,7 +3957,7 @@ function AttachmentsPanel({
           ticketId,
           data: {
             fileName: entry.file.name,
-            contentType: entry.file.type,
+            contentType: resolvedContentType,
             sizeBytes: entry.file.size,
           },
         });
@@ -3929,7 +3970,7 @@ function AttachmentsPanel({
       try {
         const res = await fetch(prepareRes.uploadUrl, {
           method: prepareRes.httpMethod,
-          headers: { 'Content-Type': entry.file.type },
+          headers: { 'Content-Type': resolvedContentType },
           body: entry.file,
         });
         if (!res.ok) throw new Error(`Upload falhou: ${res.status} ${res.statusText}`);
@@ -3946,7 +3987,7 @@ function AttachmentsPanel({
             attachmentId: prepareRes.attachmentId,
             objectKey: prepareRes.objectKey,
             fileName: entry.file.name,
-            contentType: entry.file.type,
+            contentType: resolvedContentType,
             sizeBytes: entry.file.size,
             uploadedBy,
           },

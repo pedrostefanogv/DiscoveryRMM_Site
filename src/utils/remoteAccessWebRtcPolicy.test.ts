@@ -49,9 +49,17 @@ describe("parsePolicy", () => {
     expect(policy.kinds).toEqual(["screen"]);
   });
 
-  it("nunca liga H.264, mesmo com JSON adulterado", () => {
-    const policy = parsePolicy('{"enabled":true,"h264Enabled":true}');
-    expect(policy.h264Enabled).toBe(false);
+  it("deriva h264Enabled do videoCodecMode e usa defaults hw/openh264/nats", () => {
+    const autoPolicy = parsePolicy('{"enabled":true}');
+    expect(autoPolicy.videoCodecMode).toBe("auto");
+    expect(autoPolicy.h264Enabled).toBe(true);
+    expect(autoPolicy.hardwareEncodeEnabled).toBe(true);
+    expect(autoPolicy.openH264FallbackEnabled).toBe(true);
+    expect(autoPolicy.natsHardwareVideoEnabled).toBe(true);
+    expect(autoPolicy.playoutDelayMaxMs).toBe(0);
+
+    const av1Policy = parsePolicy('{"enabled":true,"videoCodecMode":"av1"}');
+    expect(av1Policy.h264Enabled).toBe(false);
   });
 
   it("faz fallbackToNats default true", () => {

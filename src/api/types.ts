@@ -3032,14 +3032,20 @@ export interface CompleteUploadRequest {
   uploadedBy: string;
 }
 
+export type TicketAttachmentFilterMode = "allowlist" | "denylist";
+
 export interface TicketAttachmentSettings {
   enabled: boolean;
+  /** Modo de filtragem: allowlist (permitir apenas selecionados) ou denylist (permitir tudo exceto bloqueados). */
+  filterMode?: TicketAttachmentFilterMode;
   /** Limite por arquivo nas conversas (comentários, chat do chamado, suporte e IA/LLM). */
   maxFileSizeBytes: number;
   /** Limite por arquivo no repositório/aba Anexos do chamado (upload grande). */
   maxLargeFileSizeBytes: number;
-  /** Allowlist ÚNICA de MIME types, aplicada em todos os contextos. */
+  /** Allowlist ÚNICA de MIME types, aplicada em todos os contextos quando filterMode = allowlist. */
   allowedContentTypes: string[];
+  /** Blocklist ÚNICA de MIME types, aplicada quando filterMode = denylist. */
+  blockedContentTypes?: string[];
   presignedUploadUrlTtlMinutes: number;
 }
 

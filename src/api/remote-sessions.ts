@@ -96,6 +96,11 @@ export interface RemoteSessionWebRtcConfig {
     iceServers: RTCIceServer[];
     relayOnly: boolean;
     fallbackToNats: boolean;
+    videoCodecMode?: string;
+    hardwareEncodeEnabled?: boolean;
+    openH264FallbackEnabled?: boolean;
+    natsHardwareVideoEnabled?: boolean;
+    playoutDelayMaxMs?: number;
 }
 
 export interface RemoteSessionConsentStatus {

@@ -29,6 +29,7 @@ import {
   DEFAULT_STUN_CLOUDFLARE,
   DEFAULT_STUN_GOOGLE,
   EMPTY_POLICY,
+  VIDEO_CODEC_MODES,
   WEBRTC_KINDS,
   WEBRTC_KIND_LABELS,
   decideSaveAction,
@@ -37,6 +38,7 @@ import {
   serializePolicy,
   validatePolicy,
   type RemoteAccessWebRtcPolicy,
+  type VideoCodecMode,
   type WebRtcKind,
 } from "@/utils/remoteAccessWebRtcPolicy";
 
@@ -618,6 +620,108 @@ export default function RemoteAccessWebRtcSettings({ embedded = false }: { embed
                 onChange={(e) => updateIce({ keepAliveIntervalSeconds: Number(e.target.value) })}
                 error={issueFor("keepAliveIntervalSeconds")}
               />
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="Vídeo e Aceleração por Hardware"
+              subtitle="Streaming H.264 / AV1 acelerado por GPU via WebRTC RTP e NATS (WebCodecs), com fallback automático."
+            />
+            <div className="space-y-4 p-4">
+              <div className="grid gap-4 md:grid-cols-2">
+                <Select
+                  label="Modo de codec de vídeo"
+                  value={policy.videoCodecMode}
+                  options={VIDEO_CODEC_MODES.map((m) => ({
+                    value: m,
+                    label:
+                      m === "auto"
+                        ? "Automático (AV1 HW → H.264 HW → OpenH264 → Tiles)"
+                        : m === "h264"
+                          ? "H.264 (NVENC / AMF / QSV / MF / VideoToolbox)"
+                          : m === "av1"
+                            ? "AV1 (Hardware apenas)"
+                            : "Somente Tiles WebP/JPEG (Legado)",
+                  }))}
+                  onChange={(e) => {
+                    const mode = e.target.value as VideoCodecMode;
+                    setPolicy((prev) => ({
+                      ...prev,
+                      videoCodecMode: mode,
+                      h264Enabled: mode === "auto" || mode === "h264",
+                    }));
+                  }}
+                />
+                <Input
+                  label="Playout delay máximo (ms)"
+                  type="number"
+                  min={0}
+                  max={500}
+                  value={policy.playoutDelayMaxMs}
+                  onChange={(e) =>
+                    setPolicy((prev) => ({
+                      ...prev,
+                      playoutDelayMaxMs: Number(e.target.value),
+                    }))
+                  }
+                  error={issueFor("playoutDelayMaxMs")}
+                  hint="0 ms = renderização imediata sem jitter buffer (ideal para desktop remoto)."
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={policy.hardwareEncodeEnabled}
+                    onChange={(e) =>
+                      setPolicy((prev) => ({ ...prev, hardwareEncodeEnabled: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-border"
+                  />
+                  <span>
+                    Usar codificação por hardware (GPU)
+                    <span className="block text-xs text-muted">
+                      Usa NVENC, AMD AMF, Intel QSV, Media Foundation D3D11 ou VideoToolbox quando disponível.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={policy.openH264FallbackEnabled}
+                    onChange={(e) =>
+                      setPolicy((prev) => ({ ...prev, openH264FallbackEnabled: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-border"
+                  />
+                  <span>
+                    Fallback CPU com Cisco OpenH264 quando sem GPU
+                    <span className="block text-xs text-muted">
+                      Se não puder inicializar, cai automaticamente para Dirty-Rect WebP/JPEG.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={policy.natsHardwareVideoEnabled}
+                    onChange={(e) =>
+                      setPolicy((prev) => ({ ...prev, natsHardwareVideoEnabled: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-border"
+                  />
+                  <span>
+                    Ativar vídeo acelerado por hardware também via NATS (WebCodecs)
+                    <span className="block text-xs text-muted">
+                      Reduz banda e CPU mesmo quando a sessão trafega pelo relay NATS.
+                    </span>
+                  </span>
+                </label>
+              </div>
             </div>
           </Card>
 

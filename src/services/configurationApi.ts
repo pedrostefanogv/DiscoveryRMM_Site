@@ -509,9 +509,11 @@ export function getAuditReport(startDate: string, endDate: string) {
 export function parseTicketAttachmentSettings(jsonValue: unknown): TicketAttachmentSettings {
   const defaults: TicketAttachmentSettings = {
     enabled: true,
+    filterMode: "allowlist",
     maxFileSizeBytes: 10485760,
     maxLargeFileSizeBytes: 2147483648,
     allowedContentTypes: ["image/jpeg", "image/png", "image/webp", "application/pdf"],
+    blockedContentTypes: [],
     presignedUploadUrlTtlMinutes: 15,
   };
 
