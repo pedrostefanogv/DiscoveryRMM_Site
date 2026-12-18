@@ -1,4 +1,5 @@
 import { formatBytes as formatBytesCanonical, formatDateTime as formatDateTimeCanonical } from '@/utils/format';
+import { agentsApi } from '@/api/agents';
 import toast from 'react-hot-toast';
 
 export interface InventoryPrinter {
@@ -471,7 +472,6 @@ export async function awaitAgentCommandResult(
   dispatchedAt: Date,
   maxAttempts = 10,
 ): Promise<AgentCommandOutcome> {
-  const { agentsApi } = await import("@/api");
   const startedMs = dispatchedAt.getTime() - 2000;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -522,7 +522,6 @@ export async function awaitAgentCommandById(
   options?: AwaitAgentCommandOptions,
 ): Promise<AgentCommandOutcome> {
   if (!commandId) return { ...PENDING_COMMAND_OUTCOME };
-  const { agentsApi } = await import("@/api");
   const maxAttempts = options?.maxAttempts ?? AGENT_COMMAND_MAX_ATTEMPTS;
   const pollIntervalMs = options?.pollIntervalMs ?? AGENT_COMMAND_POLL_INTERVAL_MS;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {

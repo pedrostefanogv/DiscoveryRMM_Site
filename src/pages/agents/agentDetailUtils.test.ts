@@ -447,7 +447,7 @@ describe("describeAgentCommandOutcome — fallback textual legado", () => {
 /**
  * Helper ÚNICO de polling por commandId (AgentContextMenu/AgentList/AgentDetail).
  */
-vi.mock("@/api", () => ({
+vi.mock("@/api/agents", () => ({
   agentsApi: {
     listCommands: vi.fn(),
   },
@@ -463,7 +463,7 @@ describe("awaitAgentCommandById", () => {
   });
 
   it("polla até o comando com o commandId ficar terminal e classifica pelo contrato", async () => {
-    const { agentsApi } = await import("@/api");
+    const { agentsApi } = await import("@/api/agents");
     const listCommands = vi.mocked(agentsApi.listCommands);
     listCommands
       .mockResolvedValueOnce([command({ id: "cmd-1", status: "Sent", result: null, exitCode: null })])
@@ -484,7 +484,7 @@ describe("awaitAgentCommandById", () => {
   });
 
   it("para no primeiro desfecho terminal (deferred_by_user do contrato)", async () => {
-    const { agentsApi } = await import("@/api");
+    const { agentsApi } = await import("@/api/agents");
     const listCommands = vi.mocked(agentsApi.listCommands);
     listCommands.mockResolvedValue([
       command({
@@ -503,7 +503,7 @@ describe("awaitAgentCommandById", () => {
   });
 
   it("sem commandId (API antiga) não consulta e devolve o desfecho 'enviado'", async () => {
-    const { agentsApi } = await import("@/api");
+    const { agentsApi } = await import("@/api/agents");
     const listCommands = vi.mocked(agentsApi.listCommands);
 
     const outcome = await awaitAgentCommandById("agent-1", null, { pollIntervalMs: 0 });
@@ -514,7 +514,7 @@ describe("awaitAgentCommandById", () => {
   });
 
   it("esgota as tentativas sem resultado e devolve 'Comando enviado' (não inventa)", async () => {
-    const { agentsApi } = await import("@/api");
+    const { agentsApi } = await import("@/api/agents");
     const listCommands = vi.mocked(agentsApi.listCommands);
     listCommands.mockResolvedValue([]);
 
@@ -526,7 +526,7 @@ describe("awaitAgentCommandById", () => {
   });
 
   it("falhas transitórias de rede não abortam o polling", async () => {
-    const { agentsApi } = await import("@/api");
+    const { agentsApi } = await import("@/api/agents");
     const listCommands = vi.mocked(agentsApi.listCommands);
     listCommands
       .mockRejectedValueOnce(new Error("boom"))
