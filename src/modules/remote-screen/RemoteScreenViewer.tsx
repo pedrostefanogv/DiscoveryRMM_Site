@@ -15,12 +15,19 @@ import {
   type RemoteSessionControlEnvelope,
 } from '@/api/remoteSessionControl';
 import { buildSpecialKeyInput } from './specialKeys';
+
+// Pixels por unidade de WheelEvent.deltaMode (DOM_DELTA_*). O browser que usa
+// modo linha/página manda deltas pequenos (1..3) que, crus, quase não movem o
+// scroll remoto. Os fatores são heurística de mercado (a spec não os define).
+const WHEEL_DELTA_UNITS: Record<number, number> = {
+  0: 1, // DOM_DELTA_PIXEL
+  1: 20, // DOM_DELTA_LINE
+  2: 800, // DOM_DELTA_PAGE
+};
 import {
   RtpStallWatchdog,
   buildAgentFpsTitle,
   buildAgentRtpTitle,
-  isCanvasLayerVisible,
-  isVideoLayerVisible,
   resolveActiveFps,
   resolveVideoPath,
   shouldSendVideoReady,
@@ -135,6 +142,9 @@ interface AgentMetrics {
   // Campos NOVOS e OPCIONAIS do caminho RTP/WebRTC (agentes antigos não os
   // enviam) — telemetria do HUD, sempre tratar como possivelmente ausentes.
   rtpBound?: boolean;
+  /** Nº de AMOSTRAS de vídeo entregues ao track RTP (nome novo do agente). */
+  rtpSamples?: number;
+  /** Compat: agentes antigos chamavam a mesma contagem de "rtpPackets". */
   rtpPackets?: number;
   rtpBytes?: number;
   videoSkips?: number;
@@ -256,6 +266,9 @@ export default function RemoteScreenViewer({
   const rtpWatchdogRef = useRef<RtpStallWatchdog | null>(null);
   if (rtpWatchdogRef.current === null) rtpWatchdogRef.current = new RtpStallWatchdog();
   const stallSuspendedRef = useRef(false);
+  // rtpStalledRef: o watchdog JÁ detectou parada do RTP (≥2 s sem crescimento),
+  // mesmo antes de suspender. Usado para o HUD não segurar FPS mentiroso.
+  const rtpStalledRef = useRef(false);
   // Ponte para as ações cruas do .control ({action:'video-suspend'|...}).
   const sendControlActionRef = useRef<(action: string) => boolean>(() => false);
   // Pedido explícito do operador para retomar o vídeo (video-resume).
@@ -552,6 +565,12 @@ export default function RemoteScreenViewer({
     const closeBitmaps = () => {
       for (const bmp of bitmaps) bmp?.close?.();
     };
+    // RTP H.264 ativo: quem manda no canvas é o <video> (paintVideoFrameToCanvas).
+    // Um frame WebP/HVID do data channel não pode sobrescrever o vídeo.
+    if (videoPathRef.current === 'video') {
+      closeBitmaps();
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) {
       closeBitmaps();
@@ -669,20 +688,88 @@ export default function RemoteScreenViewer({
     // Contador alternativo de frames APRESENTADOS, só para navegadores sem
     // getVideoPlaybackQuality (ex.: Safari). Mantém HUD/watchdog honestos.
     let rvfcHandle: number | null = null;
+    let videoPaintTimer: number | null = null;
+
+    // ── VIEWER SEMPRE EM CANVAS ─────────────────────────────────────────────
+    // O canvas é a ÚNICA camada visível. O <video> (track RTP H.264) fica atrás
+    // dele, do mesmo tamanho, só para o browser decodificar o codec nativo; a
+    // cada quadro apresentado (requestVideoFrameCallback) copiamos o vídeo para
+    // o canvas. Antes o <video> era exibido diretamente e, no modo 'fit', só o
+    // canvas recebia o dimensionamento CSS: o vídeo ficava no tamanho natural,
+    // clipado pelo overflow-hidden do container e, quando o canvas também estava
+    // visível, os dois ficavam lado a lado no inline-flex — imagem cortada/
+    // "zoom" com uma faixa do canvas ao lado.
+    const paintVideoFrameToCanvas = () => {
+      // Aba oculta/sessão pausada: o browser já estrangula o decoder; copiar
+      // quadro para o canvas aqui é CPU jogada fora na main thread.
+      if (isPausedRef.current || !activeRef.current) return;
+      const videoEl = videoRef.current;
+      const canvas = canvasRef.current;
+      if (!videoEl || !canvas) return;
+      const vw = videoEl.videoWidth;
+      const vh = videoEl.videoHeight;
+      if (vw <= 0 || vh <= 0) return;
+      const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+      if (!ctx) return;
+      let dimsChanged = false;
+      if (canvas.width !== vw || canvas.height !== vh) {
+        canvas.width = vw;
+        canvas.height = vh;
+        dimsChanged = true;
+      }
+      try {
+        ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      } catch {
+        return;
+      }
+      if (cursorModeRef.current !== 'local') {
+        captureBackgroundSnapshot();
+        drawCursorOverlay();
+      }
+      if (dimsChanged && scaleRef.current === 'fit') applyFitScale();
+    };
+
     const stopVideoFrameCounter = () => {
       const videoEl = videoRef.current as VideoFrameCallbackVideo | null;
       if (rvfcHandle !== null) {
         videoEl?.cancelVideoFrameCallback?.(rvfcHandle);
         rvfcHandle = null;
       }
+      if (videoPaintTimer !== null) {
+        window.clearInterval(videoPaintTimer);
+        videoPaintTimer = null;
+      }
     };
     const startVideoFrameCounter = () => {
       const videoEl = videoRef.current as VideoFrameCallbackVideo | null;
-      if (!videoEl || typeof videoEl.requestVideoFrameCallback !== 'function') return;
+      if (!videoEl) return;
+      if (typeof videoEl.requestVideoFrameCallback !== 'function') {
+        // Safari/antigos: sem rvfc, desenha a ~30 Hz (o drawImage do mesmo
+        // quadro é idempotente e garante que a imagem apareça).
+        //
+        // O CONTADOR, porém, só sobe quando chega quadro novo (currentTime
+        // avançou). Antes ele subia a cada tick mesmo com a imagem parada: o
+        // HUD mostrava ~30 FPS e o watchdog de stall NUNCA detectava o
+        // congelamento nesses navegadores.
+        if (videoPaintTimer !== null) return;
+        let lastCountedTime = -1;
+        videoPaintTimer = window.setInterval(() => {
+          if (cancelled) return;
+          if (videoEl.readyState < 2) return;
+          paintVideoFrameToCanvas();
+          const t = videoEl.currentTime;
+          if (t !== lastCountedTime) {
+            lastCountedTime = t;
+            rtpFallbackFramesRef.current++;
+          }
+        }, 33);
+        return;
+      }
       if (rvfcHandle !== null) return;
       const step = () => {
         if (cancelled) return;
         rtpFallbackFramesRef.current++;
+        paintVideoFrameToCanvas();
         rvfcHandle = videoEl.requestVideoFrameCallback?.(step) ?? null;
       };
       rvfcHandle = videoEl.requestVideoFrameCallback(step);
@@ -767,6 +854,9 @@ export default function RemoteScreenViewer({
         onFrame: (videoFrame) => {
           try {
             if (cancelled || isPausedRef.current || !activeRef.current) return;
+            // Caminho de vídeo RTP ativo: o canvas é desenhado pelo <video>
+            // (paintVideoFrameToCanvas); HVID atrasado não sobrescreve.
+            if (videoPathRef.current === 'video') return;
             const canvas = canvasRef.current;
             const ctx = canvas?.getContext('2d', { alpha: false, desynchronized: true });
             if (!canvas || !ctx) return;
@@ -1386,6 +1476,7 @@ export default function RemoteScreenViewer({
                     rtpTrackPresentRef.current = false;
                     setRtpTrackPresent(false);
                     stallSuspendedRef.current = false;
+                    rtpStalledRef.current = false;
                     videoReadySentRef.current = false;
                     rtpWatchdogRef.current?.reset();
                     lastRtpTotalFrames = 0;
@@ -1669,6 +1760,7 @@ export default function RemoteScreenViewer({
         // Prova positiva de recebimento para o agente (uma vez por track).
         markVideoReady({ totalDecodedFrames, statsFramesDecoded: decodedFromStats }, 'getVideoStats/totalVideoFrames');
         const action = rtpWatchdogRef.current?.sample(decodedFromStats, Date.now()) ?? 'none';
+        rtpStalledRef.current = action !== 'none';
         if (action === 'keyframe') {
           console.warn('[RemoteScreenViewer] RTP sem frames decodificados por ~2s; pedindo keyframe');
           requestKeyframeNow();
@@ -1681,10 +1773,15 @@ export default function RemoteScreenViewer({
         }
       } else if (!hasTrack) {
         rtpWatchdogRef.current?.reset();
+        rtpStalledRef.current = false;
       }
 
       // Frames voltaram a crescer: o track se recuperou (ou o agente ignorou o
       // video-suspend). Limpa o estado para o watchdog poder armar de novo.
+      if (decodedFramesGrew) {
+        // Voltou a chegar quadro: o stall acabou (mesmo antes de suspender).
+        rtpStalledRef.current = false;
+      }
       if (decodedFramesGrew && stallSuspendedRef.current) {
         stallSuspendedRef.current = false;
         rtpWatchdogRef.current?.reset();
@@ -1712,6 +1809,9 @@ export default function RemoteScreenViewer({
         canvasDelta,
         totalDecodedFrames,
         lastFps: lastNonZeroFpsRef.current,
+        // Stall confirmado (o watchdog já pediu keyframe há ≥2 s): não segurar
+        // o último FPS — seria mostrar frames que não estão chegando.
+        rtpStalled: rtpStalledRef.current,
       });
       if (fpsResult.fps > 0) lastNonZeroFpsRef.current = fpsResult.fps;
       setFps((current) => (current === fpsResult.fps ? current : fpsResult.fps));
@@ -1764,6 +1864,7 @@ export default function RemoteScreenViewer({
       rtpTrackPresentRef.current = false;
       setRtpTrackPresent(false);
       stallSuspendedRef.current = false;
+      rtpStalledRef.current = false;
       userWantsVideoRef.current = false;
       lastRtpTotalFrames = 0;
       lastRtpTotalFramesRef.current = 0;
@@ -1801,15 +1902,15 @@ export default function RemoteScreenViewer({
 
     const getFrameCoords = (clientX: number, clientY: number): { x: number; y: number } | null => {
       if (!canvas) return null;
-      const activeVideo = rtpVideoActiveRef.current ? videoRef.current : null;
-      const targetEl: HTMLElement | null = activeVideo && activeVideo.videoWidth > 0 ? activeVideo : canvas;
-      if (!targetEl) return null;
-      const rect = targetEl.getBoundingClientRect();
-      // canvas/video CSS size
+      // Viewer sempre em canvas: mesmo o quadro do <video> RTP é copiado para o
+      // canvas (paintVideoFrameToCanvas), então a geometria/letterbox é SEMPRE
+      // a do canvas (canvas.width/height e o rect do canvas).
+      const rect = canvas.getBoundingClientRect();
+      // canvas CSS size
       const cssW = rect.width;
       const cssH = rect.height;
-      const bmpW = activeVideo && activeVideo.videoWidth > 0 ? activeVideo.videoWidth : canvas.width;
-      const bmpH = activeVideo && activeVideo.videoHeight > 0 ? activeVideo.videoHeight : canvas.height;
+      const bmpW = canvas.width;
+      const bmpH = canvas.height;
       if (cssW <= 0 || cssH <= 0 || bmpW <= 0 || bmpH <= 0) return null;
 
       const ratio = Math.min(cssW / bmpW, cssH / bmpH);
@@ -1842,9 +1943,8 @@ export default function RemoteScreenViewer({
       // fora do canvas, e o scroll/botões parariam de funcionar no remoto.
       if (opts?.requireCoords && hasCoords && !frameCoords) return;
 
-      const activeVideo = rtpVideoActiveRef.current ? videoRef.current : null;
-      const frameW = activeVideo && activeVideo.videoWidth > 0 ? activeVideo.videoWidth : (canvas?.width ?? 1920);
-      const frameH = activeVideo && activeVideo.videoHeight > 0 ? activeVideo.videoHeight : (canvas?.height ?? 1080);
+      const frameW = canvas?.width ?? 1920;
+      const frameH = canvas?.height ?? 1080;
 
       const payload = JSON.stringify({
         type,
@@ -1968,7 +2068,11 @@ export default function RemoteScreenViewer({
     const onWheel = (e: WheelEvent) => {
       if (annotatingRef.current) return;
       e.preventDefault();
-      sendInput('wheel', { deltaX: e.deltaX, deltaY: e.deltaY });
+      // Firefox pode mandar deltaMode≠0 em vez de pixels. O agente injeta o
+      // wheel em pixels; sem normalizar o scroll fica quase imperceptível
+      // (delta 3 vira 3 unidades). DOM_DELTA_LINE=1, DOM_DELTA_PAGE=2.
+      const unit = WHEEL_DELTA_UNITS[e.deltaMode] ?? WHEEL_DELTA_UNITS[0];
+      sendInput('wheel', { deltaX: e.deltaX * unit, deltaY: e.deltaY * unit });
     };
 
     // ── Clipboard local→remoto (front→agent) ──
@@ -2213,7 +2317,10 @@ export default function RemoteScreenViewer({
   // por stall. Reenvia a ação ao agente e deixa a política (histerese) decidir
   // o caminho no próximo tick — voltar a 'video' na força daria tela preta.
   const handleResumeVideo = useCallback(() => {
+    // Retomada explícita: zera o veredito de stall para o HUD/política poderem
+    // dar uma chance nova ao track (o watchdog rearma do zero).
     stallSuspendedRef.current = false;
+    rtpStalledRef.current = false;
     rtpWatchdogRef.current?.reset();
     userWantsVideoRef.current = true;
     if (!sendControlActionRef.current('video-resume')) {
@@ -2487,15 +2594,21 @@ export default function RemoteScreenViewer({
           autoPlay
           muted
           playsInline
-          tabIndex={0}
-          className={`${isVideoLayerVisible(videoPath, rtpTrackPresent) ? 'block' : 'hidden'} ${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
+          aria-hidden="true"
+          tabIndex={-1}
+          // VIEWER SEMPRE EM CANVAS: o <video> é só o decodificador nativo do
+          // track RTP, posicionado ATRÁS do canvas (que é opaco). Fica fora do
+          // fluxo (absolute) para não disputar espaço/escala com o canvas.
+          className={`pointer-events-none absolute left-0 top-0 h-full w-full object-contain ${rtpTrackPresent ? 'block' : 'hidden'} ${scale === 'fit' ? 'max-w-full max-h-full' : ''}`}
         />
         {/* O canvas vem DEPOIS do video no DOM: com o track RTP presente e ainda
             sem quadro decodificado ele fica POR CIMA do video (que já está
             visível por baixo) — nunca mais uma tela congelada sem explicação. */}
         <canvas
           ref={canvasRef}
-          className={`${isCanvasLayerVisible(videoPath) ? 'block' : 'hidden'} ${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
+          // SEMPRE visível: única camada de exibição do viewer (vídeo, HVID e
+          // WebP são todos desenhados aqui, com uma única escala/letterbox).
+          className={`block ${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
           tabIndex={0}
         />
         <AnnotationCanvas

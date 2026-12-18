@@ -138,16 +138,19 @@ export function resolveVideoPath(input: VideoPathInput): VideoPathDecision {
 }
 
 /**
- * O <video> fica visível assim que o track existe (o canvas continua por cima
- * até o primeiro quadro decodificado — o canvas vem depois no DOM).
+ * VIEWER SEMPRE EM CANVAS (2026-12-18): o <video> NÃO é mais camada de exibição.
+ * Ele existe apenas como decodificador nativo do track RTP, absoluto e ATRÁS do
+ * canvas (que é opaco e cobre tudo). Exibir os dois lado a lado no inline-flex
+ * quebrava o layout (overflow-hidden clipando o vídeo em tamanho natural).
+ * Mantida a função para compatibilidade da API de política.
  */
-export function isVideoLayerVisible(path: VideoPath, hasTrack: boolean): boolean {
-  return hasTrack || path === 'video';
+export function isVideoLayerVisible(_path: VideoPath, _hasTrack: boolean): boolean {
+  return false;
 }
 
-/** O canvas só é escondido quando o caminho de vídeo está de fato ativo. */
-export function isCanvasLayerVisible(path: VideoPath): boolean {
-  return path !== 'video';
+/** O canvas é SEMPRE a única camada visível do viewer. */
+export function isCanvasLayerVisible(_path: VideoPath): boolean {
+  return true;
 }
 
 export interface ActiveFpsInput {
@@ -159,6 +162,12 @@ export interface ActiveFpsInput {
   totalDecodedFrames: number;
   /** Último FPS não-zero exibido (para não piscar 0 com frames decodificados). */
   lastFps: number;
+  /**
+   * O watchdog de stall já confirmou que o RTP parou (≥2 s sem crescimento).
+   * Com stall confirmado NÃO seguramos mais o último FPS: exibir um número
+   * de frames que não chegam é mentir para o operador.
+   */
+  rtpStalled?: boolean;
 }
 
 export interface ActiveFpsResult {
@@ -178,9 +187,14 @@ export interface ActiveFpsResult {
  */
 export function resolveActiveFps(input: ActiveFpsInput): ActiveFpsResult {
   const { path, rtpDelta, canvasDelta, totalDecodedFrames, lastFps } = input;
+  const rtpStalled = input.rtpStalled === true;
   if (path === 'video') {
     if (rtpDelta > 0) return { fps: rtpDelta, source: 'rtp' };
-    if (totalDecodedFrames > 0 && lastFps > 0) return { fps: lastFps, source: 'held' };
+    // Segura o último valor só enquanto o stall NÃO foi confirmado (evita
+    // piscar 0 em intervalos curtos sem novo quadro).
+    if (!rtpStalled && totalDecodedFrames > 0 && lastFps > 0) {
+      return { fps: lastFps, source: 'held' };
+    }
     return { fps: 0, source: 'rtp' };
   }
   if (canvasDelta > 0) return { fps: canvasDelta, source: 'canvas' };
@@ -209,6 +223,9 @@ export function buildAgentFpsTitle(m: AgentFpsLike): string {
 /** Campos NOVOS e OPCIONAIS do evento `metrics` (agentes antigos não enviam). */
 export interface AgentRtpMetricsLike {
   rtpBound?: boolean;
+  /** Nº de AMOSTRAS de vídeo entregues ao track RTP (o agente fragmenta em N pacotes). */
+  rtpSamples?: number;
+  /** Compat: agentes antigos chamavam a mesma contagem de "rtpPackets". */
   rtpPackets?: number;
   rtpBytes?: number;
   videoSkips?: number;
@@ -248,7 +265,10 @@ export function shouldSendVideoReady(input: VideoReadyInput): boolean {
 export function buildAgentRtpTitle(m: AgentRtpMetricsLike): string | null {
   const parts: string[] = [];
   if (typeof m.rtpBound === 'boolean') parts.push(m.rtpBound ? 'RTP ligado' : 'RTP desligado');
-  if (typeof m.rtpPackets === 'number') parts.push(`pacotes ${m.rtpPackets}`);
+  // Nome honesto: é contagem de AMOSTRAS (quadros) entregues ao track, não de
+  // pacotes RTP. Mantém leitura de "rtpPackets" para agentes antigos.
+  const samples = typeof m.rtpSamples === 'number' ? m.rtpSamples : m.rtpPackets;
+  if (typeof samples === 'number') parts.push(`amostras ${samples}`);
   if (typeof m.rtpBytes === 'number') parts.push(`bytes ${m.rtpBytes}`);
   if (typeof m.videoIdr === 'number') parts.push(`IDR ${m.videoIdr}`);
   if (typeof m.videoSkips === 'number') parts.push(`skips ${m.videoSkips}`);

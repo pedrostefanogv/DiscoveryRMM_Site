@@ -154,15 +154,28 @@ describe('resolveVideoPath (prioridade com histerese)', () => {
     }).path).toBe('canvas');
   });
 
-  it('mostra o <video> assim que o track existe, com o canvas por cima', () => {
-    // canvas ativo + track presente: video visível, canvas visível (por cima).
-    expect(isVideoLayerVisible('canvas', true)).toBe(true);
+  it('mostra sempre o canvas; o <video> nunca é camada de exibição (viewer em canvas)', () => {
+    // viewer sempre em canvas: canvas visível em QUALQUER caminho…
     expect(isCanvasLayerVisible('canvas')).toBe(true);
-    // só o caminho de vídeo esconde o canvas.
-    expect(isCanvasLayerVisible('video')).toBe(false);
+    expect(isCanvasLayerVisible('video')).toBe(true);
     expect(isCanvasLayerVisible('suspended')).toBe(true);
-    // sem track, o <video> fica escondido (nada a exibir).
+    // …e o <video> nunca é mostrado como camada (é só o decodificador atrás do canvas).
+    expect(isVideoLayerVisible('canvas', true)).toBe(false);
+    expect(isVideoLayerVisible('video', true)).toBe(false);
     expect(isVideoLayerVisible('canvas', false)).toBe(false);
+  });
+});
+
+describe('resolveActiveFps com stall confirmado', () => {
+  it('não segura o último FPS quando o watchdog confirmou a parada do RTP', () => {
+    // Sem stall: segura o último valor (evita piscar 0 em intervalos curtos).
+    expect(resolveActiveFps({
+      path: 'video', rtpDelta: 0, canvasDelta: 0, totalDecodedFrames: 500, lastFps: 30,
+    })).toEqual({ fps: 30, source: 'held' });
+    // Stall confirmado: mostra a verdade (0) em vez de um FPS que não chega.
+    expect(resolveActiveFps({
+      path: 'video', rtpDelta: 0, canvasDelta: 0, totalDecodedFrames: 500, lastFps: 30, rtpStalled: true,
+    })).toEqual({ fps: 0, source: 'rtp' });
   });
 });
 
@@ -234,8 +247,13 @@ describe('métricas do agente no HUD', () => {
   it('trata os campos novos de RTP como opcionais (agente antigo)', () => {
     expect(buildAgentRtpTitle({})).toBeNull();
     expect(buildAgentRtpTitle({ rtpBound: true, rtpPackets: 900, videoFallbackReason: 'sem IDR' }))
-      .toBe('RTP ligado · pacotes 900 · fallback: sem IDR');
+      .toBe('RTP ligado · amostras 900 · fallback: sem IDR');
     expect(buildAgentRtpTitle({ videoDisabled: true, videoProof: 'video_ready' }))
       .toBe('vídeo desabilitado · prova: video_ready');
+  });
+
+  it('prefere rtpSamples (nome novo) e cai em rtpPackets (agente antigo)', () => {
+    expect(buildAgentRtpTitle({ rtpSamples: 42, rtpPackets: 900 })).toBe('amostras 42');
+    expect(buildAgentRtpTitle({ rtpPackets: 900 })).toBe('amostras 900');
   });
 });
