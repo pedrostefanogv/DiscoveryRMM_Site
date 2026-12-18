@@ -504,6 +504,11 @@ export default function RemoteScreenViewer({
       return;
     }
 
+    if (rtpVideoActiveRef.current) {
+      rtpVideoActiveRef.current = false;
+      setRtpVideoActive(false);
+    }
+
     let dimsChanged = false;
     if (!rects || rects.length === 0 || bitmaps.length === 0) {
       // Frame completo — redimensiona somente se as dimensões mudaram (evita
@@ -1215,7 +1220,7 @@ export default function RemoteScreenViewer({
               const peer = new RemoteWebRtcPeer({
                 config: webrtcRef.current,
                 channels: ['media', 'control'],
-                receiveVideo: true,
+                receiveVideo: webrtcRef.current.videoCodecMode !== 'tiles',
                 preferredVideoCodecs:
                   webrtcRef.current.videoCodecMode === 'h264'
                     ? ['video/H264']
@@ -1227,10 +1232,29 @@ export default function RemoteScreenViewer({
                   if (cancelled) return;
                   const videoEl = videoRef.current;
                   if (videoEl) {
+                    let lastDecodedFrames = 0;
+                    const activateIfReady = (fromTimeUpdate: boolean) => {
+                      if (cancelled) return;
+                      if (videoEl.videoWidth <= 0 || videoEl.videoHeight <= 0) return;
+                      const quality = typeof videoEl.getVideoPlaybackQuality === 'function'
+                        ? videoEl.getVideoPlaybackQuality()
+                        : null;
+                      if (quality) {
+                        if (quality.totalVideoFrames <= lastDecodedFrames) return;
+                        lastDecodedFrames = quality.totalVideoFrames;
+                      } else if (fromTimeUpdate) {
+                        return;
+                      }
+                      if (!rtpVideoActiveRef.current) {
+                        rtpVideoActiveRef.current = true;
+                        setRtpVideoActive(true);
+                      }
+                    };
+                    videoEl.onloadeddata = () => activateIfReady(false);
+                    videoEl.onresize = () => activateIfReady(false);
+                    videoEl.ontimeupdate = () => activateIfReady(true);
                     videoEl.srcObject = stream;
                     void videoEl.play().catch(() => {});
-                    rtpVideoActiveRef.current = true;
-                    setRtpVideoActive(true);
                   }
                 },
                 sendSignal: (frame) => {
@@ -1251,7 +1275,12 @@ export default function RemoteScreenViewer({
                       rtpVideoActiveRef.current = false;
                       setRtpVideoActive(false);
                     }
-                    if (videoRef.current) videoRef.current.srcObject = null;
+                    if (videoRef.current) {
+                      videoRef.current.onloadeddata = null;
+                      videoRef.current.onresize = null;
+                      videoRef.current.ontimeupdate = null;
+                      videoRef.current.srcObject = null;
+                    }
                     requestKeyframeNow();
                   } else if (state === 'connected') {
                     requestKeyframeNow();
@@ -1491,6 +1520,13 @@ export default function RemoteScreenViewer({
       }
       webRtcPeerRef.current?.close();
       webRtcPeerRef.current = null;
+      rtpVideoActiveRef.current = false;
+      if (videoRef.current) {
+        videoRef.current.onloadeddata = null;
+        videoRef.current.onresize = null;
+        videoRef.current.ontimeupdate = null;
+        videoRef.current.srcObject = null;
+      }
       webCodecsDecoder?.close();
       webCodecsDecoder = null;
       resetAnnotationHistoryRef.current();
