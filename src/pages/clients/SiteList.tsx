@@ -5,12 +5,13 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useClients } from '@/hooks/useClients';
 import { useAllSites, useDeleteSite, useRestartSite, useShutdownSite, useWakeOnLanSite } from '@/hooks/useSites';
 import { useAgentsBySite } from '@/hooks/useAgents';
-import { Icon, Badge, Button, Card, ConfirmDialog, DataTable, ErrorDisplay, Input, Loading, PageHeader, Select, StatCard } from '@/components/ui';
+import { Icon, Badge, Button, Card, ConfirmDialog, DataTable, ErrorDisplay, Input, Loading, Modal, PageHeader, Select, StatCard } from '@/components/ui';
 import { type Site, type SiteWakeOnLanResponse } from '@/api';
 import { useAuthorization } from '@/auth/authorization';
 import type { Column } from '@/components/ui';
 import toast from 'react-hot-toast';
 import SiteContextMenu, { type SiteContextAction } from '@/components/sites/SiteContextMenu';
+import { NotesPanel } from '@/components/notes/NotesPanel';
 import SiteTransferAgentsModal from '@/components/sites/SiteTransferAgentsModal';
 import SitePowerConfirmationModal, { type SitePowerAction } from '@/components/sites/SitePowerConfirmationModal';
 import SiteWakeOnLanModal from '@/components/sites/SiteWakeOnLanModal';
@@ -31,7 +32,13 @@ type SiteWithClient = Site & {
 
 type SiteStatusFilter = 'active' | 'all' | 'inactive';
 
-export default function SiteList({ embedded = false }: { embedded?: boolean } = {}) {
+interface SiteListProps {
+  embedded?: boolean;
+  /** Quando definido, a lista fica fixa neste cliente e ignora o filtro `?client=` da URL. */
+  clientId?: string;
+}
+
+export default function SiteList({ embedded = false, clientId }: SiteListProps = {}) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { hasAnyPermission } = useAuthorization();
@@ -52,12 +59,17 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
   const [deleteSiteModal, setDeleteSiteModal] = useState<SiteWithClient | null>(null);
   const [editSite, setEditSite] = useState<SiteWithClient | null>(null);
   const [maintenanceModal, setMaintenanceModal] = useState<{ site: SiteWithClient; mode: 'enable' | 'disable' } | null>(null);
+  const [notesSite, setNotesSite] = useState<SiteWithClient | null>(null);
 
   useEffect(() => {
+    // No detalhe do cliente o escopo vem da rota; o `?client=` do hub de sites
+    // não pode trocar a lista para outro cliente.
+    if (clientId) return;
     setFilterClient(searchParams.get('client') ?? '');
-  }, [searchParams]);
+  }, [searchParams, clientId]);
 
   const handleClientFilterChange = (nextClientId: string) => {
+    if (clientId) return;
     setFilterClient(nextClientId);
     const next = new URLSearchParams(searchParams);
     if (nextClientId) next.set('client', nextClientId);
@@ -88,8 +100,9 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
         clientActive: site.clientActive ?? client?.isActive ?? true,
       };
     });
-    return filterClient ? list.filter((site) => site.clientId === filterClient) : list;
-  }, [allSitesQuery.data, clientsById, filterClient]);
+    const scopedClientId = clientId ?? filterClient;
+    return scopedClientId ? list.filter((site) => site.clientId === scopedClientId) : list;
+  }, [allSitesQuery.data, clientsById, filterClient, clientId]);
 
   const filteredSites = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -290,6 +303,9 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
       case 'edit':
         setEditSite(site);
         break;
+      case 'notes':
+        setNotesSite(site);
+        break;
     }
   };
   const onlineCount = (activeSiteAgents ?? []).filter((a) => a.isOnline).length;
@@ -436,7 +452,7 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
               label="Buscar"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Nome do site, cliente ou observação"
+              placeholder={clientId ? 'Nome do site ou observação' : 'Nome do site, cliente ou observação'}
             />
             {search && (
               <button
@@ -449,13 +465,15 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
               </button>
             )}
           </div>
-          <Select
-            label="Cliente"
-            fullWidth={false}
-            value={filterClient}
-            onChange={(event) => handleClientFilterChange(event.target.value)}
-            options={clientOptions}
-          />
+          {!clientId && (
+            <Select
+              label="Cliente"
+              fullWidth={false}
+              value={filterClient}
+              onChange={(event) => handleClientFilterChange(event.target.value)}
+              options={clientOptions}
+            />
+          )}
         </div>
         {embedded && (
           <div className="flex flex-wrap items-center gap-2">{actionButtons}</div>
@@ -480,7 +498,7 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
       <SiteFormModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        clients={clients.data ?? []}
+        {...(clientId ? { clientId } : { clients: clients.data ?? [] })}
       />
 
       {editSite && (
@@ -574,7 +592,17 @@ export default function SiteList({ embedded = false }: { embedded?: boolean } = 
         }
         onClose={() => setMaintenanceModal(null)}
       />
+
+      <Modal
+        open={!!notesSite}
+        onClose={() => setNotesSite(null)}
+        title={notesSite ? `Notas do Site - ${notesSite.name}` : 'Notas do Site'}
+        maxWidth="max-w-3xl"
+      >
+        {notesSite && (
+          <NotesPanel entityType="site" entityId={notesSite.id} title="Notas do Site" />
+        )}
+      </Modal>
     </div>
   );
 }
-

@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -45,6 +46,8 @@ vi.mock('@/hooks/useSites', () => ({
   useSites: () => ({
     data: [{ id: 's1', name: 'Site Matriz', isActive: true, notes: null }],
     isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
   useSetSiteMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -65,6 +68,8 @@ vi.mock('@/hooks/useAgents', () => ({
       },
     ],
     isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
   // Ações em massa da aba Agentes (barra só monta com seleção).
   useRestartAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -78,6 +83,8 @@ vi.mock('@/hooks/useTickets', () => ({
   useTicketsByClient: () => ({
     data: [{ id: 't1', title: 'Chamado Um', priority: 1, category: 'Rede' }],
     isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
 }));
 
@@ -85,6 +92,8 @@ vi.mock('@/hooks/useLogs', () => ({
   useLogs: () => ({
     data: [{ id: 'l1', level: 1, message: 'Log do cliente' }],
     isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
 }));
 
@@ -92,11 +101,13 @@ vi.mock('@/hooks/useSoftwareInventory', () => ({
   useSoftwareInventorySnapshot: () => ({
     data: { totalInstalled: 5, distinctSoftware: 3, distinctAgents: 1 },
     isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
 }));
 
 vi.mock('@/hooks/useDashboardSummary', () => ({
-  useDashboardSummary: () => ({ data: null, isLoading: false }),
+  useDashboardSummary: () => ({ data: null, isLoading: false, isFetching: false, refetch: vi.fn() }),
 }));
 
 vi.mock('@/hooks/useDashboardRealtime', () => ({ useDashboardRealtime: vi.fn() }));
@@ -112,6 +123,31 @@ vi.mock('@/auth/authorization', () => ({
 vi.mock('@/components/notes/NotesPanel', () => ({ NotesPanel: () => null }));
 vi.mock('@/components/entity/ClientFormModal', () => ({ ClientFormModal: () => null }));
 vi.mock('@/components/entity/SiteFormModal', () => ({ SiteFormModal: () => null }));
+// A listagem compartilhada tem cobertura própria; aqui só interessa o vínculo da aba.
+vi.mock('./SiteList', () => ({
+  default: ({ clientId }: { clientId?: string }) => (
+    <div data-testid="client-sites-list" data-client-id={clientId ?? ''} />
+  ),
+}));
+// A aba real é coberta em ScopePoliciesTab.test.tsx; aqui validamos só a integração.
+vi.mock('@/components/automation/ScopePoliciesTab', () => ({
+  ScopePoliciesTab: ({
+    scope,
+    clientId,
+    clientName,
+  }: {
+    scope: string;
+    clientId: string;
+    clientName: string;
+  }) => (
+    <div
+      data-testid="scope-policies-tab"
+      data-scope={scope}
+      data-client-id={clientId}
+      data-client-name={clientName}
+    />
+  ),
+}));
 vi.mock('@/components/entity/CreateDeployTokenModal', () => ({ CreateDeployTokenModal: () => null }));
 vi.mock('@/components/entity/DashboardSummaryCard', () => ({ DashboardSummaryCard: () => null }));
 vi.mock('@/components/notifications/NotificationComposerModal', () => ({ default: () => null }));
@@ -124,21 +160,23 @@ function LocationProbe() {
   return <div data-testid="location">{location.search}</div>;
 }
 
-function renderPage(search = '') {
+function renderPage(search = '', queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
-    <MemoryRouter initialEntries={[`/clients/c1${search}`]}>
-      <Routes>
-        <Route
-          path="/clients/:id"
-          element={
-            <>
-              <ClientDetail />
-              <LocationProbe />
-            </>
-          }
-        />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[`/clients/c1${search}`]}>
+        <Routes>
+          <Route
+            path="/clients/:id"
+            element={
+              <>
+                <ClientDetail />
+                <LocationProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -157,8 +195,25 @@ describe('ClientDetail — abas de recursos', () => {
   it('troca para a aba Sites ao clicar e sai da Info', () => {
     renderPage();
     fireEvent.click(screen.getByRole('tab', { name: /Sites/ }));
-    expect(screen.getByText('Site Matriz')).toBeTruthy();
+    const sitesList = screen.getByTestId('client-sites-list');
+    expect(sitesList.getAttribute('data-client-id')).toBe('c1');
     expect(screen.queryByText('Inventário de software')).toBeNull();
+  });
+
+  it('troca para a aba Políticas e entrega o cliente atual ao componente', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: /Políticas/ }));
+    const policies = screen.getByTestId('scope-policies-tab');
+    expect(policies.getAttribute('data-scope')).toBe('client');
+    expect(policies.getAttribute('data-client-id')).toBe('c1');
+    expect(policies.getAttribute('data-client-name')).toBe('Acme');
+    expect(screen.queryByText('Inventário de software')).toBeNull();
+  });
+
+  it('abre direto na aba Políticas pela querystring', () => {
+    renderPage('?tab=policies');
+    expect(screen.getByTestId('scope-policies-tab')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Políticas/ }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('troca para a aba Agentes ao clicar', () => {
@@ -200,6 +255,17 @@ describe('ClientDetail — abas de recursos', () => {
     const location = screen.getByTestId('location').textContent ?? '';
     expect(location).toContain('window=7d');
     expect(location).toContain('tab=chamados');
+  });
+
+  it('Atualizar do cabeçalho invalida a lista de Sites e as Políticas', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    renderPage('', queryClient);
+
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/ }));
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['automationTasks'] });
   });
 });
 

@@ -150,11 +150,20 @@ const defaultForm: TaskFormState = {
   isActive: true,
 };
 
+export interface TaskFormInitialScope {
+  scopeType: AppApprovalScopeType | string | number;
+  clientId?: string | null;
+  siteId?: string | null;
+  agentId?: string | null;
+}
+
 interface TaskFormModalProps {
   open: boolean;
   editing: AutomationTaskSummary | null;
   editingId: string;
   duplicateSource?: AutomationTaskSummary | AutomationTaskDetail | null;
+  /** Escopo pré-selecionado ao abrir a criação a partir de cliente/site. */
+  initialScope?: TaskFormInitialScope | null;
   onClose: () => void;
   onTransitionToEdit?: (task: AutomationTaskDetail) => void;
 }
@@ -164,6 +173,7 @@ export function TaskFormModal({
   editing,
   editingId,
   duplicateSource,
+  initialScope,
   onClose,
   onTransitionToEdit,
 }: TaskFormModalProps) {
@@ -206,8 +216,10 @@ export function TaskFormModal({
     scriptId: open && form.scriptId ? form.scriptId : undefined,
   });
   const knownTags = useAutomationKnownTags();
-  const clients = useClients();
-  const sites = useSites(scopeClientId);
+  // Inclui inativos para que um escopo pré-selecionado pela tela de cliente/site
+  // continue visível no seletor, em vez de parecer "não selecionado".
+  const clients = useClients(true);
+  const sites = useSites(scopeClientId, true);
   const agents = useAgentsBySite(scopeSiteId);
   const taskDetail = useAutomationTask(editingId);
   const createMutation = useCreateAutomationTask();
@@ -385,8 +397,49 @@ export function TaskFormModal({
 
     setTouchedRef.current(false);
     resetLocalState();
+
+    if (initialScope) {
+      const normalizedScopeType = normalizeScopeType(initialScope.scopeType);
+      if (normalizedScopeType === AppApprovalScopeType.Client) {
+        const targetClientId = initialScope.clientId ?? "";
+        setScopeClientId(targetClientId);
+        setScopeSiteId("");
+        setScopeAgentId("");
+        setForm((prev) => ({
+          ...prev,
+          scopeType: String(normalizedScopeType),
+          scopeId: targetClientId,
+        }));
+      } else if (normalizedScopeType === AppApprovalScopeType.Site) {
+        setScopeClientId(initialScope.clientId ?? "");
+        setScopeSiteId(initialScope.siteId ?? "");
+        setScopeAgentId("");
+        setForm((prev) => ({
+          ...prev,
+          scopeType: String(normalizedScopeType),
+          scopeId: initialScope.siteId ?? "",
+        }));
+      } else if (normalizedScopeType === AppApprovalScopeType.Agent) {
+        setScopeClientId(initialScope.clientId ?? "");
+        setScopeSiteId(initialScope.siteId ?? "");
+        setScopeAgentId(initialScope.agentId ?? "");
+        setForm((prev) => ({
+          ...prev,
+          scopeType: String(normalizedScopeType),
+          scopeId: initialScope.agentId ?? "",
+        }));
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editing?.id, duplicateSource?.id]);
+  }, [
+    open,
+    editing?.id,
+    duplicateSource?.id,
+    initialScope?.scopeType,
+    initialScope?.clientId,
+    initialScope?.siteId,
+    initialScope?.agentId,
+  ]);
 
   // Hidrata detalhes completos quando editando.
   useEffect(() => {
@@ -493,7 +546,7 @@ export function TaskFormModal({
       { value: "", label: "Selecione" },
       ...(Array.isArray(clients.data) ? clients.data : []).map((item) => ({
         value: item.id,
-        label: item.name,
+        label: item.isActive === false ? `${item.name} (inativo)` : item.name,
       })),
     ],
     [clients.data],
@@ -504,7 +557,7 @@ export function TaskFormModal({
       { value: "", label: "Selecione" },
       ...(Array.isArray(sites.data) ? sites.data : []).map((item) => ({
         value: item.id,
-        label: item.name,
+        label: item.isActive === false ? `${item.name} (inativo)` : item.name,
       })),
     ],
     [sites.data],

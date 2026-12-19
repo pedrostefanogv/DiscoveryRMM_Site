@@ -4,6 +4,7 @@ import { Icon } from "@/components/ui";
 
 export type SiteContextAction =
   | "edit"
+  | "notes"
   | "wake-on-lan"
   | "shutdown"
   | "restart"
@@ -31,6 +32,12 @@ export default function SiteContextMenu({
       label: "Editar site",
       icon: <Icon name="edit" className="h-4 w-4" />,
       onClick: () => onAction("edit"),
+    },
+    {
+      key: "notes",
+      label: "Notas do site",
+      icon: <Icon name="sticky_note_2" className="h-4 w-4" />,
+      onClick: () => onAction("notes"),
     },
     {
       key: "power",

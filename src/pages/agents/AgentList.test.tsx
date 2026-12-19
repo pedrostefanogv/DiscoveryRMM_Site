@@ -1118,3 +1118,20 @@ describe('AgentList — abas Ativos/Lixeira e melhorias de filtros', () => {
     expect(screen.getByText('ATIVO-01')).toBeTruthy();
   });
 });
+
+describe('AgentList — cabeçalho', () => {
+  afterEach(() => {
+    permissionFlag.allowed = true;
+    cleanup();
+  });
+
+  it('não oferece a Pré-carga P2P no cabeçalho da listagem', () => {
+    renderPage();
+
+    expect(screen.queryByRole('button', { name: /Pré-carga P2P/i })).toBeNull();
+    expect(screen.queryByText(/Pré-carga P2P/i)).toBeNull();
+    // As demais ações do cabeçalho continuam disponíveis.
+    expect(screen.getByRole('button', { name: /Instalar agente/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Atualizar/i })).toBeTruthy();
+  });
+});

@@ -1,6 +1,7 @@
 import { formatDate } from '@/utils/format';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { SiteCustomFieldsCard } from '@/components/custom-fields/SiteCustomFieldsCard';
 import { useClient } from '@/hooks/useClients';
 import { useSite, useDeleteSite } from '@/hooks/useSites';
@@ -30,6 +31,7 @@ import { SiteFormModal } from '@/components/entity/SiteFormModal';
 import NotificationComposerModal, { type NotificationPayload } from '@/components/notifications/NotificationComposerModal';
 import { TransferBeforeDeleteModal } from '@/components/agents/TransferBeforeDeleteModal';
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
+import { ScopePoliciesTab } from '@/components/automation/ScopePoliciesTab';
 import { isAgentOnlineNow } from '@/utils/agentStatus';
 import { ensureArray } from '@/utils/ensureArray';
 import { AlertScopeType } from '@/api';
@@ -46,9 +48,9 @@ function scrollToSection(id: string) {
  * customizados e é a aba PADRÃO (mesmo desenho do ClientDetail): era o bloco
  * que ficava acima da barra e empurrava as abas para baixo da dobra.
  */
-type SiteTab = 'info' | 'chamados' | 'logs' | 'agentes' | 'arquivos';
+type SiteTab = 'info' | 'chamados' | 'logs' | 'agentes' | 'policies' | 'arquivos';
 
-const SITE_TAB_IDS: SiteTab[] = ['info', 'chamados', 'logs', 'agentes', 'arquivos'];
+const SITE_TAB_IDS: SiteTab[] = ['info', 'chamados', 'logs', 'agentes', 'policies', 'arquivos'];
 
 
 export default function SiteDetail() {
@@ -90,6 +92,8 @@ export default function SiteDetail() {
   const now = useNowTick(5_000);
   const sendScopeNotification = useSendScopeNotification();
   const { hasAnyPermission } = useAuthorization();
+  const queryClient = useQueryClient();
+  const isFetchingAutomation = useIsFetching({ queryKey: ['automationTasks'] }) > 0;
   const canManageMaintenance = hasAnyPermission(['Agents.Edit', 'agents.*', 'admin.*']);
   // Enviar notificação é uma ação de execução no endpoint (Agents.Execute).
   const canNotifyAgents = hasAnyPermission(['Agents.Execute', 'Agents.Edit', 'agents.*', 'admin.*']);
@@ -111,6 +115,7 @@ export default function SiteDetail() {
       { id: 'chamados', label: 'Chamados', icon: 'confirmation_number', badge: ticketsArray.length },
       { id: 'logs', label: 'Logs', icon: 'article', badge: logsArray.length },
       { id: 'agentes', label: 'Agentes', icon: 'desktop_windows', badge: agentsArray.length },
+      { id: 'policies', label: 'Políticas', icon: 'verified_user' },
       { id: 'arquivos', label: 'Arquivos', icon: 'folder' },
     ],
     [ticketsArray.length, logsArray.length, agentsArray.length],
@@ -254,7 +259,8 @@ export default function SiteDetail() {
     tickets.isFetching ||
     logs.isFetching ||
     softwareSnapshot.isFetching ||
-    dashboard.isFetching;
+    dashboard.isFetching ||
+    isFetchingAutomation;
   const handleRefreshAll = () => {
     void client.refetch();
     void site.refetch();
@@ -263,6 +269,7 @@ export default function SiteDetail() {
     void logs.refetch();
     void softwareSnapshot.refetch();
     void dashboard.refetch();
+    void queryClient.invalidateQueries({ queryKey: ['automationTasks'] });
   };
 
   const handleDelete = () => {
@@ -621,6 +628,17 @@ export default function SiteDetail() {
               </>
             )}
           </Card>
+        )}
+
+        {activeTab === 'policies' && (
+          <ScopePoliciesTab
+            key={`site:${currentSite.id}:policies`}
+            scope="site"
+            clientId={currentClient.id}
+            clientName={currentClient.name}
+            siteId={currentSite.id}
+            siteName={currentSite.name}
+          />
         )}
 
         {activeTab === 'arquivos' && (

@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -66,6 +67,8 @@ vi.mock('@/hooks/useAgents', () => ({
       },
     ],
     isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
   // Ações em massa da aba Agentes (barra só monta com seleção).
   useRestartAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -79,6 +82,8 @@ vi.mock('@/hooks/useTickets', () => ({
   useTicketsBySite: () => ({
     data: [{ id: 't1', title: 'Chamado Um', priority: 1, category: 'Rede' }],
     isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
 }));
 
@@ -86,6 +91,8 @@ vi.mock('@/hooks/useLogs', () => ({
   useLogs: () => ({
     data: [{ id: 'l1', level: 1, message: 'Log do site' }],
     isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
 }));
 
@@ -93,11 +100,13 @@ vi.mock('@/hooks/useSoftwareInventory', () => ({
   useSoftwareInventorySnapshot: () => ({
     data: { totalInstalled: 5, distinctSoftware: 3, distinctAgents: 1 },
     isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
 }));
 
 vi.mock('@/hooks/useDashboardSummary', () => ({
-  useDashboardSummary: () => ({ data: null, isLoading: false }),
+  useDashboardSummary: () => ({ data: null, isLoading: false, isFetching: false, refetch: vi.fn() }),
 }));
 
 vi.mock('@/hooks/useDashboardRealtime', () => ({ useDashboardRealtime: vi.fn() }));
@@ -112,19 +121,46 @@ vi.mock('@/auth/authorization', () => ({
 
 vi.mock('@/components/notes/NotesPanel', () => ({ NotesPanel: () => null }));
 vi.mock('@/components/entity/SiteFormModal', () => ({ SiteFormModal: () => null }));
+// A aba real é coberta em ScopePoliciesTab.test.tsx; aqui validamos só a integração.
+vi.mock('@/components/automation/ScopePoliciesTab', () => ({
+  ScopePoliciesTab: ({
+    scope,
+    clientId,
+    siteId,
+    clientName,
+    siteName,
+  }: {
+    scope: string;
+    clientId: string;
+    siteId?: string;
+    clientName: string;
+    siteName?: string;
+  }) => (
+    <div
+      data-testid="scope-policies-tab"
+      data-scope={scope}
+      data-client-id={clientId}
+      data-site-id={siteId}
+      data-client-name={clientName}
+      data-site-name={siteName}
+    />
+  ),
+}));
 vi.mock('@/components/entity/DashboardSummaryCard', () => ({ DashboardSummaryCard: () => null }));
 vi.mock('@/components/notifications/NotificationComposerModal', () => ({ default: () => null }));
 vi.mock('@/components/agents/TransferBeforeDeleteModal', () => ({ TransferBeforeDeleteModal: () => null }));
 
 import SiteDetail from './SiteDetail';
 
-function renderPage(search = '') {
+function renderPage(search = '', queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
-    <MemoryRouter initialEntries={[`/clients/c1/sites/s1${search}`]}>
-      <Routes>
-        <Route path="/clients/:id/sites/:siteId" element={<SiteDetail />} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[`/clients/c1/sites/s1${search}`]}>
+        <Routes>
+          <Route path="/clients/:id/sites/:siteId" element={<SiteDetail />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -154,6 +190,24 @@ describe('SiteDetail — abas de recursos', () => {
     expect(screen.queryByText('Chamado Um')).toBeNull();
   });
 
+  it('troca para a aba Políticas e entrega cliente e site atuais', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: /Políticas/ }));
+    const policies = screen.getByTestId('scope-policies-tab');
+    expect(policies.getAttribute('data-scope')).toBe('site');
+    expect(policies.getAttribute('data-client-id')).toBe('c1');
+    expect(policies.getAttribute('data-site-id')).toBe('s1');
+    expect(policies.getAttribute('data-client-name')).toBe('Acme');
+    expect(policies.getAttribute('data-site-name')).toBe('Site Matriz');
+    expect(screen.queryByText('Inventário de software')).toBeNull();
+  });
+
+  it('abre direto na aba Políticas pela querystring', () => {
+    renderPage('?tab=policies');
+    expect(screen.getByTestId('scope-policies-tab')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Políticas/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('abre direto na aba de logs pela querystring', () => {
     renderPage('?tab=logs');
     expect(screen.getByText('Log do site')).toBeTruthy();
@@ -170,6 +224,16 @@ describe('SiteDetail — abas de recursos', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: /Logs/ }));
     expect(screen.getByText('Log do site')).toBeTruthy();
+  });
+
+  it('Atualizar do cabeçalho invalida as Políticas do site', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    renderPage('', queryClient);
+
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/ }));
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['automationTasks'] });
   });
 });
 

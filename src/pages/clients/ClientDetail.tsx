@@ -1,6 +1,7 @@
 import { formatDate } from '@/utils/format';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { ClientCustomFieldsCard } from '@/components/custom-fields/ClientCustomFieldsCard';
 import { useClient, useDeleteClient } from '@/hooks/useClients';
 import { useSites } from '@/hooks/useSites';
@@ -13,11 +14,10 @@ import { useNowTick } from '@/hooks/useNowTick';
 import { useSoftwareInventorySnapshot } from '@/hooks/useSoftwareInventory';
 import { useSendScopeNotification } from '@/hooks/useAgentAlerts';
 import { useAuthorization } from '@/auth/authorization';
-import { Icon, Button, Card, CardHeader, Badge, Loading, ErrorDisplay, Modal, StatCard, PageHeader, ConfirmDialog, EmptyState } from '@/components/ui';
+import { Icon, Button, Card, CardHeader, Badge, Loading, ErrorDisplay, StatCard, PageHeader, ConfirmDialog, EmptyState } from '@/components/ui';
 import { NotesPanel } from '@/components/notes/NotesPanel';
 import { ScopedFilesTab } from '@/components/files/ScopedFilesTab';
 import { ClientFormModal } from '@/components/entity/ClientFormModal';
-import { SiteFormModal } from '@/components/entity/SiteFormModal';
 import { AgentCollectionView } from '@/components/agents/AgentCollectionView';
 import { AgentContextMenu } from '@/components/agents/AgentContextMenu';
 import { AgentBulkActionsBar } from '@/components/agents/AgentBulkActionsBar';
@@ -32,11 +32,13 @@ import NotificationComposerModal, { type NotificationPayload } from '@/component
 import { isAgentOnlineNow } from '@/utils/agentStatus';
 import { TransferBeforeDeleteModal } from '@/components/agents/TransferBeforeDeleteModal';
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
+import { ScopePoliciesTab } from '@/components/automation/ScopePoliciesTab';
 import { ensureArray } from '@/utils/ensureArray';
 import { AlertScopeType } from '@/api';
 import type { Site, Agent, Ticket, LogEntry } from '@/api';
 import type { DashboardWindow } from '@/api/dashboard';
 import toast from 'react-hot-toast';
+import SiteList from './SiteList';
 
 function scrollToSection(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -48,9 +50,9 @@ function scrollToSection(id: string) {
  * empurrava as abas para baixo da dobra. ?tab=sites/chamados/logs/agentes
  * continua funcionando como deep link.
  */
-type ClientTab = 'info' | 'sites' | 'chamados' | 'logs' | 'agentes' | 'arquivos';
+type ClientTab = 'info' | 'sites' | 'chamados' | 'logs' | 'agentes' | 'policies' | 'arquivos';
 
-const CLIENT_TAB_IDS: ClientTab[] = ['info', 'sites', 'chamados', 'logs', 'agentes', 'arquivos'];
+const CLIENT_TAB_IDS: ClientTab[] = ['info', 'sites', 'chamados', 'logs', 'agentes', 'policies', 'arquivos'];
 
 
 export default function ClientDetail() {
@@ -61,10 +63,8 @@ export default function ClientDetail() {
     normalizeDashboardWindow(searchParams.get('window')),
   );
 
-  const [siteModalOpen, setSiteModalOpen] = useState(false);
   const [editClientOpen, setEditClientOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [notesSite, setNotesSite] = useState<Site | null>(null);
   const [deployModalOpen, setDeployModalOpen] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
@@ -80,7 +80,7 @@ export default function ClientDetail() {
   const pendingScrollRef = useRef<string | null>(null);
 
   const client = useClient(id!);
-  const sites = useSites(id!);
+  const sites = useSites(id!, true);
   const agents = useAgentsByClient(id!);
   const tickets = useTicketsByClient(id!);
   const logs = useLogs({ clientId: id, limit: 8 });
@@ -89,6 +89,8 @@ export default function ClientDetail() {
   const deleteClient = useDeleteClient();
   const sendScopeNotification = useSendScopeNotification();
   const { hasAnyPermission } = useAuthorization();
+  const queryClient = useQueryClient();
+  const isFetchingAutomation = useIsFetching({ queryKey: ['automationTasks'] }) > 0;
   const canManageMaintenance = hasAnyPermission(['Agents.Edit', 'agents.*', 'admin.*']);
   // Enviar notificação é uma ação de execução no endpoint (Agents.Execute).
   const canNotifyAgents = hasAnyPermission(['Agents.Execute', 'Agents.Edit', 'agents.*', 'admin.*']);
@@ -125,17 +127,6 @@ export default function ClientDetail() {
     scrollToSection(sectionId);
   }, [activeTab]);
 
-  const siteAgentStats = useMemo(() => {
-    const map = new Map<string, { total: number; online: number }>();
-    for (const agent of agentsArray) {
-      const entry = map.get(agent.siteId) ?? { total: 0, online: 0 };
-      entry.total += 1;
-      if (isAgentOnlineNow(agent, now)) entry.online += 1;
-      map.set(agent.siteId, entry);
-    }
-    return map;
-  }, [agentsArray, now]);
-
   const clientTabs = useMemo<DetailTab<ClientTab>[]>(
     () => [
       { id: 'info', label: 'Info', icon: 'info' },
@@ -143,6 +134,7 @@ export default function ClientDetail() {
       { id: 'chamados', label: 'Chamados', icon: 'confirmation_number', badge: ticketsArray.length },
       { id: 'logs', label: 'Logs', icon: 'article', badge: logsArray.length },
       { id: 'agentes', label: 'Agentes', icon: 'desktop_windows', badge: agentsArray.length },
+      { id: 'policies', label: 'Políticas', icon: 'verified_user' },
       { id: 'arquivos', label: 'Arquivos', icon: 'folder' },
     ],
     [sitesArray.length, ticketsArray.length, logsArray.length, agentsArray.length],
@@ -311,10 +303,14 @@ export default function ClientDetail() {
     tickets.isFetching ||
     logs.isFetching ||
     softwareSnapshot.isFetching ||
-    clientDashboard.isFetching;
+    clientDashboard.isFetching ||
+    isFetchingAutomation;
   const handleRefreshAll = () => {
     void client.refetch();
-    void sites.refetch();
+    // A tabela de Sites usa a query global ['sites','all'] (SiteList); invalidar
+    // o prefixo atualiza tanto ela quanto o resumo/badge desta página.
+    void queryClient.invalidateQueries({ queryKey: ['sites'] });
+    void queryClient.invalidateQueries({ queryKey: ['automationTasks'] });
     void agents.refetch();
     void tickets.refetch();
     void logs.refetch();
@@ -529,65 +525,16 @@ export default function ClientDetail() {
         )}
 
         {activeTab === 'sites' && (
-          <Card>
-            <CardHeader
-              title="Sites"
-              subtitle={`${totalSites} total · ${activeSites} ativo(s)`}
-              action={
-                <Button size="sm" variant="primary" onClick={() => setSiteModalOpen(true)} aria-label="Cadastrar site">
-                  <Icon name="add" className="h-4 w-4" /> Novo site
-                </Button>
-              }
-            />
-            <div className="space-y-2">
-              {sitesArray.map((site) => {
-                const stats = siteAgentStats.get(site.id);
-                return (
-                  <div
-                    key={site.id}
-                    className="flex items-center gap-2 rounded-lg bg-surface-light px-3 py-2 transition-colors hover:bg-surface-hover"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/clients/${c.id}/sites/${site.id}`)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded-md"
-                      aria-label={`Abrir dashboard do site ${site.name}`}
-                    >
-                      <Icon name="apartment" className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-foreground">{site.name}</span>
-                        <span className="block truncate text-xs text-muted">
-                          {stats && stats.total > 0
-                            ? `${stats.online}/${stats.total} agentes online`
-                            : site.notes || 'Nenhum agente'}
-                        </span>
-                      </span>
-                    </button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setNotesSite(site)}
-                      aria-label={`Notas do site ${site.name}`}
-                      title="Notas do site"
-                    >
-                      <Icon name="sticky_note_2" className="h-4 w-4" />
-                    </Button>
-                    <Badge color={site.isActive ? 'success' : 'slate'}>{site.isActive ? 'Ativo' : 'Inativo'}</Badge>
-                  </div>
-                );
-              })}
-              {sites.isLoading && <p className="text-sm text-muted">Carregando...</p>}
-              {totalSites === 0 && !sites.isLoading && (
-                <EmptyState
-                  icon="apartment"
-                  title="Nenhum site cadastrado"
-                  description="Cadastre um site para organizar os agentes deste cliente."
-                  action={{ label: 'Cadastrar site', onClick: () => setSiteModalOpen(true) }}
-                  className="py-8"
-                />
-              )}
-            </div>
-          </Card>
+          <SiteList key={c.id} embedded clientId={c.id} />
+        )}
+
+        {activeTab === 'policies' && (
+          <ScopePoliciesTab
+            key={`client:${c.id}:policies`}
+            scope="client"
+            clientId={c.id}
+            clientName={c.name}
+          />
         )}
 
         {activeTab === 'chamados' && (
@@ -678,12 +625,6 @@ export default function ClientDetail() {
         )}
       </div>
 
-      <SiteFormModal
-        open={siteModalOpen}
-        onClose={() => setSiteModalOpen(false)}
-        clientId={c.id}
-      />
-
       <ClientFormModal
         open={editClientOpen}
         onClose={() => setEditClientOpen(false)}
@@ -704,17 +645,6 @@ export default function ClientDetail() {
         onClose={() => setDeleteOpen(false)}
         isLoading={deleteClient.isPending}
       />
-
-      <Modal
-        open={!!notesSite}
-        onClose={() => setNotesSite(null)}
-        title={notesSite ? `Notas do Site - ${notesSite.name}` : 'Notas do Site'}
-        maxWidth="max-w-3xl"
-      >
-        {notesSite && (
-          <NotesPanel entityType="site" entityId={notesSite.id} title="Notas do Site" />
-        )}
-      </Modal>
 
       <CreateDeployTokenModal
         open={deployModalOpen}

@@ -1,6 +1,5 @@
 import { Fragment, useState, useMemo, useEffect, useLayoutEffect, useRef, useDeferredValue, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { P2pPreloadModal } from '@/components/p2p/P2pPreloadModal';
 
 import { useQueries } from '@tanstack/react-query';
 import { useAgentLabelUsage, useAgentIdsByLabel, useAgentLabelsByAgentIds } from '@/hooks/useAgentLabels';
@@ -192,14 +191,6 @@ export default function AgentList() {
   const installApprovedWindowsUpdates = useInstallApprovedWindowsUpdates();
   const canApprovePatches = hasAnyPermission(['Patches.Edit', 'patches.*', 'admin.*']);
   const canExecutePatches = hasAnyPermission(['Patches.Execute', 'patches.*', 'admin.*']);
-  const canExecuteAutomation = hasAnyPermission([
-    'Automation.Execute',
-    'automation.execute',
-    'Automation.Edit',
-    'automation.*',
-    'admin.*',
-  ]);
-  const [preloadModalOpen, setPreloadModalOpen] = useState(false);
 
   const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
   const deferredSearch = useDeferredValue(search);
@@ -1342,16 +1333,6 @@ export default function AgentList() {
     <div className="space-y-6">
       {/* Header */}
       <PageHeader title="Agentes" description="Gerenciamento de dispositivos monitorados">
-        {canExecuteAutomation && (
-          <Button
-            variant="secondary"
-            onClick={() => setPreloadModalOpen(true)}
-            title="Pré-carregar instaladores via P2P antes de criar/executar políticas"
-          >
-            <Icon name="download" className="h-4 w-4" />
-            Pré-carga P2P
-          </Button>
-        )}
         <Button
           variant="secondary"
           onClick={handleRefreshAll}
@@ -1374,22 +1355,6 @@ export default function AgentList() {
           Instalar agente
         </Button>
       </PageHeader>
-
-      {canExecuteAutomation && (
-        <P2pPreloadModal
-          open={preloadModalOpen}
-          onClose={() => setPreloadModalOpen(false)}
-          target={{
-            mode: 'scope',
-            defaultClientId: filterClient || undefined,
-            defaultSiteId: filterSite || undefined,
-          }}
-          onCreatePolicy={() => {
-            setPreloadModalOpen(false);
-            navigate('/automation/tasks');
-          }}
-        />
-      )}
 
       {/* StatCards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
