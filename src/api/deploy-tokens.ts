@@ -14,7 +14,13 @@ import type {
   DeployInstallerPayload,
   DeployInstallerType,
   DeployInstallerTypeInput,
+  DeployScriptChannel,
+  DeployScriptLimits,
+  DeployScriptNumericLimit,
+  DeployScriptSettings,
   DeployToken,
+  DeployTokenDeliveryRequest,
+  DeployTokenDeliveryResponse,
   ListDeployTokensParams,
   PrebuildAgentRequest,
 } from "./types";
@@ -59,12 +65,156 @@ function packageFallbackFileName(artifact: string | null | undefined): string {
   return trimmed ? trimmed : "discovery-package.bin";
 }
 
+/** Limite defensivo para a pasta de instalação (a API não envia este limite). */
+export const DEPLOY_INSTALL_DIR_MAX_LENGTH = 260;
+
+export const DEFAULT_DEPLOY_SCRIPT_SETTINGS: DeployScriptSettings = {
+  channel: "online",
+  installDir: "",
+  downloadTimeoutSec: 600,
+  installTimeoutSec: 1800,
+  retryCount: 3,
+  retryIntervalSec: 10,
+  verboseLog: false,
+};
+
+/** Usados apenas se a resposta não trouxer limites (compatibilidade defensiva). */
+const FALLBACK_DEPLOY_SCRIPT_LIMITS: DeployScriptLimits = {
+  channel: { values: ["online", "offline"] },
+  downloadTimeoutSec: { min: 30, max: 3600 },
+  installTimeoutSec: { min: 60, max: 7200 },
+  retryCount: { min: 0, max: 20 },
+  retryIntervalSec: { min: 1, max: 300 },
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asFiniteNumber(value: unknown, fallback: number): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
+}
+
+function asString(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function normalizeNumericLimit(
+  raw: unknown,
+  fallback: DeployScriptNumericLimit,
+): DeployScriptNumericLimit {
+  const record = asRecord(raw);
+  if (!record) return fallback;
+  const min = asFiniteNumber(record.min, fallback.min);
+  const max = asFiniteNumber(record.max, fallback.max);
+  return min <= max ? { min, max } : fallback;
+}
+
+function normalizeChannelValues(raw: unknown): DeployScriptChannel[] {
+  const record = asRecord(raw);
+  const values = Array.isArray(raw)
+    ? raw
+    : record && Array.isArray(record.values)
+      ? record.values
+      : null;
+  const channels = (values ?? []).filter(
+    (value): value is DeployScriptChannel => value === "online" || value === "offline",
+  );
+  return channels.length > 0
+    ? Array.from(new Set(channels))
+    : FALLBACK_DEPLOY_SCRIPT_LIMITS.channel.values;
+}
+
+export function normalizeDeployScriptSettings(raw: unknown): DeployScriptSettings {
+  const record = asRecord(raw) ?? {};
+  return {
+    channel: record.channel === "offline" ? "offline" : "online",
+    installDir: asString(record.installDir, DEFAULT_DEPLOY_SCRIPT_SETTINGS.installDir),
+    downloadTimeoutSec: asFiniteNumber(
+      record.downloadTimeoutSec,
+      DEFAULT_DEPLOY_SCRIPT_SETTINGS.downloadTimeoutSec,
+    ),
+    installTimeoutSec: asFiniteNumber(
+      record.installTimeoutSec,
+      DEFAULT_DEPLOY_SCRIPT_SETTINGS.installTimeoutSec,
+    ),
+    retryCount: asFiniteNumber(record.retryCount, DEFAULT_DEPLOY_SCRIPT_SETTINGS.retryCount),
+    retryIntervalSec: asFiniteNumber(
+      record.retryIntervalSec,
+      DEFAULT_DEPLOY_SCRIPT_SETTINGS.retryIntervalSec,
+    ),
+    verboseLog:
+      typeof record.verboseLog === "boolean"
+        ? record.verboseLog
+        : DEFAULT_DEPLOY_SCRIPT_SETTINGS.verboseLog,
+  };
+}
+
+export function normalizeDeployScriptLimits(raw: unknown): DeployScriptLimits {
+  const record = asRecord(raw) ?? {};
+  return {
+    channel: { values: normalizeChannelValues(record.channel) },
+    downloadTimeoutSec: normalizeNumericLimit(
+      record.downloadTimeoutSec,
+      FALLBACK_DEPLOY_SCRIPT_LIMITS.downloadTimeoutSec,
+    ),
+    installTimeoutSec: normalizeNumericLimit(
+      record.installTimeoutSec,
+      FALLBACK_DEPLOY_SCRIPT_LIMITS.installTimeoutSec,
+    ),
+    retryCount: normalizeNumericLimit(record.retryCount, FALLBACK_DEPLOY_SCRIPT_LIMITS.retryCount),
+    retryIntervalSec: normalizeNumericLimit(
+      record.retryIntervalSec,
+      FALLBACK_DEPLOY_SCRIPT_LIMITS.retryIntervalSec,
+    ),
+  };
+}
+
+/** Normaliza a resposta de delivery (limites/defaults sempre presentes). */
+export function normalizeDeployTokenDelivery(raw: unknown): DeployTokenDeliveryResponse {
+  const record = asRecord(raw) ?? {};
+  return {
+    tokenId: asString(record.tokenId, ""),
+    serverUrl: asString(record.serverUrl, ""),
+    instanceId: asString(record.instanceId, ""),
+    enrollmentCode: asString(record.enrollmentCode, ""),
+    fileContent: asString(record.fileContent, ""),
+    fileName: asString(record.fileName, "discovery-agent.dagent"),
+    deepLink: asString(record.deepLink, ""),
+    installCommand: asString(record.installCommand, ""),
+    scriptContent: asString(record.scriptContent, ""),
+    scriptSha256: asString(record.scriptSha256, ""),
+    defaults: normalizeDeployScriptSettings(record.defaults),
+    limits: normalizeDeployScriptLimits(record.limits),
+  };
+}
+
 export const deployTokensApi = {
   list: (params: ListDeployTokensParams = {}) =>
     api.get<DeployToken[]>(BASE, params as Record<string, unknown>),
 
   create: (data: CreateDeployTokenRequest) =>
     api.post<DeployToken>(BASE, data),
+
+  /**
+   * Entrega o convite completo (comando, .dagent, link, script) e respectivos
+   * padrões/limites. Autenticada; exige o rawToken (só existe na criação).
+   * Reenviar com settings alteradas NÃO gera outro token.
+   */
+  deliver: async (
+    id: string,
+    data: DeployTokenDeliveryRequest,
+  ): Promise<DeployTokenDeliveryResponse> => {
+    const response = await api.post<unknown>(`${BASE}/${id}/delivery`, data);
+    return normalizeDeployTokenDelivery(response);
+  },
 
   createAndDownload: async (
     data: CreateDeployTokenAndDownloadRequest,

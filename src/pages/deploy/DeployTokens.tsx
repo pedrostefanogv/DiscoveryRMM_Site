@@ -1,7 +1,7 @@
 import { formatDateTime } from '@/utils/format';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   Badge,
   Button,
@@ -20,8 +20,9 @@ import {
 } from '@/components/ui';
 import { DetailTabs, type DetailTab } from '@/components/entity/DetailTabs';
 import {
-  useCreateDeployTokenAndDownload,
+  useCreateDeployToken,
   useDeployTokens,
+  useDeliverDeployToken,
   useDownloadDeployInstaller,
   useRevokeDeployToken,
 } from '@/hooks/useDeployTokens';
@@ -31,17 +32,48 @@ import { useNowTick } from '@/hooks/useNowTick';
 import { agentUpdatesApi, ApiError, deployTokensApi } from '@/api';
 import { genericInstallerUrl } from '@/api/deploy-tokens';
 import type {
-  CreateDeployTokenAndDownloadRequest,
+  CreateDeployTokenRequest,
   DeployInstallerType,
+  DeployScriptLimits,
+  DeployScriptSettings,
   DeployToken,
+  DeployTokenDeliveryResponse,
 } from '@/api';
-import { CreateDeployTokenModal } from '@/components/entity/CreateDeployTokenModal';
 import toast from 'react-hot-toast';
+import { DeployInvitePanel } from './DeployInvitePanel';
+import { describeDeployCreateError, describeDeployDeliveryError } from './deployInvite';
 
 interface DeployTokenFormState {
   description: string | null;
   expiresInHours: number | null;
   multiUse: boolean | null;
+}
+
+/**
+ * O reset() do useMutation apenas remove o observer; nao apaga a Mutation do
+ * MutationCache (e ela pode reter variables/data com o rawToken por minutos).
+ * Remove somente entradas com forma de entrega/baixada de deploy token.
+ */
+function discardSensitiveDeployMutations(queryClient: QueryClient) {
+  const cache = queryClient.getMutationCache();
+  for (const mutation of cache.getAll()) {
+    const variables = mutation.state.variables as Record<string, unknown> | undefined;
+    const data = mutation.state.data as Record<string, unknown> | undefined;
+    const hasSecret =
+      Boolean(variables && ('rawToken' in variables || 'tokenId' in variables)) ||
+      Boolean(data && ('rawToken' in data || 'enrollmentCode' in data));
+    if (hasSecret) cache.remove(mutation);
+  }
+}
+
+interface ActiveInvite {
+  token: DeployToken;
+  multiUse: boolean;
+  delivery: DeployTokenDeliveryResponse | null;
+  defaults: DeployScriptSettings | null;
+  limits: DeployScriptLimits | null;
+  appliedSettings: DeployScriptSettings | null;
+  error: string | null;
 }
 
 type DeployTab = 'create' | 'manage';
@@ -60,25 +92,6 @@ const CREATION_PRESETS: Array<{
   { id: 'single-2h', label: 'Uso único (2h)', hint: '1 máquina · curto prazo', expiresInHours: 2, multiUse: false },
   { id: 'standard-24h', label: 'Onboarding padrão (24h)', hint: '1 máquina · 24 horas', expiresInHours: 24, multiUse: false },
   { id: 'batch-7d', label: 'Implantação em lote (7d)', hint: 'Multiuso · 7 dias', expiresInHours: 168, multiUse: true },
-];
-
-const INSTALLER_OPTIONS: Array<{
-  value: DeployInstallerType;
-  title: string;
-  badge?: string;
-  description: string;
-}> = [
-  {
-    value: 'online',
-    title: 'Instalador mínimo (.exe)',
-    badge: 'Recomendado',
-    description: '~2 MB — baixa os pacotes durante a instalação (requer internet).',
-  },
-  {
-    value: 'offline',
-    title: 'Pacote offline completo (.exe)',
-    description: '~150 MB — inclui todos os binários para ambientes sem internet.',
-  },
 ];
 
 function triggerInstallerDownload(fileName: string, blob: Blob) {
@@ -200,7 +213,9 @@ function matchesPeriod(createdAt: string, period: TokenPeriodFilter, nowMs: numb
 
 export default function DeployTokens() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const createAndDownload = useCreateDeployTokenAndDownload();
+  const queryClient = useQueryClient();
+  const createToken = useCreateDeployToken();
+  const deliverToken = useDeliverDeployToken();
   const revokeToken = useRevokeDeployToken();
   const [revokeTarget, setRevokeTarget] = useState<{ token: DeployToken; message: string } | null>(null);
   const downloadInstaller = useDownloadDeployInstaller();
@@ -225,7 +240,7 @@ export default function DeployTokens() {
   // operador informe o valor original (única fonte confiável do segredo).
   const [downloadPrompt, setDownloadPrompt] = useState<DeployToken | null>(null);
   const [downloadPromptValue, setDownloadPromptValue] = useState('');
-  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [invite, setInvite] = useState<ActiveInvite | null>(null);
 
   const [tokenSearch, setTokenSearch] = useState('');
   const deferredTokenSearch = useDeferredValue(tokenSearch);
@@ -252,6 +267,9 @@ export default function DeployTokens() {
     [sites.data],
   );
   const nowMs = useNowTick(60_000);
+
+  // Navegar para fora tambem descarta o segredo que estiver no cache de mutations.
+  useEffect(() => () => discardSensitiveDeployMutations(queryClient), [queryClient]);
 
   // Auto-seleciona cliente/site único ativo quando não há seleção definida.
   useEffect(() => {
@@ -452,18 +470,39 @@ export default function DeployTokens() {
     setForm(current => ({ ...current, ...preset }));
   }
 
-  function buildDownloadPayload(): CreateDeployTokenAndDownloadRequest {
-    return {
-      clientId: selectedClientId,
-      siteId: selectedSiteId,
-      description: form.description?.trim() ? form.description.trim() : null,
-      expiresInHours: form.expiresInHours,
-      multiUse: form.multiUse,
-      installerType,
-    };
+  function runDelivery(token: DeployToken, settings?: DeployScriptSettings) {
+    if (!token.rawToken) return;
+    deliverToken.mutate(
+      settings
+        ? { tokenId: token.id, rawToken: token.rawToken, settings }
+        : { tokenId: token.id, rawToken: token.rawToken },
+      {
+        onSuccess: response => {
+          setInvite(current => {
+            if (!current || current.token.id !== token.id) return current;
+            return {
+              ...current,
+              delivery: response,
+              defaults: current.defaults ?? response.defaults,
+              limits: current.limits ?? response.limits,
+              appliedSettings: settings ?? response.defaults,
+              error: null,
+            };
+          });
+          if (settings) toast.success('Comando e script atualizados com o mesmo convite.');
+        },
+        onError: error => {
+          const message = describeDeployDeliveryError(error);
+          setInvite(current =>
+            current && current.token.id === token.id ? { ...current, error: message } : current,
+          );
+          toast.error(message);
+        },
+      },
+    );
   }
 
-  function handleCreateAndDownload() {
+  function handleCreateInvite() {
     if (!selectedClientId) {
       toast.error('Selecione o cliente.');
       return;
@@ -480,17 +519,74 @@ export default function DeployTokens() {
       return;
     }
 
-    createAndDownload.mutate(buildDownloadPayload(), {
-      onSuccess: result => {
-        triggerInstallerDownload(result.fileName, result.blob);
-        toast.success('Instalador gerado com sucesso. Download iniciado.');
-        void deployTokens.refetch();
+    const multiUse = Boolean(form.multiUse);
+    const payload: CreateDeployTokenRequest = {
+      clientId: selectedClientId,
+      siteId: selectedSiteId,
+      description: form.description?.trim() ? form.description.trim() : null,
+      expiresInHours: form.expiresInHours,
+      multiUse,
+    };
+
+    createToken.mutate(payload, {
+      onSuccess: token => {
+        if (!token.rawToken) {
+          toast.error('A API não retornou o token do convite. Gere o convite novamente.');
+          return;
+        }
+        // Não deixamos outra cópia do rawToken no cache da mutation.
+        createToken.reset();
+        setInvite({
+          token,
+          multiUse,
+          delivery: null,
+          defaults: null,
+          limits: null,
+          appliedSettings: null,
+          error: null,
+        });
+        runDelivery(token);
       },
       onError: error => {
-        const msg = error instanceof ApiError ? error.message : 'Erro ao gerar instalador.';
-        toast.error(msg);
+        toast.error(describeDeployCreateError(error));
       },
     });
+  }
+
+  function handleApplySettings(settings: DeployScriptSettings) {
+    if (!invite) return;
+    runDelivery(invite.token, settings);
+  }
+
+  function handleRetryDelivery() {
+    if (!invite) return;
+    setInvite(current => (current ? { ...current, error: null } : current));
+    runDelivery(invite.token);
+  }
+
+  function handleCloseInvite() {
+    // Descarta o convite (e o rawToken em memória): só um novo POST /deploy-tokens o recupera.
+    setInvite(null);
+    createToken.reset();
+    deliverToken.reset();
+    downloadInstaller.reset();
+    discardSensitiveDeployMutations(queryClient);
+  }
+
+  function handleDownloadInviteInstaller(type: DeployScriptSettings['channel']) {
+    if (!invite?.token.rawToken) return;
+    downloadInstaller.mutate(
+      { rawToken: invite.token.rawToken, installerType: type },
+      {
+        onSuccess: result => {
+          triggerInstallerDownload(result.fileName, result.blob);
+          toast.success('Download do instalador iniciado.');
+        },
+        onError: error => {
+          toast.error(mapInstallerFlowError(error, 'baixar instalador'));
+        },
+      },
+    );
   }
 
   function handleDownloadInstallerByToken(tokenId: string, rawToken: string) {
@@ -572,7 +668,7 @@ export default function DeployTokens() {
   }
 
   const tabs: DetailTab<DeployTab>[] = [
-    { id: 'create', label: 'Criar instalador / token', icon: 'add_circle' },
+    { id: 'create', label: 'Instalar com convite', icon: 'add_circle' },
     {
       id: 'manage',
       label: 'Gerenciar tokens',
@@ -591,35 +687,31 @@ export default function DeployTokens() {
     <div className="space-y-6">
       <PageHeader
         title="Instalação de Agentes"
-        description="Console de provisionamento com criação e gestão operacional de deploy tokens."
-      >
-        <Button
-          variant="secondary"
-          onClick={handleDownloadGenericInstaller}
-          loading={downloadGenericInstaller.isPending}
-        >
-          <Icon name="download" className="h-4 w-4" />
-          Baixar instalador zero-touch
-        </Button>
-        <Button
-          variant="secondary"
-          onClick={() => refreshAgentUpdateBuild.mutate()}
-          loading={refreshAgentUpdateBuild.isPending}
-        >
-          <Icon name="refresh" className="h-4 w-4" />
-          Rebuildar agente de atualização
-        </Button>
-      </PageHeader>
+        description="Gere convites de instalação por comando PowerShell, arquivo .dagent ou link e gerencie os deploy tokens. O zero-touch sem código fica separado, na aba de criação."
+      />
 
       <Card>
         <CardHeader
           title="Escopo de operação"
-          subtitle="Selecione cliente e site para criar ou gerenciar tokens de instalação."
+          subtitle={
+            invite
+              ? 'Descarte o convite em andamento para trocar o escopo de operação.'
+              : 'Selecione cliente e site para criar ou gerenciar tokens de instalação.'
+          }
+          action={
+            invite ? (
+              <Button variant="ghost" size="sm" onClick={handleCloseInvite}>
+                <Icon name="close" className="h-4 w-4" />
+                Descartar convite
+              </Button>
+            ) : undefined
+          }
         />
         <div className="grid gap-4 md:grid-cols-2">
           <Select
             label="Cliente"
             value={selectedClientId}
+            disabled={Boolean(invite)}
             onChange={e => handleClientChange(e.target.value)}
             options={[
               { value: '', label: clients.isLoading ? 'Carregando clientes...' : 'Selecione um cliente' },
@@ -629,7 +721,7 @@ export default function DeployTokens() {
           <Select
             label="Site"
             value={selectedSiteId}
-            disabled={!selectedClientId || sites.isLoading}
+            disabled={Boolean(invite) || !selectedClientId || sites.isLoading}
             onChange={e => handleSiteChange(e.target.value)}
             options={[
               {
@@ -660,128 +752,160 @@ export default function DeployTokens() {
         aria-labelledby={`deploy-tabs-tab-${activeTab}`}
       >
         {activeTab === 'create' ? (
-          <Card>
-            <CardHeader
-              title="Criar agente para instalação"
-              subtitle="Gere apenas o token ou baixe o instalador mínimo / pacote completo para onboarding."
-            />
-            <div className="space-y-5">
-              <div className="rounded-xl border border-border bg-surface-light p-3">
-                <div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">
-                  Presets rápidos
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {CREATION_PRESETS.map(preset => {
-                    const isActive =
-                      form.expiresInHours === preset.expiresInHours &&
-                      Boolean(form.multiUse) === preset.multiUse;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() =>
-                          applyCreationPreset({
-                            multiUse: preset.multiUse,
-                            expiresInHours: preset.expiresInHours,
-                          })
-                        }
-                        aria-pressed={isActive}
-                        className={`rounded-lg border px-3 py-1.5 text-left transition-colors ${
-                          isActive
-                            ? 'border-primary bg-primary/10 text-primary'
-                            : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground'
-                        }`}
-                      >
-                        <div className="text-xs font-medium">{preset.label}</div>
-                        <div className="text-[11px] opacity-80">{preset.hint}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <span className="block text-sm font-medium text-foreground">
-                  Tipo de instalador para download
-                </span>
-                <div className="grid gap-3 md:grid-cols-2" role="radiogroup" aria-label="Tipo de instalador">
-                  {INSTALLER_OPTIONS.map(option => {
-                    const selected = installerType === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => setInstallerType(option.value)}
-                        className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-colors ${
-                          selected
-                            ? 'border-primary bg-primary/10'
-                            : 'border-border bg-surface-light hover:border-border-strong'
-                        }`}
-                      >
-                        <div className="flex w-full items-center justify-between gap-2">
-                          <span className="text-sm font-medium text-foreground">{option.title}</span>
-                          {option.badge && <Badge color="primary">{option.badge}</Badge>}
-                        </div>
-                        <p className="text-xs text-muted">{option.description}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <TextArea
-                label="Descrição"
-                placeholder="Ex: Onboarding notebooks filial SP"
-                value={form.description ?? ''}
-                onChange={e => setForm(current => ({ ...current, description: e.target.value || null }))}
-                rows={2}
-              />
-
-              <div className="grid gap-4 md:grid-cols-2">
-                <Input
-                  label="Expira em (horas)"
-                  type="number"
-                  min={1}
-                  max={8760}
-                  value={form.expiresInHours ?? ''}
-                  onChange={e => {
-                    const raw = e.target.value;
-                    setForm(current => ({ ...current, expiresInHours: raw === '' ? null : Number(raw) }));
-                  }}
+          <div className="space-y-6">
+            {invite ? (
+              invite.delivery && invite.defaults && invite.limits && invite.appliedSettings ? (
+                <DeployInvitePanel
+                  key={invite.token.id}
+                  token={invite.token}
+                  multiUse={invite.multiUse}
+                  delivery={invite.delivery}
+                  defaults={invite.defaults}
+                  limits={invite.limits}
+                  appliedSettings={invite.appliedSettings}
+                  error={invite.error}
+                  isDelivering={deliverToken.isPending}
+                  isDownloadingInstaller={downloadInstaller.isPending}
+                  onApply={handleApplySettings}
+                  onDownloadInstaller={handleDownloadInviteInstaller}
+                  onClose={handleCloseInvite}
                 />
-                <label className="flex cursor-pointer items-center gap-2 self-end rounded-xl border border-border bg-surface-light px-3 py-2.5 text-sm text-muted-foreground hover:text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(form.multiUse)}
-                    onChange={e => setForm(current => ({ ...current, multiUse: e.target.checked }))}
-                    className="rounded border-border bg-surface-light"
+              ) : (
+                <Card>
+                  <CardHeader
+                    title="Convite de instalação"
+                    subtitle="Gerando comando PowerShell, arquivo .dagent, link e script."
+                    action={
+                      <Button variant="ghost" size="sm" onClick={handleCloseInvite}>
+                        <Icon name="close" className="h-4 w-4" />
+                        Fechar painel
+                      </Button>
+                    }
                   />
-                  Permitir multiuso (várias máquinas)
-                </label>
-              </div>
+                  {invite.error ? (
+                    <ErrorDisplay message={invite.error} onRetry={handleRetryDelivery} />
+                  ) : (
+                    <Loading message="Gerando o convite..." />
+                  )}
+                </Card>
+              )
+            ) : (
+              <Card>
+                <CardHeader
+                  title="Instalar com convite"
+                  subtitle="Gere uma credencial e entregue o mesmo convite por comando PowerShell, arquivo .dagent ou link."
+                />
+                <div className="space-y-5">
+                  <div className="rounded-xl border border-border bg-surface-light p-3">
+                    <div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">
+                      Presets rápidos
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {CREATION_PRESETS.map(preset => {
+                        const isActive =
+                          form.expiresInHours === preset.expiresInHours &&
+                          Boolean(form.multiUse) === preset.multiUse;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              applyCreationPreset({
+                                multiUse: preset.multiUse,
+                                expiresInHours: preset.expiresInHours,
+                              })
+                            }
+                            aria-pressed={isActive}
+                            className={`rounded-lg border px-3 py-1.5 text-left transition-colors ${
+                              isActive
+                                ? 'border-primary bg-primary/10 text-primary'
+                                : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground'
+                            }`}
+                          >
+                            <div className="text-xs font-medium">{preset.label}</div>
+                            <div className="text-[11px] opacity-80">{preset.hint}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-              <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+                  <TextArea
+                    label="Descrição"
+                    placeholder="Ex: Onboarding notebooks filial SP"
+                    value={form.description ?? ''}
+                    onChange={e => setForm(current => ({ ...current, description: e.target.value || null }))}
+                    rows={2}
+                  />
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <Input
+                      label="Expira em (horas)"
+                      type="number"
+                      min={1}
+                      max={8760}
+                      value={form.expiresInHours ?? ''}
+                      onChange={e => {
+                        const raw = e.target.value;
+                        setForm(current => ({ ...current, expiresInHours: raw === '' ? null : Number(raw) }));
+                      }}
+                    />
+                    <label className="flex cursor-pointer items-center gap-2 self-end rounded-xl border border-border bg-surface-light px-3 py-2.5 text-sm text-muted-foreground hover:text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(form.multiUse)}
+                        onChange={e => setForm(current => ({ ...current, multiUse: e.target.checked }))}
+                        className="rounded border-border bg-surface-light"
+                      />
+                      Permitir multiuso (várias máquinas)
+                    </label>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-surface-light px-4 py-3 text-xs text-muted">
+                    O convite é exibido uma única vez depois de criado: guarde o comando, o arquivo
+                    <code className="mx-1">.dagent</code> ou o link. Para ajustar o script, abra
+                    “Configurar script” no painel do convite — o mesmo convite é reemitido, sem novo token.
+                  </div>
+
+                  <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+                    <Button
+                      onClick={handleCreateInvite}
+                      loading={createToken.isPending}
+                      disabled={!selectedClientId || !selectedSiteId}
+                    >
+                      <Icon name="key" className="h-4 w-4" />
+                      Gerar convite
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            )}
+
+            <Card>
+              <CardHeader
+                title="Zero-touch sem código"
+                subtitle="Para máquinas sem convite: baixa e instala o instalador genérico e segue a política de zero-touch/P2P já existente. Não usa o token nem o servidor do convite acima."
+              />
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   variant="secondary"
-                  onClick={() => setCreateModalOpen(true)}
-                  disabled={!selectedClientId}
-                >
-                  <Icon name="key" className="h-4 w-4" />
-                  Gerar token
-                </Button>
-                <Button
-                  onClick={handleCreateAndDownload}
-                  loading={createAndDownload.isPending}
-                  disabled={!selectedClientId || !selectedSiteId}
+                  onClick={handleDownloadGenericInstaller}
+                  loading={downloadGenericInstaller.isPending}
                 >
                   <Icon name="download" className="h-4 w-4" />
-                  {installerType === 'offline' ? 'Baixar pacote completo (.exe)' : 'Baixar instalador mínimo (.exe)'}
+                  Baixar instalador zero-touch
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => refreshAgentUpdateBuild.mutate()}
+                  loading={refreshAgentUpdateBuild.isPending}
+                >
+                  <Icon name="refresh" className="h-4 w-4" />
+                  Rebuildar agente de atualização
                 </Button>
               </div>
-            </div>
-          </Card>
+            </Card>
+          </div>
         ) : (
           <div className="space-y-4">
             <Card>
@@ -1111,15 +1235,6 @@ export default function DeployTokens() {
           </div>
         </div>
       </Modal>
-
-      <CreateDeployTokenModal
-        open={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
-        clientId={selectedClientId}
-        sites={activeSites.map(site => ({ id: site.id, name: site.name }))}
-        defaultSiteId={selectedSiteId}
-        onCreated={() => void deployTokens.refetch()}
-      />
 
       <ConfirmDialog
         open={Boolean(revokeTarget)}

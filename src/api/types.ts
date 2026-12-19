@@ -1788,6 +1788,59 @@ export interface DeployInstallerOptionsResponse {
   options: DeployInstallerOption[];
 }
 
+export type DeployScriptChannel = "online" | "offline";
+
+/** Configurações do script de instalação (seção editável do .ps1). */
+export interface DeployScriptSettings {
+  channel: DeployScriptChannel;
+  /** Vazio = pasta padrão do instalador. */
+  installDir: string;
+  downloadTimeoutSec: number;
+  installTimeoutSec: number;
+  retryCount: number;
+  retryIntervalSec: number;
+  verboseLog: boolean;
+}
+
+export interface DeployScriptNumericLimit {
+  min: number;
+  max: number;
+}
+
+export interface DeployScriptLimits {
+  channel: { values: DeployScriptChannel[] };
+  downloadTimeoutSec: DeployScriptNumericLimit;
+  installTimeoutSec: DeployScriptNumericLimit;
+  retryCount: DeployScriptNumericLimit;
+  retryIntervalSec: DeployScriptNumericLimit;
+}
+
+export interface DeployTokenDeliveryRequest {
+  rawToken: string;
+  /** Todos os campos são opcionais; omitir aplica os padrões do servidor. */
+  settings?: Partial<DeployScriptSettings>;
+}
+
+/**
+ * Resposta de POST /deploy-tokens/{id}/delivery. Contém o convite em texto
+ * (enrollmentCode = rawToken@serverUrl), os artefatos prontos e os padrões/
+ * limites do script. Nunca é persistida pelo Site.
+ */
+export interface DeployTokenDeliveryResponse {
+  tokenId: string;
+  serverUrl: string;
+  instanceId: string;
+  enrollmentCode: string;
+  fileContent: string;
+  fileName: string;
+  deepLink: string;
+  installCommand: string;
+  scriptContent: string;
+  scriptSha256: string;
+  defaults: DeployScriptSettings;
+  limits: DeployScriptLimits;
+}
+
 export interface ListDeployTokensParams {
   clientId?: string;
   siteId?: string;
@@ -5750,5 +5803,4 @@ export interface SensorFleetSummary {
   byType: SensorFleetByType[];
   top: SensorFleetAgent[];
 }
-
 

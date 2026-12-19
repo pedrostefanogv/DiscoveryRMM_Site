@@ -8,6 +8,8 @@ import type {
   DeployToken,
   DeployInstallerPayload,
   DeployInstallerTypeInput,
+  DeployScriptSettings,
+  DeployTokenDeliveryResponse,
   ListDeployTokensParams,
   PrebuildAgentRequest,
 } from "@/api";
@@ -51,6 +53,24 @@ export function useCreateDeployTokenAndDownload() {
     mutationFn: (data: CreateDeployTokenAndDownloadRequest) =>
       deployTokensApi.createAndDownload(data),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+  });
+}
+
+export interface DeliverDeployTokenParams {
+  tokenId: string;
+  rawToken: string;
+  /** Omitido na primeira entrega (a API aplica os padrões e os devolve). */
+  settings?: DeployScriptSettings;
+}
+
+/**
+ * POST /deploy-tokens/{id}/delivery. Reenviar com settings diferentes reemite
+ * comando/script do MESMO convite — nunca cria outro token.
+ */
+export function useDeliverDeployToken() {
+  return useMutation<DeployTokenDeliveryResponse, ApiError, DeliverDeployTokenParams>({
+    mutationFn: ({ tokenId, rawToken, settings }) =>
+      deployTokensApi.deliver(tokenId, settings ? { rawToken, settings } : { rawToken }),
   });
 }
 
