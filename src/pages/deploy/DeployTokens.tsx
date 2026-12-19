@@ -49,6 +49,10 @@ interface DeployTokenFormState {
   multiUse: boolean | null;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 /**
  * O reset() do useMutation apenas remove o observer; nao apaga a Mutation do
  * MutationCache (e ela pode reter variables/data com o rawToken por minutos).
@@ -57,11 +61,11 @@ interface DeployTokenFormState {
 function discardSensitiveDeployMutations(queryClient: QueryClient) {
   const cache = queryClient.getMutationCache();
   for (const mutation of cache.getAll()) {
-    const variables = mutation.state.variables as Record<string, unknown> | undefined;
-    const data = mutation.state.data as Record<string, unknown> | undefined;
+    const variables = mutation.state.variables;
+    const data = mutation.state.data;
     const hasSecret =
-      Boolean(variables && ('rawToken' in variables || 'tokenId' in variables)) ||
-      Boolean(data && ('rawToken' in data || 'enrollmentCode' in data));
+      (isRecord(variables) && ('rawToken' in variables || 'tokenId' in variables)) ||
+      (isRecord(data) && ('rawToken' in data || 'enrollmentCode' in data));
     if (hasSecret) cache.remove(mutation);
   }
 }

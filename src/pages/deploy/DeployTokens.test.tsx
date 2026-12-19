@@ -97,7 +97,7 @@ function LocationProbe() {
 
 function renderPage(initialPath = '/deploy') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const result = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialPath]}>
         <DeployTokens />
@@ -105,6 +105,7 @@ function renderPage(initialPath = '/deploy') {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { queryClient, ...result };
 }
 
 const TOKEN_ACTIVE = {
@@ -344,6 +345,34 @@ describe('DeployTokens', () => {
     expect(screen.queryByText(INSTALL_COMMAND)).toBeNull();
     expect(screen.getByRole('button', { name: /Gerar convite/i })).toBeTruthy();
     expect((screen.getByLabelText('Cliente') as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  it('descarta o convite sem quebrar quando o MutationCache contém mutation com variável primitiva', async () => {
+    const { queryClient } = renderPage('/deploy?client=c1&site=s1');
+    await generateInvite();
+
+    // O useRevokeDeployToken guarda token.id (string) em state.variables;
+    // qualquer mutation primitiva no cache global precisa ser ignorada sem erro.
+    queryClient.getMutationCache().build(
+      queryClient,
+      { mutationFn: async (tokenId: string) => tokenId },
+      {
+        context: undefined,
+        data: undefined,
+        error: null,
+        failureCount: 0,
+        failureReason: null,
+        isPaused: false,
+        status: 'success',
+        variables: '01a21468-3b0f-77f0-8000-000000000000',
+        submittedAt: 0,
+      },
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Fechar painel/i }));
+
+    expect(screen.queryByText(INSTALL_COMMAND)).toBeNull();
+    expect(screen.getByRole('button', { name: /Gerar convite/i })).toBeTruthy();
   });
 
   it('copia o comando e o link e baixa o .dagent com o mesmo convite', async () => {
