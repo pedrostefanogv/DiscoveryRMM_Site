@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * salvar e o aviso de alterações não salvas. A página lê o DTO da listagem
  * administrativa (não existe GET por id), então os hooks de dados são mockados.
  */
-const { updateMock, createMock, restoreMock, templatesState } = vi.hoisted(() => {
+const { updateMock, createMock, restoreMock, templatesState, mutationState } = vi.hoisted(() => {
   const template = {
     id: 't1',
     clientId: null,
@@ -44,14 +44,15 @@ const { updateMock, createMock, restoreMock, templatesState } = vi.hoisted(() =>
       dataUpdatedAt: Date.now(),
       refetch: vi.fn(),
     },
+    mutationState: { createPending: false, updatePending: false },
   };
 });
 
 vi.mock('@/hooks/useSupportProductivity', () => ({
   useTicketTemplates: () => templatesState,
   useAdminTicketTemplates: () => templatesState,
-  useCreateTicketTemplate: () => ({ mutate: createMock, isPending: false }),
-  useUpdateTicketTemplate: () => ({ mutate: updateMock, isPending: false }),
+  useCreateTicketTemplate: () => ({ mutate: createMock, isPending: mutationState.createPending }),
+  useUpdateTicketTemplate: () => ({ mutate: updateMock, isPending: mutationState.updatePending }),
   useRestoreTicketTemplate: () => ({ mutate: restoreMock, isPending: false }),
   useDeleteTicketTemplate: () => ({ mutate: vi.fn(), isPending: false }),
   usePurgeTicketTemplate: () => ({ mutate: vi.fn(), isPending: false }),
@@ -91,7 +92,11 @@ describe('TicketTemplateFormPage', () => {
     restoreMock.mockClear();
   });
 
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    mutationState.createPending = false;
+    mutationState.updatePending = false;
+  });
 
   it('preenche o formulário no modo edição e envia o PUT com o id da rota', () => {
     const { container } = renderPage('/tickets/templates/t1/edit');
@@ -128,6 +133,26 @@ describe('TicketTemplateFormPage', () => {
     expect(createMock.mock.calls[0][0]).toEqual(
       expect.objectContaining({ name: 'novo_modelo', title: 'Novo modelo' }),
     );
+  });
+
+  it('usa a barra compartilhada e mostra o estado das alterações', () => {
+    renderPage('/tickets/templates/t1/edit');
+
+    const dock = screen.getByRole('region', { name: 'Ações do template' });
+    expect(dock.hasAttribute('data-form-action-dock')).toBe(true);
+    expect(dock.parentElement?.tagName).toBe('FORM');
+    expect(within(dock).getByRole('status').textContent).toContain('Sem alterações pendentes');
+
+    fireEvent.change(screen.getByLabelText('Título *'), { target: { value: 'Nome alterado' } });
+    expect(within(dock).getByRole('status').textContent).toContain('Alterações não salvas');
+  });
+
+  it('mostra estado de salvamento enquanto a atualização está pendente', () => {
+    mutationState.updatePending = true;
+    renderPage('/tickets/templates/t1/edit');
+
+    const dock = screen.getByRole('region', { name: 'Ações do template' });
+    expect(within(dock).getByRole('status').textContent).toContain('Salvando alterações…');
   });
 
   it('mostra estado de não encontrado para um id fora do catálogo', () => {

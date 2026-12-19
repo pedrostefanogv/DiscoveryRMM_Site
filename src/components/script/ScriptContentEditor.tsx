@@ -74,7 +74,7 @@ export const ScriptContentEditor = forwardRef<ScriptContentEditorHandle, ScriptC
   scriptType,
   language: languageOverride,
   maxLength,
-  label = 'Conteudo do script',
+  label = 'Conteúdo do script',
   hint,
   error,
   heightPx = 300,

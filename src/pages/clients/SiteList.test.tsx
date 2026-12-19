@@ -131,10 +131,18 @@ describe('SiteList — escopo de cliente', () => {
     expect(screen.queryByText('Site Outro Cliente')).toBeNull();
     expect(screen.queryByText('Site Inativo')).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Cliente' })).toBeNull();
+    // O detalhe do cliente já tem os cards de resumo no topo da página.
+    expect(screen.queryByText('Total de sites')).toBeNull();
+    expect(screen.queryByText('Agentes nos sites')).toBeNull();
 
-    fireEvent.click(screen.getByText('Sites inativos'));
+    const statusFilter = screen.getByRole('combobox', { name: 'Status' }) as HTMLSelectElement;
+    expect(statusFilter.value).toBe('active');
+    fireEvent.change(statusFilter, { target: { value: 'inactive' } });
     expect(screen.getByText('Site Inativo')).toBeTruthy();
     expect(screen.queryByText('Site Matriz')).toBeNull();
+    fireEvent.change(statusFilter, { target: { value: 'all' } });
+    expect(screen.getByText('Site Matriz')).toBeTruthy();
+    expect(screen.getByText('Site Inativo')).toBeTruthy();
   });
 
   it('reabre o mesmo menu de contexto do /sites com clique direito e preserva notas', () => {
@@ -175,6 +183,7 @@ describe('SiteList — escopo de cliente', () => {
 
     expect(screen.getByText('Site Outro Cliente')).toBeTruthy();
     expect(screen.queryByText('Site Matriz')).toBeNull();
+    expect(screen.getByText('Total de sites')).toBeTruthy();
     const select = screen.getByRole('combobox', { name: 'Cliente' }) as HTMLSelectElement;
     expect(select.value).toBe('c2');
   });

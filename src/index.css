@@ -369,3 +369,28 @@ select optgroup {
   box-shadow: 0 8px 24px rgb(15 23 42 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.7);
   border-color: var(--color-border-strong);
 }
+
+/* A barra de ações compartilhada (FormActionDock) tem offset inferior próprio.
+   O <form> que a contém reserva o respiro equivalente no fim; o <main> também
+   tem padding inferior e, somado ao offset, esconderia o último bloco atrás
+   do dock. Zeramos só o padding do <main> nas telas que usam o componente. */
+main:has([data-form-action-dock]) {
+  padding-bottom: 0;
+}
+
+/* Fonte única do offset do dock e da reserva do formulário. O breakpoint usa
+   rem, igual às variantes lg do Tailwind (assim o comportamento não muda se o
+   usuário alterar o tamanho de fonte padrão). */
+:root {
+  --form-action-dock-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 64rem) {
+  :root {
+    --form-action-dock-bottom: 1rem;
+  }
+}
+
+form:has(> [data-form-action-dock]) {
+  padding-bottom: var(--form-action-dock-bottom);
+}

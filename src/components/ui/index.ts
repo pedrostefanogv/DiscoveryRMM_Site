@@ -19,6 +19,7 @@ export { Tooltip } from "./Tooltip";
 export { EmptyState } from "./EmptyState";
 export { PageHeader } from "./PageHeader";
 export { ConfirmDialog } from "./ConfirmDialog";
+export { FormActionDock, type FormActionDockStatus } from "./FormActionDock";
 export { MetricBar } from "./MetricBar";
 export { BatteryGauge } from "./BatteryGauge";
 export { AgentHeartbeatCard } from "./AgentHeartbeatCard";

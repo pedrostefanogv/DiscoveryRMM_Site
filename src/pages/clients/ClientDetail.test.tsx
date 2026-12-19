@@ -44,7 +44,10 @@ vi.mock('@/hooks/useClients', () => ({
 
 vi.mock('@/hooks/useSites', () => ({
   useSites: () => ({
-    data: [{ id: 's1', name: 'Site Matriz', isActive: true, notes: null }],
+    data: [
+      { id: 's1', name: 'Site Matriz', isActive: true, notes: null },
+      { id: 's2', name: 'Site Inativo', isActive: false, notes: null },
+    ],
     isLoading: false,
     isFetching: false,
     refetch: vi.fn(),
@@ -198,6 +201,11 @@ describe('ClientDetail — abas de recursos', () => {
     const sitesList = screen.getByTestId('client-sites-list');
     expect(sitesList.getAttribute('data-client-id')).toBe('c1');
     expect(screen.queryByText('Inventário de software')).toBeNull();
+  });
+
+  it('mantém no card de Sites os totais de ativos e inativos', () => {
+    renderPage();
+    expect(screen.getByText('1 ativo · 1 inativo')).toBeTruthy();
   });
 
   it('troca para a aba Políticas e entrega o cliente atual ao componente', () => {

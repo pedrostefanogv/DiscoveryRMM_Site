@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import { Icon,
-  Button, Card, CardHeader, ConfirmDialog, ErrorDisplay, Input, Loading, PageHeader, Select, TextArea,
+  Button, Card, CardHeader, ConfirmDialog, ErrorDisplay, FormActionDock, Input, Loading, PageHeader, Select, TextArea,
 } from '@/components/ui';
 import {
   useCreateTicketTemplate, useRestoreTicketTemplate, useTicketTemplates, useUpdateTicketTemplate,
@@ -521,10 +521,13 @@ function TicketTemplateForm({
       {/* O JSON avançado foi removido: os valores são gerados pelos inputs de
           campos padrão acima (e ficam visíveis no detalhe em modo leitura). */}
 
-      <div className="sticky bottom-0 z-10 -mx-4 -mb-8 flex justify-end gap-3 border-t border-border bg-surface/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+      <FormActionDock
+        label="Ações do template"
+        status={isSaving ? 'saving' : isDirty ? 'dirty' : 'clean'}
+      >
         <Button type="button" variant="ghost" onClick={backToList}>Cancelar</Button>
         <Button type="submit" loading={isSaving}><Icon name="save" className="h-4 w-4" /> Salvar</Button>
-      </div>
+      </FormActionDock>
 
       <ConfirmDialog
         open={blocker.state === 'blocked'}

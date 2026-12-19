@@ -8,6 +8,7 @@ import {
   CardHeader,
   ConfirmDialog,
   ErrorDisplay,
+  FormActionDock,
   Icon,
   Input,
   Loading,
@@ -225,12 +226,12 @@ function ScriptForm({ editId, initial }: { editId: string | null; initial: Scrip
     const summary = form.summary.trim();
     const content = form.content.trim();
 
-    if (!name) return toast.error('Nome obrigatorio');
+    if (!name) return toast.error('Nome obrigatório');
     if (name.length > 200) return toast.error('Nome deve ter no máximo 200 caracteres');
-    if (!summary) return toast.error('Resumo obrigatorio');
+    if (!summary) return toast.error('Resumo obrigatório');
     if (summary.length > 2000) return toast.error('Resumo deve ter no máximo 2000 caracteres');
-    if (!content) return toast.error('Conteudo obrigatorio');
-    if (content.length > 200000) return toast.error('Conteudo acima do limite');
+    if (!content) return toast.error('Conteúdo obrigatório');
+    if (content.length > 200000) return toast.error('Conteúdo acima do limite');
 
     const language = languageForScriptType(form.scriptType);
     const syntaxErrors = validateScriptSyntax(form.content, language).filter(
@@ -437,7 +438,7 @@ function ScriptForm({ editId, initial }: { editId: string | null; initial: Scrip
             </div>
             <ScriptContentEditor
               ref={editorRef}
-              label="Conteudo do script *"
+              label="Conteúdo do script *"
               scriptType={form.scriptType}
               value={form.content}
               onChange={(content) => set('content', content)}
@@ -523,6 +524,13 @@ function ScriptForm({ editId, initial }: { editId: string | null; initial: Scrip
                   Ative as opções abaixo para replicar a saída também no detalhe do agente:
                 </p>
 
+                <div className="rounded-lg border border-border bg-surface-light/60 px-3 py-2 text-xs text-muted">
+                  <span className="font-medium text-foreground">Contexto de execução:</span> na instalação
+                  padrão, o serviço DiscoveryAgent executa scripts como{' '}
+                  <code className="font-mono">NT AUTHORITY\SYSTEM</code> (LocalSystem, sessão 0), com privilégios
+                  administrativos de máquina. Não é executado como o usuário logado.
+                </div>
+
                 <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-surface-light/60 p-3">
                   <input
                     type="checkbox"
@@ -596,23 +604,17 @@ function ScriptForm({ editId, initial }: { editId: string | null; initial: Scrip
         </div>
       </div>
 
-      <div className="sticky bottom-0 z-10 -mx-4 -mb-8 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-        <div className="text-xs text-muted">
-          {isDirty ? (
-            <span className="text-warning">Há alterações não salvas</span>
-          ) : (
-            <span>Tudo salvo</span>
-          )}
-        </div>
-        <div className="flex items-center gap-3">
-          <Button type="button" variant="ghost" onClick={backToList}>
-            Cancelar
-          </Button>
-          <Button type="submit" loading={isSaving}>
-            <Icon name="save" className="h-4 w-4" /> {editId ? 'Salvar' : 'Criar'}
-          </Button>
-        </div>
-      </div>
+      <FormActionDock
+        label="Ações do script"
+        status={isSaving ? 'saving' : isDirty ? 'dirty' : 'clean'}
+      >
+        <Button type="button" variant="ghost" onClick={backToList}>
+          Cancelar
+        </Button>
+        <Button type="submit" loading={isSaving}>
+          <Icon name="save" className="h-4 w-4" /> {editId ? 'Salvar' : 'Criar'}
+        </Button>
+      </FormActionDock>
 
       <ConfirmDialog
         open={blocker.state === 'blocked'}

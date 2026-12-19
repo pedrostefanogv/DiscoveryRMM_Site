@@ -407,43 +407,48 @@ export default function SiteList({ embedded = false, clientId }: SiteListProps =
         </PageHeader>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          icon="apartment"
-          label="Total de sites"
-          value={sites.length}
-          tone="accent"
-          onClick={() => setStatusFilter('all')}
-          active={statusFilter === 'all'}
-        />
-        <StatCard
-          icon="check_circle"
-          label="Sites ativos"
-          value={activeSites}
-          tone="success"
-          onClick={() => setStatusFilter('active')}
-          active={statusFilter === 'active'}
-        />
-        <StatCard
-          icon="block"
-          label="Sites inativos"
-          value={inactiveSites}
-          tone="warning"
-          onClick={() => setStatusFilter('inactive')}
-          active={statusFilter === 'inactive'}
-        />
-        <StatCard
-          icon="desktop_windows"
-          label="Agentes nos sites"
-          value={totalAgents}
-          tone="primary"
-          trend={
-            totalAgents > 0 ? (
-              <span className="text-xs font-medium text-success">{onlineAgents} online</span>
-            ) : undefined
-          }
-        />
-      </div>
+      {/* No detalhe do cliente os cards de resumo do topo já mostram Sites e
+          Agentes. Repetir esse resumo dentro da aba duplicava a leitura visual;
+          o filtro de status continua disponível no seletor compacto abaixo. */}
+      {!clientId && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <StatCard
+            icon="apartment"
+            label="Total de sites"
+            value={sites.length}
+            tone="accent"
+            onClick={() => setStatusFilter('all')}
+            active={statusFilter === 'all'}
+          />
+          <StatCard
+            icon="check_circle"
+            label="Sites ativos"
+            value={activeSites}
+            tone="success"
+            onClick={() => setStatusFilter('active')}
+            active={statusFilter === 'active'}
+          />
+          <StatCard
+            icon="block"
+            label="Sites inativos"
+            value={inactiveSites}
+            tone="warning"
+            onClick={() => setStatusFilter('inactive')}
+            active={statusFilter === 'inactive'}
+          />
+          <StatCard
+            icon="desktop_windows"
+            label="Agentes nos sites"
+            value={totalAgents}
+            tone="primary"
+            trend={
+              totalAgents > 0 ? (
+                <span className="text-xs font-medium text-success">{onlineAgents} online</span>
+              ) : undefined
+            }
+          />
+        </div>
+      )}
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex w-full min-w-0 flex-wrap items-end gap-3 sm:w-auto sm:min-w-[260px] sm:flex-1">
@@ -465,6 +470,19 @@ export default function SiteList({ embedded = false, clientId }: SiteListProps =
               </button>
             )}
           </div>
+          {clientId && (
+            <Select
+              label="Status"
+              fullWidth={false}
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as SiteStatusFilter)}
+              options={[
+                { value: 'all', label: 'Todos' },
+                { value: 'active', label: 'Ativos' },
+                { value: 'inactive', label: 'Inativos' },
+              ]}
+            />
+          )}
           {!clientId && (
             <Select
               label="Cliente"

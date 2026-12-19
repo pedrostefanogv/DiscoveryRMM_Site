@@ -290,6 +290,7 @@ export default function ClientDetail() {
   const totalSites = sitesArray.length;
   const activeSitesList = sitesArray.filter((s) => s.isActive);
   const activeSites = activeSitesList.length;
+  const inactiveSites = totalSites - activeSites;
   const totalAgents = agentsArray.length;
   const onlineAgents = agentsArray.filter((a) => isAgentOnlineNow(a, now)).length;
   const totalInstalledSoftware = softwareSnapshot.data?.totalInstalled ?? 0;
@@ -413,7 +414,11 @@ export default function ClientDetail() {
           active={activeTab === 'sites'}
           trend={
             !sites.isLoading && totalSites > 0 ? (
-              <span className="text-xs font-medium text-muted">{activeSites} ativos</span>
+              <span className="text-xs font-medium text-muted">
+                {activeSites} {activeSites === 1 ? 'ativo' : 'ativos'}
+                {inactiveSites > 0 &&
+                  ` · ${inactiveSites} ${inactiveSites === 1 ? 'inativo' : 'inativos'}`}
+              </span>
             ) : undefined
           }
         />

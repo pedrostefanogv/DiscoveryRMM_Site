@@ -21,7 +21,7 @@ function setup(overrides: Partial<EditorProps> = {}) {
 }
 
 function textarea(): HTMLTextAreaElement {
-  return screen.getByLabelText('Conteudo do script') as HTMLTextAreaElement;
+  return screen.getByLabelText('Conteúdo do script') as HTMLTextAreaElement;
 }
 
 describe('ScriptContentEditor', () => {
