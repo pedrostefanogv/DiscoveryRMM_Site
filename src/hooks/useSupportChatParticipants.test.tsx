@@ -12,11 +12,14 @@ const api = vi.hoisted(() => ({
   listPendingInvites: vi.fn(),
   acceptInvite: vi.fn(),
   declineInvite: vi.fn(),
+  listCollaboratorCandidates: vi.fn(),
 }));
 
 vi.mock("@/api/support-chat", () => ({ supportChatApi: api }));
 
 import {
+  SUPPORT_CHAT_CANDIDATES_LIMIT,
+  SUPPORT_CHAT_COLLABORATOR_CANDIDATES_QUERY_KEY,
   SUPPORT_CHAT_PARTICIPANTS_QUERY_KEY,
   isSupportChatOwner,
   supportChatInviteMatchesContext,
@@ -25,6 +28,7 @@ import {
   useRespondSupportChatInvite,
   useSupportChatParticipants,
   useSupportChatPendingInvites,
+  useSupportChatCollaboratorCandidates,
 } from "./useSupportChatParticipants";
 
 function participant(overrides: Partial<SupportChatParticipant> = {}): SupportChatParticipant {
@@ -64,6 +68,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.listParticipants.mockResolvedValue([]);
   api.listPendingInvites.mockResolvedValue([]);
+  api.listCollaboratorCandidates.mockResolvedValue([]);
 });
 
 describe("supportChatInviteMatchesContext", () => {
@@ -136,6 +141,50 @@ describe("useSupportChatParticipants", () => {
     const { result } = renderHook(() => useSupportChatParticipants(undefined), { wrapper: Wrapper });
     expect(result.current.fetchStatus).toBe("idle");
     expect(api.listParticipants).not.toHaveBeenCalled();
+  });
+});
+
+describe("useSupportChatCollaboratorCandidates", () => {
+  it("consulta o endpoint dedicado com termo aparado e limite 50", async () => {
+    const { Wrapper } = createWrapper();
+    const candidates = [
+      { id: "ana-1", displayName: "Ana Silva", email: "ana@exemplo.test", username: "ana" },
+    ];
+    api.listCollaboratorCandidates.mockResolvedValue(candidates);
+
+    const { result } = renderHook(
+      () => useSupportChatCollaboratorCandidates("session-1", "  Ana  "),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(api.listCollaboratorCandidates).toHaveBeenCalledWith("session-1", "Ana", 50);
+    expect(result.current.data).toEqual(candidates);
+  });
+
+  it("lista inicial sem termo e não consulta sem sessão/desabilitado", async () => {
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => useSupportChatCollaboratorCandidates("session-1", "   "),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(api.listCollaboratorCandidates).toHaveBeenCalledWith("session-1", undefined, 50);
+
+    const { result: noSession } = renderHook(
+      () => useSupportChatCollaboratorCandidates(undefined, "ana"),
+      { wrapper: Wrapper },
+    );
+    expect(noSession.current.fetchStatus).toBe("idle");
+
+    const { result: disabled } = renderHook(
+      () => useSupportChatCollaboratorCandidates("session-1", "ana", false),
+      { wrapper: Wrapper },
+    );
+    expect(disabled.current.fetchStatus).toBe("idle");
+    expect(api.listCollaboratorCandidates).toHaveBeenCalledTimes(1);
+    expect(SUPPORT_CHAT_COLLABORATOR_CANDIDATES_QUERY_KEY[0]).toBe("ticketChat");
+    expect(SUPPORT_CHAT_CANDIDATES_LIMIT).toBe(50);
   });
 });
 

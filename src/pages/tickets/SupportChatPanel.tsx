@@ -405,7 +405,7 @@ export default function SupportChatPanel({
   const sessionForUi = sessionEnded && session ? { ...session, status: "Ended" as const } : session;
 
   const participantsQuery = useSupportChatParticipants(sessionId, Boolean(sessionId));
-  // A rota de convites pendentes exige Tickets.Edit; view-only não deve disparar
+  // A rota de convites pendentes exige SupportChat.Edit; view-only não deve disparar
   // polling que só receberia 403.
   const pendingInvitesQuery = useSupportChatPendingInvites(client, canManage);
 
@@ -457,7 +457,7 @@ export default function SupportChatPanel({
       (sessionForUi.status === "Active" || sessionForUi.status === "Pending"),
   );
 
-  // O GET current exige só Tickets.View e é o que traz `capabilities`: por isso
+  // O GET current exige só SupportChat.View e é o que traz `capabilities`: por isso
   // o controlador observa TODA conversa Active, mesmo sem permissão de editar.
   // Esse usuário vê o indicador, mas não as ações de chamada.
   const callConversationEnabled = Boolean(sessionId) && sessionForUi?.status === "Active";
@@ -1729,6 +1729,7 @@ export default function SupportChatPanel({
       />
       <SupportChatInviteModal
         open={inviteModalOpen}
+        sessionId={sessionId}
         isLoading={inviteParticipant.isPending}
         currentUserId={currentUserId}
         participants={participants}

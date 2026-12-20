@@ -1,31 +1,36 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { UserDto } from "@/api/iam";
-import type { SupportChatParticipant } from "@/api/support-chat";
+import type { SupportChatCandidate, SupportChatParticipant } from "@/api/support-chat";
 import { TransferChatModal } from "./SupportChatModals";
 import { SupportChatInviteModal } from "./SupportChatInviteModal";
 
-const listUsers = vi.hoisted(() => vi.fn());
-vi.mock("@/api/iam", () => ({ iamApi: { listUsers } }));
+const listCollaboratorCandidates = vi.hoisted(() => vi.fn());
+vi.mock("@/api/support-chat", () => ({
+  supportChatApi: { listCollaboratorCandidates },
+}));
 
-function user(overrides: Partial<UserDto> & Pick<UserDto, "id" | "login" | "fullName">): UserDto {
-  return {
-    email: `${overrides.login}@exemplo.test`,
-    isActive: true,
-    mfaRequired: false,
-    ...overrides,
-  };
+const CANDIDATES: SupportChatCandidate[] = [
+  { id: "owner-1", displayName: "Ana Responsável", email: "ana@exemplo.test", username: "ana" },
+  { id: "carlos-1", displayName: "Carlos Apoio", email: "carlos@exemplo.test", username: "carlos" },
+  { id: "bia-1", displayName: "Bia Convidada", email: "bia@exemplo.test", username: "bia" },
+  { id: "dora-1", displayName: "Dora Antiga", email: "dora@exemplo.test", username: "dora" },
+  { id: "felipe-1", displayName: "Felipe N3", email: "felipe@exemplo.test", username: "felipe" },
+  { id: "gabi-1", displayName: "Gabi Plantão", email: "gabi@exemplo.test", username: "gabi" },
+];
+
+function normalize(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 }
 
-const USERS: UserDto[] = [
-  user({ id: "owner-1", login: "ana", fullName: "Ana Responsável" }),
-  user({ id: "carlos-1", login: "carlos", fullName: "Carlos Apoio" }),
-  user({ id: "bia-1", login: "bia", fullName: "Bia Convidada" }),
-  user({ id: "dora-1", login: "dora", fullName: "Dora Antiga" }),
-  user({ id: "felipe-1", login: "felipe", fullName: "Felipe N3" }),
-  user({ id: "gabi-1", login: "gabi", fullName: "Gabi Plantão" }),
-  user({ id: "eva-1", login: "eva", fullName: "Eva Inativa", isActive: false }),
-];
+function candidatesFor(query: string | undefined): SupportChatCandidate[] {
+  const needle = normalize(query ?? "");
+  if (!needle) return CANDIDATES;
+  return CANDIDATES.filter((candidate) =>
+    normalize(`${candidate.displayName} ${candidate.username} ${candidate.email}`).includes(needle),
+  );
+}
 
 function participant(overrides: Partial<SupportChatParticipant> = {}): SupportChatParticipant {
   return {
@@ -58,9 +63,18 @@ const TEAM: SupportChatParticipant[] = [
   }),
 ];
 
+function withQueryClient(ui: ReactElement) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>;
+}
+
 beforeEach(() => {
-  listUsers.mockReset();
-  listUsers.mockResolvedValue(USERS);
+  listCollaboratorCandidates.mockReset();
+  listCollaboratorCandidates.mockImplementation(
+    async (_sessionId: string, query?: string) => candidatesFor(query),
+  );
 });
 
 describe("SupportChatInviteModal", () => {
@@ -68,23 +82,26 @@ describe("SupportChatInviteModal", () => {
     const onConfirm = vi.fn();
     const onClose = vi.fn();
     render(
-      <SupportChatInviteModal
-        open
-        isLoading={false}
-        currentUserId="owner-1"
-        participants={TEAM}
-        onConfirm={onConfirm}
-        onClose={onClose}
-        {...overrides}
-      />,
+      withQueryClient(
+        <SupportChatInviteModal
+          open
+          sessionId="session-1"
+          isLoading={false}
+          currentUserId="owner-1"
+          participants={TEAM}
+          onConfirm={onConfirm}
+          onClose={onClose}
+          {...overrides}
+        />,
+      ),
     );
     return { onConfirm, onClose };
   }
 
-  it("carrega o IAM e oferece apenas usuário ativo fora da equipe/convidados", async () => {
+  it("busca candidatos no endpoint dedicado, com limite 50, e filtra a equipe já vinculada", async () => {
     renderModal();
     const combobox = await screen.findByRole("combobox", { name: "Usuário interno" });
-    expect(listUsers).toHaveBeenCalledTimes(1);
+    expect(listCollaboratorCandidates).toHaveBeenCalledWith("session-1", undefined, 50);
 
     const options = Array.from((combobox as HTMLSelectElement).options).map((option) => option.textContent);
     expect(options.some((text) => text?.includes("Dora Antiga"))).toBe(true);
@@ -93,50 +110,62 @@ describe("SupportChatInviteModal", () => {
     expect(options.some((text) => text?.includes("Ana Responsável"))).toBe(false);
     expect(options.some((text) => text?.includes("Carlos Apoio"))).toBe(false);
     expect(options.some((text) => text?.includes("Bia Convidada"))).toBe(false);
-    expect(options.some((text) => text?.includes("Eva Inativa"))).toBe(false);
 
     const text = screen.getByRole("dialog", { name: "Convidar apoio interno" }).textContent ?? "";
     expect(text).toContain("visíveis à pessoa atendida");
     expect(text).toContain("não dá acesso à tela remota");
   });
 
-  it("filtra a busca por nome/login/e-mail e envia o usuário selecionado", async () => {
+  it("pesquisa no servidor com debounce e envia o candidato selecionado", async () => {
     const { onConfirm } = renderModal();
     const search = screen.getByRole("searchbox", { name: "Buscar usuário" });
     const combo = (await screen.findByRole("combobox", { name: "Usuário interno" })) as HTMLSelectElement;
     expect(combo.value).toBe("dora-1");
+    expect(listCollaboratorCandidates).toHaveBeenCalledTimes(1);
 
-    fireEvent.change(search, { target: { value: "FELIPE" } });
-    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+    fireEvent.change(search, { target: { value: " FELIPE " } });
+    // Antes do debounce, não dispara busca nova; o estado acessível avisa.
+    expect(listCollaboratorCandidates).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toContain("Buscando candidatos…");
+
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1), { timeout: 2000 });
+    expect(listCollaboratorCandidates).toHaveBeenLastCalledWith("session-1", "FELIPE", 50);
+    const filteredCombo = screen.getByRole("combobox", { name: "Usuário interno" }) as HTMLSelectElement;
+    expect(filteredCombo.value).toBe("felipe-1");
     expect(screen.getByRole("option").textContent).toContain("Felipe N3");
-    expect(combo.value).toBe("felipe-1");
 
     fireEvent.click(screen.getByRole("button", { name: "Convidar" }));
     expect(onConfirm).toHaveBeenCalledWith("felipe-1");
   });
 
-  it("não deixa enviar quando a busca não encontra ninguém", async () => {
+  it("mostra estado vazio acessível e não deixa enviar quando a busca não encontra ninguém", async () => {
+    listCollaboratorCandidates.mockImplementation(
+      async (_sessionId: string, query?: string) => (query ? [] : CANDIDATES),
+    );
     renderModal();
     await screen.findByRole("combobox", { name: "Usuário interno" });
     fireEvent.change(screen.getByRole("searchbox", { name: "Buscar usuário" }), {
       target: { value: "ninguém com esse nome" },
     });
-    expect(screen.getByText("Nenhum usuário corresponde à busca.")).toBeTruthy();
+    expect(await screen.findByText("Nenhum candidato corresponde à busca.", {}, { timeout: 2000 })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Usuário interno" })).toBeNull();
     expect((screen.getByRole("button", { name: "Convidar" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("mostra erro de carregamento e mantém o modal utilizável para fechar", async () => {
-    listUsers.mockRejectedValueOnce(new Error("sem permissão"));
+  it("mostra erro acessível de carregamento e mantém o modal utilizável para fechar", async () => {
+    listCollaboratorCandidates.mockRejectedValueOnce(new Error("sem permissão"));
     const { onClose } = renderModal();
-    expect(await screen.findByText("Não foi possível carregar os usuários internos.")).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Não foi possível carregar os candidatos a apoio.");
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("bloqueia as ações enquanto o convite está sendo enviado", () => {
-    // Promise pendente: a carga do IAM não termina durante o teste (evita act fora de escopo).
-    listUsers.mockReturnValueOnce(new Promise<UserDto[]>(() => {}));
+    // Promise pendente: a carga dos candidatos não termina durante o teste.
+    listCollaboratorCandidates.mockReturnValueOnce(new Promise<SupportChatCandidate[]>(() => {}));
     renderModal({ isLoading: true });
+    expect(screen.getByRole("status").textContent).toContain("Buscando candidatos…");
     expect((screen.getByRole("button", { name: "Convidando…" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
   });

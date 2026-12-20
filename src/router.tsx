@@ -223,9 +223,9 @@ export const routes: RouteObject[] = [
         // atendente feche ou navegue no detalhe do chamado.
         path: 'tickets/:id/chat',
         element: (
-          // Defense in depth: a API já exige Tickets.View, mas sem o gate a
-          // janela de chat renderizava a casca para quem não tem acesso.
-          <PermissionGate anyOf={['tickets.*', 'tickets.view', 'admin.*']}>
+          // Defense in depth: a API exige SupportChat.View; sem o gate a janela
+          // de chat renderizava a casca para quem não tem acesso ao chat.
+          <PermissionGate anyOf={['supportchat.*', 'supportchat.view', 'supportchat.edit', 'admin.*']}>
             <LazyPage><TicketChatWindow /></LazyPage>
           </PermissionGate>
         ),
@@ -235,7 +235,7 @@ export const routes: RouteObject[] = [
         // pela lista/detalhe do agent. Mesmo padrão das demais janelas.
         path: 'agents/:id/support-chat',
         element: (
-          <PermissionGate anyOf={['tickets.*', 'tickets.view', 'agents.*', 'admin.*']}>
+          <PermissionGate anyOf={['supportchat.*', 'supportchat.view', 'supportchat.edit', 'admin.*']}>
             <LazyPage><AgentSupportChatWindow /></LazyPage>
           </PermissionGate>
         ),

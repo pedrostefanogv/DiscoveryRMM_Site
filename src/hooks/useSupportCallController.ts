@@ -16,8 +16,8 @@ export interface UseSupportCallControllerParams {
   currentUserId: string | null;
   /**
    * Crie para conversa Active sempre que precisar observar capabilities
-   * (GET current exige Tickets.View). As ações de chamada continuam exigindo
-   * Tickets.Edit + o papel/permissão checados pela tela.
+   * (GET current exige SupportChat.View). As ações de chamada continuam exigindo
+   * SupportChat.Edit + o papel/permissão checados pela tela.
    */
   enabled: boolean;
   createSession?: SupportCallSessionFactory;
@@ -127,7 +127,7 @@ export const SUPPORT_CALL_PENDING_INVITES_QUERY_KEY = [
 ] as const;
 
 /**
- * Convites de chamada pendentes do usuário. O endpoint exige Tickets.Edit;
+ * Convites de chamada pendentes do usuário. O endpoint exige SupportChat.Edit;
  * portanto view-only não dispara polling que só receberia 403.
  */
 export function useSupportCallPendingInvites(enabled = true) {

@@ -107,7 +107,7 @@ import {
 type Tab = 'comments' | 'timeline' | 'attachments' | 'automation' | 'ai' | 'chat';
 
 /** Permissões que habilitam iniciar/responder o chat do chamado. */
-const TICKET_CHAT_PERMISSIONS = ['tickets.chat', 'tickets.*', 'tickets.edit', 'admin.*'];
+const TICKET_CHAT_PERMISSIONS = ['supportchat.edit', 'supportchat.*', 'admin.*'];
 
 type CommentSeed = {
   nonce: number;

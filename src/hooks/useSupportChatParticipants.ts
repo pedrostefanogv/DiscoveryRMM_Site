@@ -23,6 +23,14 @@ export const SUPPORT_CHAT_PENDING_INVITES_QUERY_KEY = [
   "pending",
 ] as const;
 
+export const SUPPORT_CHAT_COLLABORATOR_CANDIDATES_QUERY_KEY = [
+  ...TICKET_CHAT_QUERY_ROOT,
+  "collaborator-candidates",
+] as const;
+
+/** Teto pedido ao endpoint dedicado (o servidor limita a 1..50). */
+export const SUPPORT_CHAT_CANDIDATES_LIMIT = 50;
+
 function refreshSupportChat(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: TICKET_CHAT_QUERY_ROOT });
 }
@@ -68,6 +76,31 @@ export function useSupportChatParticipants(sessionId: string | undefined, enable
     // O recusar de um convite não gera sinal de atividade; o polling curto
     // também cobre a expiração feita pelo job de manutenção.
     refetchInterval: 15_000,
+  });
+}
+
+/**
+ * Candidatos a apoio via endpoint dedicado (Owner + SupportChat.Edit, sem
+ * Users.View). Recebe o termo já debounced; navegador/useDebouncedValue cuida
+ * de não disparar a cada tecla. O backend aplica o filtro e o limite.
+ */
+export function useSupportChatCollaboratorCandidates(
+  sessionId: string | null | undefined,
+  query: string,
+  enabled = true,
+) {
+  const term = query.trim();
+  return useQuery({
+    queryKey: [...SUPPORT_CHAT_COLLABORATOR_CANDIDATES_QUERY_KEY, sessionId ?? "", term],
+    queryFn: () =>
+      supportChatApi.listCollaboratorCandidates(
+        sessionId!,
+        term || undefined,
+        SUPPORT_CHAT_CANDIDATES_LIMIT,
+      ),
+    enabled: Boolean(sessionId) && enabled,
+    staleTime: 5_000,
+    retry: false,
   });
 }
 

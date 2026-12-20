@@ -28,6 +28,23 @@ describe("supportChatApi — contrato de participantes internos", () => {
     );
   });
 
+  it("consulta candidatos a apoio no endpoint dedicado com query/limite", async () => {
+    await supportChatApi.listCollaboratorCandidates("sessao-1");
+    expect(api.get).toHaveBeenCalledWith(
+      "/api/v1/support-chat/sessions/sessao-1/collaborator-candidates?limit=50",
+    );
+
+    await supportChatApi.listCollaboratorCandidates("sessao-1", "  Ana Silva  ");
+    expect(api.get).toHaveBeenLastCalledWith(
+      "/api/v1/support-chat/sessions/sessao-1/collaborator-candidates?query=Ana+Silva&limit=50",
+    );
+
+    await supportChatApi.listCollaboratorCandidates("sessao-1", "ana@exemplo.test", 12);
+    expect(api.get).toHaveBeenLastCalledWith(
+      "/api/v1/support-chat/sessions/sessao-1/collaborator-candidates?query=ana%40exemplo.test&limit=12",
+    );
+  });
+
   it("remove pelo userId na rota da sessão", async () => {
     await supportChatApi.removeParticipant("sessao-1", "user-2");
     expect(api.del).toHaveBeenCalledWith(

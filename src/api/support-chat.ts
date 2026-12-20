@@ -49,6 +49,14 @@ export interface SupportChatParticipant {
   expiresAt?: string | null;
 }
 
+/** Identidade mínima devolvida pelo endpoint de candidatos a apoio. */
+export interface SupportChatCandidate {
+  id: string;
+  displayName: string;
+  email: string;
+  username: string;
+}
+
 export const supportChatApi = {
   /** Sessão pendente/ativa da máquina (HasSession=false quando não há). */
   getCurrentForAgent: (agentId: string) =>
@@ -98,6 +106,21 @@ export const supportChatApi = {
   // autorização. O listar devolve inclusive Owner, convidados e histórico.
   listParticipants: (sessionId: string) =>
     api.get<SupportChatParticipant[]>(SESSIONS_BASE + "/" + sessionId + "/participants"),
+
+  /**
+   * Candidatos a apoio: endpoint dedicado que não exige Users.View. O
+   * backend só devolve usuários ativos com SupportChat.Edit no escopo do chat,
+   * exclui o próprio chamador e limita a 50 (default do servidor: 20).
+   */
+  listCollaboratorCandidates: (sessionId: string, query?: string, limit = 50) => {
+    const params = new URLSearchParams();
+    const trimmed = query?.trim();
+    if (trimmed) params.set("query", trimmed);
+    params.set("limit", String(limit));
+    return api.get<SupportChatCandidate[]>(
+      `${SESSIONS_BASE}/${sessionId}/collaborator-candidates?${params.toString()}`,
+    );
+  },
 
   inviteParticipant: (sessionId: string, userId: string) =>
     api.post<SupportChatParticipant>(SESSIONS_BASE + "/" + sessionId + "/participants", {

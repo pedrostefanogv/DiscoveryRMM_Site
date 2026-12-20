@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { iamApi, type UserDto } from "@/api/iam";
-import type { SupportChatParticipant } from "@/api/support-chat";
+import type { SupportChatCandidate, SupportChatParticipant } from "@/api/support-chat";
 import { Button } from "@/components/ui";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useSupportChatCollaboratorCandidates } from "@/hooks/useSupportChatParticipants";
+
+const SEARCH_DEBOUNCE_MS = 300;
 
 interface SupportChatInviteModalProps {
   open: boolean;
+  sessionId: string | null | undefined;
   isLoading: boolean;
   currentUserId: string | null;
   /** Membros atuais da sessão (Owner, apoios e convidados). */
@@ -21,50 +25,53 @@ function normalizeSearch(value: string): string {
     .trim();
 }
 
+function candidateName(candidate: SupportChatCandidate): string {
+  return (
+    candidate.displayName?.trim() ||
+    candidate.username?.trim() ||
+    candidate.email?.trim() ||
+    "Usuário interno"
+  );
+}
+
+function candidateOptionLabel(candidate: SupportChatCandidate): string {
+  const name = candidateName(candidate);
+  const username = candidate.username?.trim();
+  return username && username !== name ? `${name} (${username})` : name;
+}
+
 /**
- * Seletor de apoio interno. A fonte é a lista de usuários do IAM (o mesmo
- * seletor já usado em transferência), filtrada para usuários ativos e que ainda
- * não são Owner, colaborador ativo ou convidado pendente. Reconvites são
- * permitidos pelo backend e continuam disponíveis para quem recusou/saiu.
+ * Seletor de apoio interno. A fonte é o endpoint DEDICADO de candidatos
+ * (SupportChat.Edit + ownership), que não exige Users.View e já devolve apenas
+ * usuários ativos com acesso ao chat no escopo. Aqui ainda filtramos convite
+ * ativo e o próprio chamador; a API continua sendo a autoridade do convite.
+ *
+ * A busca é feita no servidor (nome, username e e-mail), com debounce local e
+ * limite 50. Reconvites continuam disponíveis para quem recusou/saiu.
  */
 export function SupportChatInviteModal({
   open,
+  sessionId,
   isLoading,
   currentUserId,
   participants,
   onConfirm,
   onClose,
 }: SupportChatInviteModalProps) {
-  const [users, setUsers] = useState<UserDto[]>([]);
-  const [loadingUsers, setLoadingUsers] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedUserId, setSelectedUserId] = useState("");
+  const debouncedQuery = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
+  const candidatesQuery = useSupportChatCollaboratorCandidates(
+    sessionId ?? undefined,
+    debouncedQuery,
+    open,
+  );
 
+  // Limpa a busca a cada abertura/fechamento (o pai mantém o modal montado).
   useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    setLoadingUsers(true);
-    setLoadFailed(false);
-    setUsers([]);
     setQuery("");
     setSelectedUserId("");
-    void iamApi
-      .listUsers()
-      .then((list) => {
-        if (cancelled) return;
-        setUsers(Array.isArray(list) ? list.filter((user) => user.isActive !== false) : []);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadFailed(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingUsers(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
+  }, [open, sessionId]);
 
   useEffect(() => {
     if (!open) return;
@@ -88,37 +95,42 @@ export function SupportChatInviteModal({
 
   const candidates = useMemo(
     () =>
-      users
-        .filter((user) => !blockedUserIds.has(user.id))
+      (candidatesQuery.data ?? [])
+        .filter((candidate) => !blockedUserIds.has(candidate.id))
         .sort((a, b) =>
-          (a.fullName || a.login).localeCompare(b.fullName || b.login, "pt-BR", {
-            sensitivity: "base",
-          }),
+          candidateName(a).localeCompare(candidateName(b), "pt-BR", { sensitivity: "base" }),
         ),
-    [blockedUserIds, users],
+    [blockedUserIds, candidatesQuery.data],
   );
 
   const filtered = useMemo(() => {
     const needle = normalizeSearch(query);
     if (!needle) return candidates;
-    return candidates.filter((user) =>
-      normalizeSearch(`${user.fullName} ${user.login} ${user.email}`).includes(needle),
+    return candidates.filter((candidate) =>
+      normalizeSearch(
+        `${candidate.displayName ?? ""} ${candidate.username ?? ""} ${candidate.email ?? ""}`,
+      ).includes(needle),
     );
   }, [candidates, query]);
 
   // A busca nunca pode deixar selecionado um usuário que sumiu da lista visível.
   useEffect(() => {
     if (!open) return;
-    if (!filtered.some((user) => user.id === selectedUserId)) {
+    if (!filtered.some((candidate) => candidate.id === selectedUserId)) {
       setSelectedUserId(filtered[0]?.id ?? "");
     }
   }, [filtered, open, selectedUserId]);
 
   if (!open) return null;
 
+  const waitingForCandidates =
+    query.trim() !== debouncedQuery.trim() || candidatesQuery.isFetching;
+  const loadFailed = candidatesQuery.isError;
+  const trimmedQuery = query.trim();
+
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!isLoading && selectedUserId) onConfirm(selectedUserId);
+    if (!isLoading && !waitingForCandidates && selectedUserId) onConfirm(selectedUserId);
   };
 
   return (
@@ -155,6 +167,7 @@ export function SupportChatInviteModal({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Nome, login ou e-mail"
             autoComplete="off"
+            aria-describedby="support-chat-invite-results-status"
             className="w-full rounded-lg border border-border bg-surface-light px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
           />
         </div>
@@ -163,30 +176,36 @@ export function SupportChatInviteModal({
           <label htmlFor="support-chat-invite-user" className="mb-1.5 block text-xs font-medium text-foreground">
             Usuário interno
           </label>
-          {loadingUsers ? (
-            <p className="text-xs text-muted">Carregando usuários…</p>
-          ) : loadFailed ? (
-            <p className="text-xs text-danger">Não foi possível carregar os usuários internos.</p>
-          ) : candidates.length === 0 ? (
-            <p className="text-xs text-muted">
-              Nenhum usuário interno elegível encontrado. Todos já participam ou não estão ativos.
-            </p>
-          ) : filtered.length === 0 ? (
-            <p className="text-xs text-muted">Nenhum usuário corresponde à busca.</p>
-          ) : (
-            <select
-              id="support-chat-invite-user"
-              className="w-full rounded-lg border border-border bg-surface-light px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
-              value={selectedUserId}
-              onChange={(event) => setSelectedUserId(event.target.value)}
-            >
-              {filtered.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.fullName ? `${user.fullName} (${user.login})` : user.login}
-                </option>
-              ))}
-            </select>
-          )}
+          <div id="support-chat-invite-results-status" aria-live="polite">
+            {waitingForCandidates ? (
+              <p role="status" className="text-xs text-muted">Buscando candidatos…</p>
+            ) : loadFailed ? (
+              <p role="alert" className="text-xs text-danger">
+                Não foi possível carregar os candidatos a apoio.
+              </p>
+            ) : candidates.length === 0 ? (
+              <p role="status" className="text-xs text-muted">
+                {trimmedQuery
+                  ? "Nenhum candidato corresponde à busca."
+                  : "Nenhum candidato elegível encontrado. Todos já participam ou não têm permissão para apoiar o chat."}
+              </p>
+            ) : filtered.length === 0 ? (
+              <p role="status" className="text-xs text-muted">Nenhum candidato corresponde à busca.</p>
+            ) : (
+              <select
+                id="support-chat-invite-user"
+                className="w-full rounded-lg border border-border bg-surface-light px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
+                value={selectedUserId}
+                onChange={(event) => setSelectedUserId(event.target.value)}
+              >
+                {filtered.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidateOptionLabel(candidate)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
 
         <div className="mt-4 rounded-lg border border-border bg-surface-light px-3 py-2 text-[11px] leading-relaxed text-muted">
@@ -202,7 +221,7 @@ export function SupportChatInviteModal({
           <Button
             type="submit"
             size="sm"
-            disabled={isLoading || loadingUsers || filtered.length === 0 || !selectedUserId}
+            disabled={isLoading || waitingForCandidates || loadFailed || filtered.length === 0 || !selectedUserId}
           >
             {isLoading ? "Convidando…" : "Convidar"}
           </Button>

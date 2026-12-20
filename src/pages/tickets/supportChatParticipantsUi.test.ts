@@ -22,6 +22,7 @@ describe("chat de suporte — integração de participantes internos", () => {
     expect(panel).toContain("<SupportPendingInvites");
     expect(panel).toContain("participants={participants}");
     expect(panel).toContain("<SupportChatInviteModal");
+    expect(panel).toContain("sessionId={sessionId}");
     expect(panel).toContain("currentUserId={currentUserId}");
     expect(panel).toContain("useInviteSupportChatParticipant(sessionId)");
     expect(panel).toContain("useRemoveSupportChatParticipant(sessionId)");
@@ -42,6 +43,17 @@ describe("chat de suporte — integração de participantes internos", () => {
     expect(panel).toContain("participants={participants}");
     expect(modals).toContain("participant.role === \"Collaborator\" && participant.status === \"Active\"");
     expect(modals).not.toContain("iamApi");
+  });
+
+  it("o convite usa o endpoint dedicado de candidatos, sem iamApi/Users.View", () => {
+    const invite = source("SupportChatInviteModal.tsx");
+    expect(invite).not.toContain("iamApi");
+    expect(invite).not.toContain("@/api/iam");
+    expect(invite).toContain("useSupportChatCollaboratorCandidates");
+    expect(invite).toContain("useDebouncedValue");
+    expect(invite).toContain("Buscando candidatos…");
+    expect(invite).toContain("role=\"alert\"");
+    expect(invite).toContain("support-chat-invite-results-status");
   });
 
   it("os avisos de visibilidade e de escopo aparecem antes de convidar/aceitar", () => {

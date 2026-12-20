@@ -31,7 +31,7 @@ const TICKET_STATIC_SUBROUTES = new Set([
 ]);
 
 const REMOTE_PERMISSIONS = ['agents.remote', 'agents.execute', 'agents.*', 'admin.*'];
-const CHAT_PERMISSIONS = ['tickets.chat', 'tickets.*', 'tickets.edit', 'admin.*'];
+const CHAT_PERMISSIONS = ['supportchat.view', 'supportchat.edit', 'supportchat.*', 'admin.*'];
 
 function resolveContextualItems(
   pathname: string,

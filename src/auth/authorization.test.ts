@@ -78,6 +78,17 @@ describe("useAuthorization — fail-closed", () => {
     expect(deploy.hasPermission("deploy.read")).toBe(true);
   });
 
+  it("reconhece as permissões dedicadas do chat no JWT, sem depender de Tickets/Users", () => {
+    const authz = renderAuthorization(
+      makeToken({ permissions: "SupportChat.View SupportChat.Edit" }),
+    );
+    expect(authz.hasPermission("supportchat.view")).toBe(true);
+    expect(authz.hasPermission("supportchat.edit")).toBe(true);
+    expect(authz.hasPermission("supportchat.*")).toBe(true);
+    expect(authz.hasPermission("users.view")).toBe(false);
+    expect(authz.hasPermission("tickets.view")).toBe(false);
+  });
+
   it("nega famílias para as quais o usuário não tem recurso correspondente", () => {
     const authz = renderAuthorization(makeToken({ permissions: "Tickets.View" }));
 

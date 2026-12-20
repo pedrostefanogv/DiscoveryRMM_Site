@@ -5,7 +5,7 @@ import { useAgent } from '@/hooks/useAgents';
 import { useTicket } from '@/hooks/useTickets';
 import TicketChatPanel from './TicketChatPanel';
 
-const TICKET_CHAT_PERMISSIONS = ['tickets.chat', 'tickets.*', 'tickets.edit', 'admin.*'];
+const TICKET_CHAT_PERMISSIONS = ['supportchat.edit', 'supportchat.*', 'admin.*'];
 
 /**
  * Janela DEDICADA do chat do chamado (aberta por window.open, como o acesso

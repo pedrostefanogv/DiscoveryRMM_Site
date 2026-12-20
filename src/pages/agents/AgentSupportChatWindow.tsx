@@ -7,7 +7,7 @@ import { useAllSites } from "@/hooks/useSites";
 import { createAgentSupportChatClient } from "@/hooks/supportChatClient";
 import SupportChatPanel from "@/pages/tickets/SupportChatPanel";
 
-const SUPPORT_CHAT_PERMISSIONS = ['tickets.chat', 'tickets.*', 'tickets.edit', 'admin.*'];
+const SUPPORT_CHAT_PERMISSIONS = ['supportchat.edit', 'supportchat.*', 'admin.*'];
 
 /**
  * Janela DEDICADA do chat de suporte da MÁQUINA (sem chamado), aberta pela
