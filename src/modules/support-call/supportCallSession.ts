@@ -675,8 +675,15 @@ export class SupportCallSession {
     if (!this.mesh || !this.meshState) return "joining";
     switch (this.meshState.phase) {
       case "connected":
+        // A malha só sai de idle quando existe ao menos um peer conectado.
+        // Exigir o peer evita um falso 'connected' em snapshots sintéticos.
+        return this.meshState.peers.some((peer) => peer.connectionState === "connected")
+          ? "connected"
+          : "joining";
       case "idle":
-        return "connected";
+        // Após o join (transporte já conectado) a malha começa idle, à espera
+        // do primeiro ready. Ela ainda não está conectada.
+        return "joining";
       case "degraded":
         return "degraded";
       case "failed":
@@ -787,6 +794,10 @@ export class SupportCallSession {
       return this.snapshot;
     } catch (error) {
       if (!this.disposed) {
+        // Gate antigo não pode continuar dizendo 'WebRTC pronto' enquanto o
+        // current está falhando. Volta ao estado desconhecido; o próximo
+        // refresh bem-sucedido restaura as capabilities do servidor.
+        this.capabilities = null;
         this.error = toFailure(error, "api");
         this.emit();
       }

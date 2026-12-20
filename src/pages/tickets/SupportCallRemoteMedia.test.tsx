@@ -248,7 +248,10 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
 
     fireEvent.click(toggle);
+    expect(screen.getByTestId("support-call-video-toggle")).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
+    expect(document.activeElement).toBe(overlay);
     const videos = overlay.querySelectorAll("video");
     expect(videos).toHaveLength(1);
     expect(videos[0].muted).toBe(true);
@@ -256,6 +259,41 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     expect(within(overlay).getByText("Carlos Apoio")).toBeTruthy();
     expect(within(overlay).queryByText("Bia Apoio")).toBeNull();
     expect(within(overlay).queryByText("Câmera desligada")).toBeNull();
+  });
+
+  it("mantém o gatilho montado, foca o painel ao abrir e devolve o foco ao recolher", () => {
+    const media = makeStream({ audio: true, video: true });
+    render(<SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />);
+    const trigger = screen.getByTestId("support-call-video-toggle");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(trigger);
+    const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
+    expect(trigger.isConnected).toBe(true);
+    expect(screen.getByTestId("support-call-video-toggle")).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(overlay);
+
+    // O próprio gatilho recolhe e recebe o foco de volta.
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
+    expect(screen.getByTestId("support-call-video-toggle")).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("Escape fecha o painel e devolve o foco ao gatilho", () => {
+    const media = makeStream({ audio: true, video: true });
+    render(<SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />);
+    const trigger = screen.getByTestId("support-call-video-toggle");
+    fireEvent.click(trigger);
+    expect(screen.getByRole("region", { name: "Vídeo da chamada" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Vídeo da chamada" }));
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("mudo/ended esconde o overlay e o botão; desmutar restaura o que estava aberto", async () => {
@@ -311,9 +349,13 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     fireEvent.click(screen.getByTestId("support-call-video-toggle"));
     const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
     const video = overlay.querySelector("video")!;
-    fireEvent.click(within(overlay).getByRole("button", { name: "Recolher vídeo da chamada" }));
+    const trigger = screen.getByTestId("support-call-video-toggle");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(within(overlay).getByRole("button", { name: "Fechar painel de vídeo" }));
     expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
-    expect(screen.getByTestId("support-call-video-toggle").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("support-call-video-toggle")).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
     expect(video.srcObject).toBeNull();
 
     fireEvent.click(screen.getByTestId("support-call-video-toggle"));

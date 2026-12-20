@@ -18,6 +18,7 @@ import {
 } from "./index";
 import { SupportCallMediaError, type SupportCallMediaAdapter } from "./supportCallMedia";
 import { supportCallParticipantKey, type SupportCallWireMessage } from "./supportCallWire";
+import { describeSupportCallIndicator } from "@/pages/tickets/SupportCallIndicator";
 
 const SESSION_ID = "session-1";
 const CALL_ID = "call-1";
@@ -407,6 +408,36 @@ describe("SupportCallSession — estado, polling e início", () => {
     expect((await h.session.refresh()).capabilities).toBeNull();
   });
 
+  it("falha no refresh invalida o gate antigo até o próximo sucesso", async () => {
+    const h = createHarness();
+    const available = {
+      webRtcEnabled: true,
+      callsEnabled: true,
+      emergencyDisabled: false,
+      callAvailable: true,
+      callUnavailableReason: "available",
+      webRtcSource: "Global",
+      callsSource: "Client",
+    };
+    h.api.current.mockResolvedValueOnce({ hasCall: false, capabilities: available });
+    await h.session.refresh();
+
+    h.api.current.mockRejectedValueOnce(new Error("API fora do ar"));
+    await expect(h.session.refresh()).rejects.toThrow("API fora do ar");
+    const failed = h.session.getSnapshot();
+    expect(failed.error?.source).toBe("api");
+    expect(failed.capabilities).toBeNull();
+    expect(describeSupportCallIndicator(failed)).toMatchObject({
+      key: "capabilities-unavailable",
+      label: "WebRTC indisponível",
+    });
+
+    h.api.current.mockResolvedValueOnce({ hasCall: false, capabilities: available });
+    const restored = await h.session.refresh();
+    expect(restored.capabilities).toEqual(available);
+    expect(describeSupportCallIndicator(restored)?.key).toBe("ready");
+  });
+
   it("startCall pede o microfone no gesto, fica em ringing e faz join automático após o aceite", async () => {
     const h = createHarness();
     const ringing = makeCall({ status: "Ringing", acceptedAt: null, startedAt: null, participants: [
@@ -437,7 +468,8 @@ describe("SupportCallSession — estado, polling e início", () => {
     expect(h.transports[0].subject).toBe(INBOUND);
     expect(h.transports[0].options.initialCredentials.jwt).toBe("support-call-jwt");
     expect(h.transports[0].options.initialCredentials.nkeySeed).toBe("SUPPORT-CALL-SEED");
-    expect(h.session.getSnapshot().connection).toBe("connected");
+    expect(h.session.getSnapshot().mesh?.phase).toBe("idle");
+    expect(h.session.getSnapshot().connection).toBe("joining");
     expect(h.session.getSnapshot().local).toMatchObject({ participantId: SELF_ID, generation: 1 });
     expect(h.meshes[0].setLocalAudioTrack).toHaveBeenCalledWith(h.audio.media);
     const ready = wireMessages(h.transports[0]).find(({ message }) => message.type === "ready");
@@ -473,6 +505,23 @@ describe("SupportCallSession — estado, polling e início", () => {
 });
 
 describe("SupportCallSession — sinalização NATS scoped e malha", () => {
+  it("snapshot real pós-join: mesh idle e transporte conectado não é WebRTC conectado", async () => {
+    const h = createHarness();
+    await setupJoined(h);
+    const snapshot = h.session.getSnapshot();
+    expect(snapshot.phase).toBe("active");
+    expect(snapshot.local).not.toBeNull();
+    expect(snapshot.transport).toBe("connected");
+    expect(snapshot.mesh?.phase).toBe("idle");
+    expect(snapshot.mesh?.peers).toEqual([]);
+    expect(snapshot.connection).toBe("joining");
+
+    const info = describeSupportCallIndicator(snapshot);
+    expect(info?.key).toBe("joining");
+    expect(info?.label).toBe("WebRTC conectando…");
+    expect(info?.label).not.toBe("WebRTC conectado");
+  });
+
   it("só oferta depois do ready do par (papel determinístico) e responde ao anúncio", async () => {
     const h = createHarness();
     const { mesh, transport } = await setupJoined(h);
@@ -681,7 +730,7 @@ describe("SupportCallSession — mídia local, lease e cleanup", () => {
     expect(h.session.getSnapshot().local?.generation).toBe(2);
     expect(h.meshes).toHaveLength(1);
     expect(mesh.close).not.toHaveBeenCalled();
-    expect(h.session.getSnapshot().connection).toBe("connected");
+    expect(h.session.getSnapshot().connection).toBe("joining");
   });
 
   it("leave e dispose param tracks, fecham malha e transporte apenas uma vez", async () => {

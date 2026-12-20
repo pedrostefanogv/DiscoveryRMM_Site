@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SupportCallCapabilitiesDto } from "@/api/support-calls";
-import type { SupportCallSessionState } from "@/modules/support-call";
+import type { SupportCallMeshState, SupportCallSessionState } from "@/modules/support-call";
 import { SupportCallIndicator, describeSupportCallIndicator } from "./SupportCallIndicator";
 
 function cap(overrides: Partial<SupportCallCapabilitiesDto> = {}): SupportCallCapabilitiesDto {
@@ -50,12 +50,36 @@ const local = {
   leaseExpiresAt: "2026-12-19T22:00:00Z",
 };
 
+function connectedMesh(overrides: Partial<SupportCallMeshState> = {}): SupportCallMeshState {
+  return {
+    selfId: "self-p",
+    phase: "connected",
+    peers: [
+      {
+        peerId: "peer-1",
+        role: "offerer",
+        generation: 1,
+        connectionState: "connected",
+        iceConnectionState: "connected",
+        hasRemoteAudio: true,
+        hasRemoteVideo: false,
+      },
+    ],
+    localAudioMuted: false,
+    localVideoMuted: false,
+    hasLocalAudioTrack: true,
+    hasLocalVideoTrack: false,
+    ...overrides,
+  };
+}
+
 function inCall(overrides: Partial<SupportCallSessionState> = {}): SupportCallSessionState {
   return makeState({
     phase: "active",
     connection: "connected",
     transport: "connected",
     local,
+    mesh: connectedMesh(),
     canJoin: false,
     capabilities: cap({ callAvailable: false, callUnavailableReason: "calls_disabled", callsEnabled: false }),
     ...overrides,
@@ -108,6 +132,32 @@ describe("SupportCallIndicator (fora da chamada)", () => {
     const { container } = render(<SupportCallIndicator state={null} />);
     expect(container.firstChild).toBeNull();
   });
+
+  it("sem capabilities e sem erro ainda não inventa selo", () => {
+    const { container } = render(<SupportCallIndicator state={makeState({ capabilities: null })} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("não fica WebRTC pronto quando as capabilities viram desconhecidas após falha de refresh", () => {
+    render(
+      <SupportCallIndicator
+        state={makeState({
+          capabilities: null,
+          error: {
+            code: "network_error",
+            message: "Falha de rede ao consultar a chamada.",
+            source: "api",
+            recoverable: true,
+          },
+        })}
+      />,
+    );
+    const badge = screen.getByTestId("support-call-indicator");
+    expect(badge.getAttribute("data-call-indicator")).toBe("capabilities-unavailable");
+    expect(badge.getAttribute("aria-label")).toContain("WebRTC indisponível");
+    expect(badge.getAttribute("aria-label")).not.toContain("WebRTC pronto");
+    expect(badge.getAttribute("aria-label")).not.toMatch(/WebRTC conectado/i);
+  });
 });
 
 describe("SupportCallIndicator (durante a chamada)", () => {
@@ -118,6 +168,39 @@ describe("SupportCallIndicator (durante a chamada)", () => {
     expect(badge.getAttribute("aria-label")).toContain("WebRTC conectado");
     // O gate desligado não esconde uma chamada já em andamento.
     expect(badge.getAttribute("aria-label")).not.toContain("desativadas");
+  });
+
+  it("não diz WebRTC conectado com malha idle e zero peers, mesmo que connection esteja connected", () => {
+    // Snapshot real depois do join: transporte conectado, porém a malha ainda
+    // está idle à espera do primeiro ready (connection() antigo dizia connected).
+    const state = inCall({
+      connection: "connected",
+      transport: "connected",
+      mesh: connectedMesh({ phase: "idle", peers: [] }),
+    });
+    render(<SupportCallIndicator state={state} />);
+    const badge = screen.getByTestId("support-call-indicator");
+    expect(badge.getAttribute("data-call-indicator")).toBe("joining");
+    expect(badge.getAttribute("aria-label")).toContain("WebRTC conectando…");
+    expect(badge.getAttribute("aria-label")).not.toMatch(/WebRTC conectado/i);
+    expect(screen.getByText("WebRTC conectando…")).toBeTruthy();
+  });
+
+  it("não diz conectado com mesh connected se nenhum peer estiver conectado", () => {
+    const mesh = connectedMesh();
+    const state = inCall({
+      connection: "connected",
+      transport: "connected",
+      mesh: {
+        ...mesh,
+        peers: [{ ...mesh.peers[0], connectionState: "connecting", iceConnectionState: "checking" }],
+      },
+    });
+    render(<SupportCallIndicator state={state} />);
+    const badge = screen.getByTestId("support-call-indicator");
+    expect(badge.getAttribute("data-call-indicator")).toBe("joining");
+    expect(badge.getAttribute("aria-label")).toContain("WebRTC conectando…");
+    expect(badge.getAttribute("aria-label")).not.toMatch(/WebRTC conectado/i);
   });
 
   it("nunca diz conectado para quem ainda não entrou", () => {

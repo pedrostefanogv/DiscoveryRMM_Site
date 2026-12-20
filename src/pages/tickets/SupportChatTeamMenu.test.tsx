@@ -73,7 +73,7 @@ describe("SupportChatTeamMenu — Equipe no cabeçalho em popover", () => {
     expect(screen.queryByRole("dialog", { name: "Equipe do atendimento" })).toBeNull();
   });
 
-  it("remove pelo mesmo contrato de participantes, dentro do painel", () => {
+  it("fecha o popover e delega a remoção antes do ConfirmDialog abrir", () => {
     const onRemove = vi.fn();
     renderMenu({ onRemove });
     fireEvent.click(screen.getByTestId("support-chat-team-button"));
@@ -81,6 +81,9 @@ describe("SupportChatTeamMenu — Equipe no cabeçalho em popover", () => {
     expect(onRemove).toHaveBeenCalledTimes(1);
     const removed = (onRemove.mock.calls[0] as [SupportChatParticipant] | undefined)?.[0];
     expect(removed).toMatchObject({ id: "carlos-1", status: "Active" });
+    // O ConfirmDialog do pai assume o foco/Escape a partir daqui; o popover já saiu.
+    expect(screen.queryByRole("dialog", { name: "Equipe do atendimento" })).toBeNull();
+    expect(screen.getByTestId("support-chat-team-button").getAttribute("aria-expanded")).toBe("false");
   });
 
   it("Escape fecha e devolve o foco ao botão Equipe", () => {

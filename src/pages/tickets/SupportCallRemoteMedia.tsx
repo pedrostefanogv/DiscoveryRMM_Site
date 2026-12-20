@@ -331,6 +331,10 @@ function LiveVideoTile({ feed }: { feed: SupportCallLiveVideoFeed }) {
  * Overlay recolhível de vídeo, para ficar dentro da área relativa da conversa.
  * Sem track viva não renderiza nem o botão: não há placeholder de câmera
  * desligada. O botão compacto não ocupa espaço no fluxo.
+ *
+ * Enquanto aberto, o gatilho permanece montado com aria-expanded=true e o
+ * painel recebe foco. Recolher (clique, botão do painel ou Escape) devolve o
+ * foco ao gatilho.
  */
 export function SupportCallVideoOverlay({
   state,
@@ -344,19 +348,54 @@ export function SupportCallVideoOverlay({
   const callKey = `${state?.call?.id ?? ""}|${state?.local?.participantId ?? ""}`;
   const [openForKey, setOpenForKey] = useState<string | null>(null);
   const open = openForKey === callKey;
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  const closeOverlay = useCallback(() => {
+    setOpenForKey(null);
+    triggerRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeOverlay();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, closeOverlay]);
 
   if (feeds.length === 0) return null;
 
-  if (!open) {
-    return (
+  const toggleLabel = open
+    ? `Recolher vídeo da chamada (${feeds.length})`
+    : `Abrir vídeo da chamada (${feeds.length})`;
+
+  return (
+    <>
       <button
+        ref={triggerRef}
         type="button"
         data-testid="support-call-video-toggle"
-        aria-expanded="false"
+        aria-expanded={open}
         aria-controls={panelId}
-        aria-label={`Abrir vídeo da chamada (${feeds.length})`}
-        title="Abrir vídeo da chamada"
-        onClick={() => setOpenForKey(callKey)}
+        aria-label={toggleLabel}
+        title={open ? "Recolher vídeo da chamada" : "Abrir vídeo da chamada"}
+        onClick={() => {
+          if (open) {
+            closeOverlay();
+            return;
+          }
+          setOpenForKey(callKey);
+        }}
         className="absolute right-2 top-2 z-20 inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface/95 px-2.5 text-[11px] font-medium text-foreground shadow-md backdrop-blur-sm transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
       >
         <Icon name="videocam" className="h-3.5 w-3.5" aria-hidden />
@@ -365,34 +404,35 @@ export function SupportCallVideoOverlay({
           {feeds.length}
         </span>
       </button>
-    );
-  }
-
-  return (
-    <section
-      id={panelId}
-      role="region"
-      aria-label="Vídeo da chamada"
-      data-testid="support-call-video-overlay"
-      className="absolute right-2 top-2 z-20 max-h-[70%] w-[min(19rem,calc(100%-1rem))] overflow-y-auto rounded-xl border border-border bg-surface/95 p-1.5 shadow-2xl backdrop-blur-md"
-    >
-      <div className="flex items-center justify-between gap-2 px-1 py-0.5">
-        <p className="text-[11px] font-semibold text-foreground">Vídeo da chamada</p>
-        <button
-          type="button"
-          onClick={() => setOpenForKey(null)}
-          aria-label="Recolher vídeo da chamada"
-          title="Recolher vídeo"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+      {open && (
+        <section
+          ref={panelRef}
+          id={panelId}
+          role="region"
+          aria-label="Vídeo da chamada"
+          data-testid="support-call-video-overlay"
+          tabIndex={-1}
+          className="absolute right-2 top-11 z-20 max-h-[70%] w-[min(19rem,calc(100%-1rem))] overflow-y-auto rounded-xl border border-border bg-surface/95 p-1.5 shadow-2xl outline-none backdrop-blur-md"
         >
-          <Icon name="close" className="h-3.5 w-3.5" aria-hidden />
-        </button>
-      </div>
-      <div className="mt-1 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-        {feeds.map((feed) => (
-          <LiveVideoTile key={feed.peerId} feed={feed} />
-        ))}
-      </div>
-    </section>
+          <div className="flex items-center justify-between gap-2 px-1 py-0.5">
+            <p className="text-[11px] font-semibold text-foreground">Vídeo da chamada</p>
+            <button
+              type="button"
+              onClick={closeOverlay}
+              aria-label="Fechar painel de vídeo"
+              title="Recolher vídeo"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+            >
+              <Icon name="close" className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </div>
+          <div className="mt-1 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {feeds.map((feed) => (
+              <LiveVideoTile key={feed.peerId} feed={feed} />
+            ))}
+          </div>
+        </section>
+      )}
+    </>
   );
 }

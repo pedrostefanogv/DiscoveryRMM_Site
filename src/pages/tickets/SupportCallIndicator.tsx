@@ -30,9 +30,10 @@ function sourceLabel(source: string | null | undefined): string {
 /**
  * Traduz o snapshot/`capabilities` para o selo compacto do cabeçalho.
  *
- * REGRA: só existe 'WebRTC conectado' quando há chamada ativa, há entrada local e o
- * mesh E a sinalização estão conectados. Fora de chamada o rótulo descreve o
- * gate (pronto/desligado/desativado), nunca um estado de conexão.
+ * REGRA: só existe 'WebRTC conectado' quando há chamada ativa, há entrada local,
+ * a malha está com phase 'connected' e ao menos um peer conectado, e a
+ * sinalização está conectada. Fora de chamada o rótulo descreve o gate
+ * (pronto/desligado/desativado), nunca um estado de conexão.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function describeSupportCallIndicator(
@@ -86,6 +87,20 @@ export function describeSupportCallIndicator(
       };
     }
     if (state.connection === 'connected' && state.transport === 'connected') {
+      // `connection` também era 'connected' com a malha ainda idle (zero peers),
+      // logo após o join e antes do primeiro ready. Só entregue 'conectado'
+      // quando a malha real estiver conectada a pelo menos um peer.
+      const meshConnected =
+        state.mesh?.phase === 'connected' &&
+        state.mesh.peers.some((peer) => peer.connectionState === 'connected');
+      if (!meshConnected) {
+        return {
+          key: 'joining',
+          label: 'WebRTC conectando…',
+          description: 'Aguardando a conexão WebRTC com os participantes da chamada…',
+          tone: 'warning',
+        };
+      }
       return {
         key: 'connected',
         label: 'WebRTC conectado',
@@ -102,7 +117,18 @@ export function describeSupportCallIndicator(
   }
 
   const gate = capabilities ?? state?.capabilities ?? null;
-  if (!gate) return null;
+  if (!gate) {
+    if (state?.error) {
+      return {
+        key: 'capabilities-unavailable',
+        label: 'WebRTC indisponível',
+        description:
+          'Não foi possível verificar a disponibilidade das chamadas agora. O chat de texto continua funcionando.',
+        tone: 'warning',
+      };
+    }
+    return null;
+  }
 
   const callsOrigin = sourceLabel(gate.callsSource);
   const webrtcOrigin = sourceLabel(gate.webRtcSource);

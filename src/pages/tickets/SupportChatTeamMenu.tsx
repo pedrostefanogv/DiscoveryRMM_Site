@@ -44,6 +44,16 @@ export function SupportChatTeamMenu({
     window.requestAnimationFrame(() => triggerRef.current?.focus());
   }, []);
 
+  // Remover abre um ConfirmDialog no painel. O popover precisa sair antes para
+  // não concorrer com o foco/Escape do modal (o modal cuida do próprio foco).
+  const handleRemove = useCallback(
+    (participant: SupportChatParticipant) => {
+      setOpen(false);
+      onRemove(participant);
+    },
+    [onRemove],
+  );
+
   const teamCount = participants.filter(
     (participant) => participant.status === 'Active' || participant.status === 'Invited',
   ).length;
@@ -90,7 +100,7 @@ export function SupportChatTeamMenu({
             setOpen(false);
             onInvite();
           }}
-          onRemove={onRemove}
+          onRemove={handleRemove}
         />
       </SupportHeaderPopover>
     </div>

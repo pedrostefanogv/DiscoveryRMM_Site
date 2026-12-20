@@ -110,7 +110,17 @@ function hostState(overrides: Partial<SupportCallSessionState> = {}): SupportCal
     mesh: {
       selfId: SELF,
       phase: "connected",
-      peers: [],
+      peers: [
+        {
+          peerId: GUEST,
+          role: "offerer",
+          generation: 1,
+          connectionState: "connected",
+          iceConnectionState: "connected",
+          hasRemoteAudio: true,
+          hasRemoteVideo: false,
+        },
+      ],
       localAudioMuted: false,
       localVideoMuted: false,
       hasLocalAudioTrack: true,
@@ -239,6 +249,26 @@ describe("SupportCallControlsView — faixa compacta", () => {
     expect(within(bar).getByTestId("support-call-details-button").getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("faixa não anuncia conectado enquanto a malha está idle e sem peers", () => {
+    const state = hostState({
+      connection: "connected",
+      transport: "connected",
+      mesh: {
+        selfId: SELF,
+        phase: "idle",
+        peers: [],
+        localAudioMuted: false,
+        localVideoMuted: false,
+        hasLocalAudioTrack: true,
+        hasLocalVideoTrack: true,
+      },
+    });
+    render(<SupportCallControlsView {...viewProps({ state })} />);
+    const bar = screen.getByTestId("support-call-bar");
+    expect(bar.textContent).toContain("WebRTC conectando…");
+    expect(bar.textContent).not.toMatch(/WebRTC conectado/i);
+  });
+
   it("troca o rótulo de mudo/câmera conforme o estado real das tracks", () => {
     const state = hostState({
       media: {
@@ -298,6 +328,15 @@ describe("SupportCallControlsView — faixa compacta", () => {
     expect(within(dialog).getByText(/Novos convites estão indisponíveis/)).toBeTruthy();
     expect(within(dialog).queryByRole("combobox")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Enviar convite" })).toBeNull();
+  });
+
+  it("diz que não foi possível verificar os convites quando capabilities está desconhecida", () => {
+    const state = hostState({ capabilities: null });
+    render(<SupportCallControlsView {...viewProps({ state })} />);
+    const dialog = openDetails();
+    expect(within(dialog).getByText(/Não foi possível verificar a disponibilidade dos convites agora/)).toBeTruthy();
+    expect(within(dialog).queryByText(/Novos convites estão indisponíveis/)).toBeNull();
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
   });
 
   it("para apoio convidado, oferece Sair no popover e não mostra gestão de Host", () => {
@@ -384,6 +423,81 @@ describe("SupportCallControlsView — faixa compacta", () => {
     rerender(<SupportCallControlsView {...props} isOwner={false} />);
     dialog = screen.getByRole("dialog", { name: "Detalhes da chamada" });
     expect(within(dialog).queryByRole("button", { name: "Cancelar chamada" })).toBeNull();
+  });
+
+  it("fecha os detalhes quando o gatilho muda de ringing para active na mesma chamada", () => {
+    const ringingCall = makeCall({
+      status: "Ringing",
+      participants: [
+        callParticipant(SELF, "Host", "Ana Responsável", "Active", SELF_USER),
+        callParticipant(END_USER, "EndUser", "Pessoa atendida", "Invited"),
+      ],
+    });
+    const ringing = makeState({
+      phase: "ringing",
+      call: ringingCall,
+      me: ringingCall.participants[0],
+      connection: "not_joined",
+    });
+    const props = viewProps({ state: ringing, chatParticipants: [] });
+    const { rerender } = render(<SupportCallControlsView {...props} />);
+    expect(openDetails()).toBeTruthy();
+
+    // Mesmo call.id e mesmo local (null): só a fase mudou ringing -> active.
+    const activeCall = makeCall({
+      id: ringingCall.id,
+      participants: [
+        callParticipant(SELF, "Host", "Ana Responsável", "Active", SELF_USER),
+        callParticipant(END_USER, "EndUser", "Pessoa atendida", "Active"),
+      ],
+    });
+    const active = makeState({
+      phase: "active",
+      call: activeCall,
+      me: activeCall.participants[0],
+      connection: "not_joined",
+      transport: "disconnected",
+      canJoin: true,
+    });
+    rerender(<SupportCallControlsView {...props} state={active} />);
+    expect(screen.queryByRole("dialog", { name: "Detalhes da chamada" })).toBeNull();
+    expect(screen.getByTestId("support-call-details-button").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("zera confirmação de encerrar e seleção de convite quando muda o papel hospedeiro", () => {
+    const call = makeCall();
+    const host = call.participants[0];
+    const guest = call.participants[1];
+    const manyParticipants = [...chatParticipants, collaborator("chat-dora", "user-dora", "Dora Apoio")];
+    const hostProps = viewProps({ state: hostState({ me: host }), chatParticipants: manyParticipants });
+    const guestState = hostState({
+      me: guest,
+      local: {
+        participantId: GUEST,
+        role: "Guest",
+        generation: 1,
+        leaseExpiresAt: "2026-12-19T22:00:00Z",
+      },
+    });
+    const { rerender } = render(<SupportCallControlsView {...hostProps} />);
+    let dialog = openDetails();
+    const select = within(dialog).getByRole("combobox", { name: /Colaborador ativo para convidar/ }) as HTMLSelectElement;
+    expect(select.value).toBe(EXTRA_USER);
+    fireEvent.change(select, { target: { value: "user-dora" } });
+    expect((within(dialog).getByRole("combobox", { name: /Colaborador ativo para convidar/ }) as HTMLSelectElement).value).toBe("user-dora");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Encerrar chamada" }));
+    expect(within(dialog).getByRole("group", { name: "Confirmar encerramento da chamada" })).toBeTruthy();
+
+    rerender(<SupportCallControlsView {...hostProps} state={guestState} />);
+    expect(screen.queryByRole("dialog", { name: "Detalhes da chamada" })).toBeNull();
+
+    // Volta ao host na mesma chamada: nada do estado anterior pode reaparecer.
+    rerender(<SupportCallControlsView {...hostProps} state={hostState({ me: host })} />);
+    dialog = openDetails();
+    expect(within(dialog).queryByRole("group", { name: "Confirmar encerramento da chamada" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Encerrar chamada" })).toBeTruthy();
+    const resetSelect = within(dialog).getByRole("combobox", { name: /Colaborador ativo para convidar/ }) as HTMLSelectElement;
+    expect(resetSelect.value).toBe(EXTRA_USER);
   });
 
   it("compacta convites de outra chamada e só oferece Entrar quando disponível", () => {

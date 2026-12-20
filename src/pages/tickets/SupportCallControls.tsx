@@ -250,17 +250,50 @@ export function SupportCallControlsView({
   const local = state.local;
   const busy = state.busy !== null || state.connection === "joining";
   const capabilityAvailable = state.capabilities?.callAvailable === true;
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const isHost = local?.role === "Host";
+  const currentInvite = call ? pendingInvites.find((invite) => invite.id === call.id) : undefined;
+  const otherInvites = pendingInvites.filter((invite) => invite.id !== call?.id);
+  const availableForJoin = capabilityAvailable && canManage;
+  const joinAllowed =
+    availableForJoin && (state.canJoin || isOwner || Boolean(currentInvite));
+  const canSeeActiveWithoutLocal =
+    canManage && (state.canJoin || isOwner || Boolean(currentInvite));
+  const canEnd = canManage && (local ? isHost : isOwner);
+
+  // O gatilho de detalhes vive em três faixas diferentes (ringing, chamada
+  // ativa com local e chamada ativa aguardando entrada). Se a fase ou a
+  // condição que o hospeda mudar, o popover não pode continuar aberto.
+  const detailsHostKind = !call
+    ? "none"
+    : state.phase === "ringing"
+      ? "ringing"
+      : state.phase === "active"
+        ? local
+          ? "joined"
+          : canSeeActiveWithoutLocal
+            ? "waiting"
+            : "none"
+        : "none";
+  const detailsHostKey = [
+    state.phase,
+    detailsHostKind,
+    call?.id ?? "",
+    local?.participantId ?? "",
+    local?.role ?? "",
+  ].join("|");
+
+  const [detailsOpenForKey, setDetailsOpenForKey] = useState<string | null>(null);
   const [inviteUserId, setInviteUserId] = useState("");
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const detailsOpen = detailsOpenForKey === detailsHostKey;
   const detailsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const detailsPanelId = `support-call-details-${useId().replace(/:/g, "")}`;
 
   useEffect(() => {
-    setDetailsOpen(false);
+    setDetailsOpenForKey(null);
     setInviteUserId("");
     setConfirmEnd(false);
-  }, [call?.id, local?.participantId]);
+  }, [detailsHostKey]);
 
   const visibleCallParticipants = useMemo(
     () =>
@@ -292,16 +325,6 @@ export function SupportCallControlsView({
   )
     ? inviteUserId
     : (eligibleCollaborators[0]?.userId ?? "");
-
-  const isHost = local?.role === "Host";
-  const currentInvite = call ? pendingInvites.find((invite) => invite.id === call.id) : undefined;
-  const otherInvites = pendingInvites.filter((invite) => invite.id !== call?.id);
-  const availableForJoin = capabilityAvailable && canManage;
-  const joinAllowed =
-    availableForJoin && (state.canJoin || isOwner || Boolean(currentInvite));
-  const canSeeActiveWithoutLocal =
-    canManage && (state.canJoin || isOwner || Boolean(currentInvite));
-  const canEnd = canManage && (local ? isHost : isOwner);
 
   const errorPresentation = error ? supportCallErrorPresentation(error) : null;
   const errorLine = error && errorPresentation ? (
@@ -357,14 +380,18 @@ export function SupportCallControlsView({
   );
 
   const closeDetailsAndFocus = () => {
-    setDetailsOpen(false);
+    setDetailsOpenForKey(null);
     window.requestAnimationFrame(() => detailsTriggerRef.current?.focus());
   };
 
   const invitePanel = isHost && state.phase === "active" && local ? (
     <div className="rounded-lg border border-border bg-surface-light/60 p-2.5">
       <p className="text-[11px] font-medium text-foreground">Convidar apoio para a chamada</p>
-      {!capabilityAvailable ? (
+      {state.capabilities == null ? (
+        <p className="mt-1 text-[11px] text-muted">
+          Não foi possível verificar a disponibilidade dos convites agora.
+        </p>
+      ) : !capabilityAvailable ? (
         <p className="mt-1 text-[11px] text-muted">Novos convites estão indisponíveis pela política atual.</p>
       ) : eligibleCollaborators.length === 0 ? (
         <p className="mt-1 text-[11px] text-muted">Nenhum apoio ativo disponível para convidar.</p>
@@ -431,7 +458,7 @@ export function SupportCallControlsView({
               variant="danger"
               onClick={() => {
                 setConfirmEnd(false);
-                setDetailsOpen(false);
+                setDetailsOpenForKey(null);
                 onEndCall();
               }}
               disabled={busy}
@@ -533,7 +560,9 @@ export function SupportCallControlsView({
         aria-controls={detailsPanelId}
         aria-label="Detalhes da chamada"
         title="Detalhes da chamada"
-        onClick={() => setDetailsOpen((open) => !open)}
+        onClick={() =>
+          setDetailsOpenForKey((current) => (current === detailsHostKey ? null : detailsHostKey))
+        }
         className={ICON_BUTTON_CLASS}
       >
         <Icon name={detailsOpen ? "expand_less" : "expand_more"} className="h-4 w-4" aria-hidden />
@@ -541,7 +570,7 @@ export function SupportCallControlsView({
       <SupportHeaderPopover
         id={detailsPanelId}
         open={detailsOpen}
-        onClose={() => setDetailsOpen(false)}
+        onClose={() => setDetailsOpenForKey(null)}
         triggerRef={detailsTriggerRef}
         ariaLabel="Detalhes da chamada"
       >
