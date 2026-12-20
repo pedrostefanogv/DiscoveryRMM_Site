@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SupportCallCapabilitiesDto } from "@/api/support-calls";
 import type { SupportCallSessionState } from "@/modules/support-call";
@@ -71,7 +71,7 @@ describe("SupportCallIndicator (fora da chamada)", () => {
     expect(badge.getAttribute("data-call-indicator")).toBe("ready");
     expect(badge.getAttribute("data-tone")).toBe("success");
     expect(badge.getAttribute("aria-label")).toContain("WebRTC pronto");
-    expect(badge.getAttribute("aria-label")).not.toContain("Conectado");
+    expect(badge.getAttribute("aria-label")).not.toMatch(/WebRTC conectado/i);
     expect(badge.getAttribute("title")).toContain("Cliente");
     expect(screen.getByRole("status", { name: /WebRTC pronto/ })).toBe(badge);
   });
@@ -85,7 +85,7 @@ describe("SupportCallIndicator (fora da chamada)", () => {
     const badge = screen.getByTestId("support-call-indicator");
     expect(badge.getAttribute("data-call-indicator")).toBe(key);
     expect(badge.getAttribute("aria-label")).toContain(label);
-    expect(badge.getAttribute("aria-label")).not.toContain("Conectado");
+    expect(badge.getAttribute("aria-label")).not.toMatch(/WebRTC conectado/i);
   });
 
   it("prioriza emergência sobre qualquer outro motivo", () => {
@@ -111,11 +111,11 @@ describe("SupportCallIndicator (fora da chamada)", () => {
 });
 
 describe("SupportCallIndicator (durante a chamada)", () => {
-  it("fica Conectado somente com entrada local, mesh e sinalização conectados", () => {
+  it("fica WebRTC conectado somente com entrada local, mesh e sinalização conectados", () => {
     render(<SupportCallIndicator state={inCall()} />);
     const badge = screen.getByTestId("support-call-indicator");
     expect(badge.getAttribute("data-call-indicator")).toBe("connected");
-    expect(badge.getAttribute("aria-label")).toContain("Conectado");
+    expect(badge.getAttribute("aria-label")).toContain("WebRTC conectado");
     // O gate desligado não esconde uma chamada já em andamento.
     expect(badge.getAttribute("aria-label")).not.toContain("desativadas");
   });
@@ -125,7 +125,7 @@ describe("SupportCallIndicator (durante a chamada)", () => {
     const badge = screen.getByTestId("support-call-indicator");
     expect(badge.getAttribute("data-call-indicator")).toBe("active-not-joined");
     expect(badge.getAttribute("aria-label")).toContain("Chamada ativa");
-    expect(badge.getAttribute("aria-label")).not.toContain("Conectado");
+    expect(badge.getAttribute("aria-label")).not.toMatch(/WebRTC conectado/i);
   });
 
   it("mostra Chamando durante o ringing, sem prometer conexão", () => {
@@ -133,19 +133,40 @@ describe("SupportCallIndicator (durante a chamada)", () => {
     const badge = screen.getByTestId("support-call-indicator");
     expect(badge.getAttribute("data-call-indicator")).toBe("calling");
     expect(badge.getAttribute("aria-label")).toContain("Chamando");
-    expect(badge.getAttribute("aria-label")).not.toContain("Conectado");
+    expect(badge.getAttribute("aria-label")).not.toMatch(/WebRTC conectado/i);
   });
 
   it.each([
-    ["joining", { connection: "joining" as const, transport: "connected" as const }, "joining", "Conectando"],
-    ["mesh degraded", { connection: "degraded" as const, transport: "connected" as const }, "reconnecting", "Reconectando"],
-    ["transport reconnecting", { connection: "connected" as const, transport: "reconnecting" as const }, "reconnecting", "Reconectando"],
-    ["falha da malha", { connection: "failed" as const, transport: "connected" as const }, "failed", "Falha na chamada"],
-    ["auth_error na sinalização", { connection: "connected" as const, transport: "auth_error" as const }, "failed", "Falha na chamada"],
+    ["joining", { connection: "joining" as const, transport: "connected" as const }, "joining", "WebRTC conectando"],
+    ["mesh degraded", { connection: "degraded" as const, transport: "connected" as const }, "reconnecting", "WebRTC reconectando"],
+    ["transport reconnecting", { connection: "connected" as const, transport: "reconnecting" as const }, "reconnecting", "WebRTC reconectando"],
+    ["falha da malha", { connection: "failed" as const, transport: "connected" as const }, "failed", "WebRTC falhou"],
+    ["auth_error na sinalização", { connection: "connected" as const, transport: "auth_error" as const }, "failed", "WebRTC falhou"],
   ])("traduz %s", (_label, overrides, key, label) => {
     render(<SupportCallIndicator state={inCall(overrides)} />);
     const badge = screen.getByTestId("support-call-indicator");
     expect(badge.getAttribute("data-call-indicator")).toBe(key);
     expect(badge.getAttribute("aria-label")).toContain(label);
+  });
+
+  it("exibe o texto do selo em largura estreita, sem depender do breakpoint sm", () => {
+    render(<SupportCallIndicator state={makeState()} />);
+    const badge = screen.getByTestId("support-call-indicator");
+    const label = within(badge).getByText("WebRTC pronto");
+    expect(label.classList.contains("hidden")).toBe(false);
+    expect(label.classList.contains("sm:inline")).toBe(false);
+    expect(label.classList.contains("truncate")).toBe(false);
+    expect(label.textContent).toBe("WebRTC pronto");
+  });
+
+  it("usa prefixo WebRTC nos estados de conexão durante a chamada", () => {
+    expect(describeSupportCallIndicator(inCall())?.label).toBe("WebRTC conectado");
+    expect(
+      describeSupportCallIndicator(inCall({ connection: "joining", transport: "connected" }))?.label,
+    ).toBe("WebRTC conectando…");
+    expect(
+      describeSupportCallIndicator(inCall({ connection: "degraded", transport: "connected" }))?.label,
+    ).toBe("WebRTC reconectando…");
+    expect(describeSupportCallIndicator(inCall({ connection: "failed" }))?.label).toBe("WebRTC falhou");
   });
 });

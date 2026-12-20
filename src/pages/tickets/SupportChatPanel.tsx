@@ -1035,162 +1035,177 @@ export default function SupportChatPanel({
     // meio e o compositor ANCORADO no rodapé (antes ele rolava junto com as
     // mensagens e ficava cortado).
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      {/* Barra de estado e ações */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <span
-            className={
-              "rounded-full border px-2.5 py-0.5 text-xs font-medium " +
-              (STATUS_CLASS[sessionForUi?.status ?? ""] ?? "border-border bg-surface-light text-muted")
-            }
-          >
-            {sessionForUi ? STATUS_LABEL[sessionForUi.status] ?? sessionForUi.status : "Sem conversa"}
-          </span>
+      {/* Cabeçalho em duas linhas: status + badge WebRTC; ações primárias e ações finais. */}
+      <div className="flex flex-col gap-2" data-testid="support-chat-header">
+        <div className="flex min-w-0 items-center justify-between gap-2" data-testid="support-chat-status-line">
+          <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="support-chat-status-left">
+            <span
+              className={
+                "rounded-full border px-2.5 py-0.5 text-xs font-medium " +
+                (STATUS_CLASS[sessionForUi?.status ?? ""] ?? "border-border bg-surface-light text-muted")
+              }
+            >
+              {sessionForUi ? STATUS_LABEL[sessionForUi.status] ?? sessionForUi.status : "Sem conversa"}
+            </span>
+            {sessionForUi?.messageCount ? (
+              <span className="text-xs text-muted">{sessionForUi.messageCount} mensagem(ns)</span>
+            ) : null}
+          </div>
           {sessionForUi?.status === "Active" && (
-            <SupportCallIndicator state={callController.state} />
+            <div className="ml-auto flex shrink-0 items-center justify-end" data-testid="support-chat-status-right">
+              <SupportCallIndicator state={callController.state} />
+            </div>
           )}
-          {sessionForUi?.startedByName && (
-            <span className="text-xs text-muted">Iniciado por {sessionForUi.startedByName}</span>
-          )}
-          {sessionForUi?.messageCount ? (
-            <span className="text-xs text-muted">{sessionForUi.messageCount} mensagem(ns)</span>
-          ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {sessionForUi?.status === "Active" && (
-            <SupportCallHeaderAction
-              state={callController.state}
-              conversationActive={sessionForUi.status === "Active"}
-              isOwner={isOwner}
-              canManage={canManage}
-              onStartCall={handleCallStart}
-            />
-          )}
-          {sessionForUi && (
-            <SupportChatTeamMenu
-              sessionId={sessionForUi.id}
-              participants={participants}
-              currentUserId={currentUserId}
-              canManageParticipants={canManageParticipants}
-              loading={participantsQuery.isLoading}
-              error={participantsQuery.isError}
-              onInvite={() => setInviteModalOpen(true)}
-              onRemove={setParticipantToRemove}
-            />
-          )}
-          {sessionForUi?.status === "Pending" && canManage && isOwner && (
-            <Button size="sm" variant="ghost" onClick={handleRetry} disabled={retry.isPending}>
-              <Icon name="refresh" className="h-4 w-4" /> Reenviar convite
-            </Button>
-          )}
-          {sessionForUi?.status === "Active" && canManage && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="!min-h-0 !min-w-0 rounded-lg border border-danger/30 bg-danger/5 px-2.5 py-1 text-xs font-medium text-danger hover:border-danger/50 hover:bg-danger/10 hover:text-danger"
-              onClick={() => setEndConfirmOpen(true)}
-              disabled={end.isPending}
-            >
-              <Icon name="close" className="h-3.5 w-3.5" /> Encerrar
-            </Button>
-          )}
-          {canStart && (
-            <Button size="sm" onClick={handleStart} disabled={start.isPending}>
-              {sessionForUi ? "Iniciar nova conversa" : "Iniciar chat"}
-            </Button>
-          )}
-          <div ref={actionsMenuRef} className="relative">
-            <Button
-              size="sm"
-              variant="ghost"
-              className="!min-h-0 !min-w-0 px-2 py-1"
-              aria-haspopup="menu"
-              aria-expanded={actionsMenuOpen}
-              aria-label="Mais ações do chat"
-              title="Mais ações"
-              onClick={() => setActionsMenuOpen((prev) => !prev)}
-            >
-              <Icon name="more_vert" className="h-4 w-4" />
-            </Button>
-            {actionsMenuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 z-30 mt-1.5 w-56 rounded-xl border border-border bg-surface p-1.5 shadow-xl"
-              >
-                {sessionForUi?.status === "Active" && canManage && isOwner && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      setTransferModalOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                  >
-                    <Icon name="swap_horiz" className="h-4 w-4 text-muted" />
-                    Transferir atendimento
-                  </button>
-                )}
-                {sessionForUi && !sessionForUi.ticketId && client.linkTicket && canManage && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      setLinkTicketModalOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                  >
-                    <Icon name="confirmation_number" className="h-4 w-4 text-muted" />
-                    Converter em chamado
-                  </button>
-                )}
-                {sessionForUi && messages.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActionsMenuOpen(false);
-                        exportChatTranscript(sessionForUi, messages, "md");
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                    >
-                      <Icon name="download" className="h-4 w-4 text-muted" />
-                      Exportar transcrição (.md)
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActionsMenuOpen(false);
-                        exportChatTranscript(sessionForUi, messages, "txt");
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                    >
-                      <Icon name="download" className="h-4 w-4 text-muted" />
-                      Exportar transcrição (.txt)
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setSoundMuted((prev) => !prev);
-                    setActionsMenuOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                >
-                  <Icon
-                    name={soundMuted ? "notifications" : "notifications_off"}
-                    className="h-4 w-4 text-muted"
-                  />
-                  {soundMuted ? "Ativar som de notificação" : "Silenciar som de notificação"}
-                </button>
-              </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1" data-testid="support-chat-actions-line">
+          <div
+            className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
+            role="group"
+            aria-label="Ações primárias da conversa"
+            data-testid="support-chat-primary-actions"
+          >
+            {sessionForUi?.status === "Active" && (
+              <SupportCallHeaderAction
+                state={callController.state}
+                conversationActive={sessionForUi.status === "Active"}
+                isOwner={isOwner}
+                canManage={canManage}
+                onStartCall={handleCallStart}
+              />
             )}
+            {sessionForUi && (
+              <SupportChatTeamMenu
+                sessionId={sessionForUi.id}
+                participants={participants}
+                currentUserId={currentUserId}
+                canManageParticipants={canManageParticipants}
+                loading={participantsQuery.isLoading}
+                error={participantsQuery.isError}
+                onInvite={() => setInviteModalOpen(true)}
+                onRemove={setParticipantToRemove}
+              />
+            )}
+            {sessionForUi?.status === "Pending" && canManage && isOwner && (
+              <Button size="sm" variant="ghost" onClick={handleRetry} disabled={retry.isPending}>
+                <Icon name="refresh" className="h-4 w-4" /> Reenviar convite
+              </Button>
+            )}
+            {canStart && (
+              <Button size="sm" onClick={handleStart} disabled={start.isPending}>
+                {sessionForUi ? "Iniciar nova conversa" : "Iniciar chat"}
+              </Button>
+            )}
+          </div>
+          <div
+            className="flex shrink-0 items-center gap-2"
+            role="group"
+            aria-label="Ações finais da conversa"
+            data-testid="support-chat-secondary-actions"
+          >
+            {sessionForUi?.status === "Active" && canManage && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="!min-h-0 !min-w-0 rounded-lg border border-danger/30 bg-danger/5 px-2.5 py-1 text-xs font-medium text-danger hover:border-danger/50 hover:bg-danger/10 hover:text-danger"
+                onClick={() => setEndConfirmOpen(true)}
+                disabled={end.isPending}
+              >
+                <Icon name="close" className="h-3.5 w-3.5" /> Encerrar
+              </Button>
+            )}
+            <div ref={actionsMenuRef} className="relative">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="!min-h-0 !min-w-0 px-2 py-1"
+                aria-haspopup="menu"
+                aria-expanded={actionsMenuOpen}
+                aria-label="Mais ações do chat"
+                title="Mais ações"
+                onClick={() => setActionsMenuOpen((prev) => !prev)}
+              >
+                <Icon name="more_vert" className="h-4 w-4" />
+              </Button>
+              {actionsMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 z-30 mt-1.5 w-56 rounded-xl border border-border bg-surface p-1.5 shadow-xl"
+                >
+                  {sessionForUi?.status === "Active" && canManage && isOwner && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActionsMenuOpen(false);
+                        setTransferModalOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+                    >
+                      <Icon name="swap_horiz" className="h-4 w-4 text-muted" />
+                      Transferir atendimento
+                    </button>
+                  )}
+                  {sessionForUi && !sessionForUi.ticketId && client.linkTicket && canManage && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActionsMenuOpen(false);
+                        setLinkTicketModalOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+                    >
+                      <Icon name="confirmation_number" className="h-4 w-4 text-muted" />
+                      Converter em chamado
+                    </button>
+                  )}
+                  {sessionForUi && messages.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setActionsMenuOpen(false);
+                          exportChatTranscript(sessionForUi, messages, "md");
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+                      >
+                        <Icon name="download" className="h-4 w-4 text-muted" />
+                        Exportar transcrição (.md)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setActionsMenuOpen(false);
+                          exportChatTranscript(sessionForUi, messages, "txt");
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+                      >
+                        <Icon name="download" className="h-4 w-4 text-muted" />
+                        Exportar transcrição (.txt)
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setSoundMuted((prev) => !prev);
+                      setActionsMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+                  >
+                    <Icon
+                      name={soundMuted ? "notifications" : "notifications_off"}
+                      className="h-4 w-4 text-muted"
+                    />
+                    {soundMuted ? "Ativar som de notificação" : "Silenciar som de notificação"}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>

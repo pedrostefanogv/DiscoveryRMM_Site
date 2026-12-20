@@ -30,7 +30,7 @@ function sourceLabel(source: string | null | undefined): string {
 /**
  * Traduz o snapshot/`capabilities` para o selo compacto do cabeçalho.
  *
- * REGRA: só existe 'Conectado' quando há chamada ativa, há entrada local e o
+ * REGRA: só existe 'WebRTC conectado' quando há chamada ativa, há entrada local e o
  * mesh E a sinalização estão conectados. Fora de chamada o rótulo descreve o
  * gate (pronto/desligado/desativado), nunca um estado de conexão.
  */
@@ -60,8 +60,8 @@ export function describeSupportCallIndicator(
     if (state.connection === 'failed' || state.transport === 'auth_error') {
       return {
         key: 'failed',
-        label: 'Falha na chamada',
-        description: 'A chamada não conseguiu se conectar. O chat de texto continua disponível.',
+        label: 'WebRTC falhou',
+        description: 'O WebRTC não conseguiu conectar a chamada. O chat de texto continua disponível.',
         tone: 'danger',
       };
     }
@@ -72,7 +72,7 @@ export function describeSupportCallIndicator(
     ) {
       return {
         key: 'joining',
-        label: 'Conectando…',
+        label: 'WebRTC conectando…',
         description: 'Conectando sua entrada na chamada…',
         tone: 'warning',
       };
@@ -80,7 +80,7 @@ export function describeSupportCallIndicator(
     if (state.connection === 'degraded' || state.transport === 'reconnecting') {
       return {
         key: 'reconnecting',
-        label: 'Reconectando…',
+        label: 'WebRTC reconectando…',
         description: 'A conexão da chamada está instável e sendo restabelecida.',
         tone: 'warning',
       };
@@ -88,8 +88,8 @@ export function describeSupportCallIndicator(
     if (state.connection === 'connected' && state.transport === 'connected') {
       return {
         key: 'connected',
-        label: 'Conectado',
-        description: 'Chamada de voz conectada.',
+        label: 'WebRTC conectado',
+        description: 'Chamada de voz conectada via WebRTC.',
         tone: 'success',
       };
     }
@@ -191,7 +191,7 @@ export function SupportCallIndicator({
       className={`inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium ${TONE_CLASS[info.tone]}`}
     >
       <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASS[info.tone]}`} />
-      <span aria-hidden="true" className="hidden truncate sm:inline">
+      <span aria-hidden="true" className="whitespace-nowrap">
         {info.label}
       </span>
     </span>
