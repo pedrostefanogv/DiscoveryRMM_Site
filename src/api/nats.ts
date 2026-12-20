@@ -14,7 +14,10 @@ type NatsConnection = Pick<
 >;
 
 type Subscription = Pick<CoreSubscription, "unsubscribe"> &
-  AsyncIterable<{ data: Uint8Array }>;
+  AsyncIterable<{ data: Uint8Array; subject: string }>;
+
+/** Listener binário; o subject efetivo da mensagem acompanha o payload. */
+export type NatsRawListener = (data: Uint8Array, subject: string) => void;
 
 interface NatsCredentialsRequest {
   clientId?: string;
@@ -272,7 +275,7 @@ export class NatsService {
   private subscriptionInFlight: Map<string, Promise<boolean>> = new Map();
   private listeners: Map<string, Set<(event: DashboardEvent) => void>> =
     new Map();
-  private rawListeners: Map<string, Set<(data: Uint8Array) => void>> =
+  private rawListeners: Map<string, Set<NatsRawListener>> =
     new Map();
   private credentials: NatsCredentialsResponse | null = null;
   private credentialsInFlight: Promise<NatsCredentialsResponse> | null = null;
@@ -984,7 +987,7 @@ export class NatsService {
             if (rawListeners && rawListeners.size > 0) {
               rawListeners.forEach((listener) => {
                 try {
-                  listener(msg.data);
+                  listener(msg.data, msg.subject);
                 } catch (error) {
                   natsLogger.error("Error in NATS raw listener:", error);
                 }
@@ -1453,7 +1456,7 @@ export class NatsService {
 
   async subscribeRaw(
     subject: string,
-    callback: (data: Uint8Array) => void,
+    callback: NatsRawListener,
     options?: { connectIfNeeded?: boolean },
   ): Promise<boolean> {
     if (!this.rawListeners.has(subject)) {
@@ -1511,7 +1514,7 @@ export class NatsService {
 
   unsubscribeRaw(
     subject: string,
-    callback: (data: Uint8Array) => void,
+    callback: NatsRawListener,
   ): void {
     const listeners = this.rawListeners.get(subject);
     if (listeners) {

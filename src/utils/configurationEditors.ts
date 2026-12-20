@@ -421,6 +421,24 @@ export const serverEditableFields: EditableField[] = [
       "Exibe o menu de Chamados/Suporte no agent e permite abrir, consultar, comentar e fechar chamados, além das sessões de suporte remoto.",
   },
   {
+    key: "supportCallsEnabled",
+    label: "Chamadas de voz/vídeo no suporte",
+    kind: "boolean",
+    group: "features",
+    defaultValue: "false",
+    description:
+      "Ativa a política de chamadas de voz/vídeo do suporte. Servidor define o padrão global (desligado); Cliente e Site herdam quando não definem e podem sobrescrever explicitamente, ativando ou desativando. Não substitui permissões, aceite do convidado nem a prontidão de TURN.",
+  },
+  {
+    key: "supportCallsEmergencyDisabled",
+    label: "Bloqueio emergencial de chamadas",
+    kind: "boolean",
+    group: "features",
+    defaultValue: "false",
+    description:
+      "Contenção global, somente no Servidor: prevalece sobre qualquer override de Cliente/Site e torna as chamadas de suporte indisponíveis em todos os escopos. Use para incidentes que exijam contenção imediata.",
+  },
+  {
     key: "knowledgeBaseEnabled",
     label: "Base de Conhecimento",
     kind: "boolean",
@@ -959,6 +977,15 @@ export const clientEditableFields: EditableField[] = [
     group: "features",
   },
   {
+    key: "supportCallsEnabled",
+    label: "Chamadas de voz/vídeo no suporte",
+    kind: "boolean",
+    group: "features",
+    defaultValue: "false",
+    description:
+      "Herda do Servidor quando não definido. Ao definir neste Cliente, pode ativar mesmo com o global desligado ou desativar com o global ligado; o Site ainda pode sobrescrever.",
+  },
+  {
     key: "knowledgeBaseEnabled",
     label: "Base de Conhecimento",
     kind: "boolean",
@@ -1205,6 +1232,15 @@ export const siteEditableFields: EditableField[] = [
     label: "Chamados e Suporte Remoto",
     kind: "boolean",
     group: "features",
+  },
+  {
+    key: "supportCallsEnabled",
+    label: "Chamadas de voz/vídeo no suporte",
+    kind: "boolean",
+    group: "features",
+    defaultValue: "false",
+    description:
+      "Herda do Cliente e, na ausência dele, do Servidor quando não definido. Ao definir neste Site, sobrescreve o Cliente e pode ativar ou desativar independentemente do valor herdado.",
   },
   {
     key: "knowledgeBaseEnabled",

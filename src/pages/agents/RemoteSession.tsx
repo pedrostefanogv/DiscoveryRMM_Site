@@ -65,6 +65,7 @@ import { loadAuthSession } from '@/auth/storage';
 import { realtimeConfig, resolveNatsWsUrl } from '@/config/realtime';
 import RemoteConsentNotice from '@/modules/remote-screen/RemoteConsentNotice';
 import { agentSupportChatPopupUrl, openAgentSupportChatWindow } from './agentSupportChatLauncher';
+import { RemoteSupportCallHud } from './RemoteSupportCallHud';
 
 type Tab = 'screen' | 'terminal' | 'files' | 'proxy' | 'rdp' | 'processes' | 'services' | 'registry';
 const TAB_ICONS: Record<Tab, MaterialSymbolName> = {
@@ -3517,6 +3518,9 @@ export default function RemoteSession() {
           <button className="ml-2 text-white/70 hover:text-white" onClick={() => setErrorMsg(null)}>✕</button>
         </div>
       )}
+      {/* HUD de chamada de suporte: mesmo rootRef que entra em fullscreen e
+          bounds do arraste. Não usa portal (precisa ficar dentro do root). */}
+      <RemoteSupportCallHud agentId={agentId} boundsRef={rootRef} />
       {/* Modal de login com usuário específico (runAs=custom) */}
       {customUserModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">

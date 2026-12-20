@@ -2,6 +2,7 @@ import { formatDateCompact } from '@/utils/format';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-hot-toast";
 import { apiFetchResponse } from "@/api/client";
+import type { SupportChatParticipant } from "@/api/support-chat";
 import type { TicketChatAttachment, TicketChatMessage, TicketChatSession } from "@/api/ticket-chat";
 import { Icon, Button, ConfirmDialog, ImageLightbox } from "@/components/ui";
 import {
@@ -18,10 +19,27 @@ import {
   useSupportChatRealtime,
   useTransferSupportChat,
 } from "@/hooks/useSupportChat";
+import {
+  useInviteSupportChatParticipant,
+  useRemoveSupportChatParticipant,
+  useRespondSupportChatInvite,
+  useSupportChatParticipants,
+  useSupportChatPendingInvites,
+  isSupportChatOwner,
+} from "@/hooks/useSupportChatParticipants";
+import {
+  supportCallInvitesForSession,
+  useSupportCallController,
+  useSupportCallPendingInvites,
+} from "@/hooks/useSupportCallController";
+import { useSupportCallHandoffAnnouncer } from "@/hooks/useSupportCallHandoff";
+import type { SupportCallHandoffAvailability } from "@/modules/support-call/supportCallHandoff";
 import { useTicketMacros } from "@/hooks/useSupportProductivity";
 import type { SupportChatClient } from "@/hooks/supportChatClient";
 import { useRealtimeStatus } from "@/hooks/useRealtimeStatus";
 import { useAuthorization } from "@/auth/authorization";
+import { useAuth } from "@/auth/AuthContext";
+import { getUserIdFromJwt } from "@/auth/jwt";
 import { openRemoteSessionPopup } from "@/pages/agents/remoteSessionLauncher";
 import { isImageAttachment, triggerBlobDownload } from "@/utils/chatAttachment";
 import {
@@ -30,6 +48,10 @@ import {
 } from "@/utils/chatNotificationSound";
 import { exportChatTranscript } from "@/utils/chatTranscriptExport";
 import { LinkTicketModal, TransferChatModal } from "./SupportChatModals";
+import { SupportChatInviteModal } from "./SupportChatInviteModal";
+import { SupportChatTeam, SupportPendingInvites } from "./SupportChatTeam";
+import { SupportCallControls } from "./SupportCallControls";
+import { SupportCallRemoteMedia } from "./SupportCallRemoteMedia";
 import { PopupBlockedError } from "./ticketChatLauncher";
 import {
   isLiveSupportChatStatus,
@@ -182,6 +204,11 @@ export default function SupportChatPanel({
   remoteControlAgentId = null,
 }: SupportChatPanelProps) {
   const authz = useAuthorization();
+  const { session: authSession } = useAuth();
+  const currentUserId = useMemo(
+    () => getUserIdFromJwt(authSession.accessToken),
+    [authSession.accessToken],
+  );
   // Independe do estado da conversa: o acesso remoto é da MÁQUINA, não do chat
   // (por isso continua clicável numa conversa encerrada).
   const canRemoteControl =
@@ -225,6 +252,8 @@ export default function SupportChatPanel({
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [linkTicketModalOpen, setLinkTicketModalOpen] = useState(false);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [participantToRemove, setParticipantToRemove] = useState<SupportChatParticipant | null>(null);
 
   useEffect(() => {
     if (!actionsMenuOpen) return;
@@ -356,6 +385,11 @@ export default function SupportChatPanel({
   const sessionEnded = !activeSession && session?.status === "Active";
   const sessionForUi = sessionEnded && session ? { ...session, status: "Ended" as const } : session;
 
+  const participantsQuery = useSupportChatParticipants(sessionId, Boolean(sessionId));
+  // A rota de convites pendentes exige Tickets.Edit; view-only não deve disparar
+  // polling que só receberia 403.
+  const pendingInvitesQuery = useSupportChatPendingInvites(client, canManage);
+
   const messagesQuery = useSupportChatMessages(
     client,
     sessionId,
@@ -374,10 +408,90 @@ export default function SupportChatPanel({
   const transfer = useTransferSupportChat(client);
   const linkTicket = useLinkSupportChatToTicket(client);
   const assistedAction = useRequestAssistedAction(client);
+  const inviteParticipant = useInviteSupportChatParticipant(sessionId);
+  const removeParticipant = useRemoveSupportChatParticipant(sessionId);
+  const respondInvite = useRespondSupportChatInvite();
   const macrosQuery = useTicketMacros({
     clientId: client.realtimeScope.clientId ?? undefined,
     includeGlobal: true,
   });
+
+  const participants = useMemo(
+    () => participantsQuery.data ?? [],
+    [participantsQuery.data],
+  );
+  const pendingInvites = useMemo(
+    () =>
+      pendingInvitesQuery.invites.filter(
+        (invite) => !sessionId || invite.sessionId === sessionId,
+      ),
+    [pendingInvitesQuery.invites, sessionId],
+  );
+  // Só o Owner ativo pode convidar/remover/transferir. A API revalida sempre.
+  const isOwner = sessionForUi
+    ? isSupportChatOwner(participants, currentUserId, sessionForUi.startedByUserId)
+    : false;
+  const canManageParticipants = Boolean(
+    isOwner &&
+      canManage &&
+      sessionForUi &&
+      (sessionForUi.status === "Active" || sessionForUi.status === "Pending"),
+  );
+
+  // A chamada só existe em conversa Active e exige Tickets.Edit nas rotas do
+  // console. O controlador fica vivo para TODOS que podem gerenciar (não só o
+  // Owner): é assim que um apoio convidado percebe que deve entrar.
+  const callSessionEnabled = Boolean(sessionId) && canManage && sessionForUi?.status === "Active";
+  const callController = useSupportCallController({
+    sessionId,
+    currentUserId,
+    enabled: callSessionEnabled,
+  });
+  const callInvitesQuery = useSupportCallPendingInvites(callSessionEnabled);
+  const callInvites = useMemo(
+    () => supportCallInvitesForSession(callInvitesQuery.data, sessionId),
+    [callInvitesQuery.data, sessionId],
+  );
+  // Handoff explícito para a janela de acesso remoto do MESMO agent: depois de
+  // soltar a mídia local, esta janela NÃO sai da chamada no servidor. O
+  // controlador continua só observando o estado (sem heartbeat/malha) para
+  // destravar a UI quando a chamada terminar em outra janela.
+  const [handedOffCallId, setHandedOffCallId] = useState<string | null>(null);
+  const handoffAgentId = callController.state?.call?.agentId ?? remoteControlAgentId ?? null;
+  const handoffAvailability = useMemo<SupportCallHandoffAvailability | null>(() => {
+    const snapshot = callController.state;
+    if (!snapshot || snapshot.phase !== "active" || !snapshot.local || !snapshot.call || !handoffAgentId) {
+      return null;
+    }
+    const me = snapshot.call.participants.find((participant) => participant.id === snapshot.local?.participantId);
+    return {
+      agentId: handoffAgentId,
+      sessionId: snapshot.sessionId,
+      callId: snapshot.call.id,
+      participantId: snapshot.local.participantId,
+      role: snapshot.local.role === "Host" ? "Host" : "Guest",
+      displayName: me?.displayName?.trim() || null,
+    };
+  }, [callController.state, handoffAgentId]);
+  const callHandoff = useSupportCallHandoffAnnouncer({
+    agentId: handoffAgentId,
+    availability: handoffAvailability,
+    onRelease: () => {
+      const active = callController.session;
+      const activeCallId = callController.state?.call?.id ?? null;
+      if (!active || !activeCallId || callController.state?.phase !== "active" || !callController.state.local) {
+        throw new Error("A chamada desta janela não está mais ativa.");
+      }
+      active.suspendLocalParticipation();
+      setHandedOffCallId(activeCallId);
+    },
+  });
+  useEffect(() => {
+    if (!handedOffCallId) return;
+    const snapshot = callController.state;
+    if (!snapshot) return;
+    if (snapshot.phase !== "active" || snapshot.call?.id !== handedOffCallId) setHandedOffCallId(null);
+  }, [callController.state, handedOffCallId]);
 
   const filteredMacros = useMemo(() => {
     const q = draft.startsWith("/") ? draft.slice(1).trim().toLowerCase() : "";
@@ -542,6 +656,52 @@ export default function SupportChatPanel({
       onSuccess: () => toast.success("Chat encerrado."),
       onError: () => toast.error("Não foi possível encerrar o chat."),
     });
+  }
+
+  function handleInviteParticipant(userId: string) {
+    if (!sessionId) return;
+    inviteParticipant.mutate(userId, {
+      onSuccess: (invited) => {
+        setInviteModalOpen(false);
+        toast.success(
+          `Convite enviado para ${invited.displayName?.trim() || "o apoio interno"}.`,
+        );
+      },
+      onError: (error: unknown) =>
+        toast.error(describeError(error, "Não foi possível enviar o convite.")),
+    });
+  }
+
+  function handleRemoveParticipant() {
+    const target = participantToRemove;
+    if (!sessionId || !target) return;
+    removeParticipant.mutate(target.userId, {
+      onSuccess: () => {
+        setParticipantToRemove(null);
+        toast.success(target.status === "Invited" ? "Convite cancelado." : "Acesso removido.");
+      },
+      onError: (error: unknown) =>
+        toast.error(describeError(error, "Não foi possível remover o acesso.")),
+    });
+  }
+
+  function handleRespondInvite(invite: SupportChatParticipant, accept: boolean) {
+    respondInvite.mutate(
+      { participantId: invite.id, accept },
+      {
+        onSuccess: () =>
+          toast.success(
+            accept ? "Convite aceito. Você entrou como apoio." : "Convite recusado.",
+          ),
+        onError: (error: unknown) =>
+          toast.error(
+            describeError(
+              error,
+              accept ? "Não foi possível aceitar o convite." : "Não foi possível recusar o convite.",
+            ),
+          ),
+      },
+    );
   }
 
   const hasUploadingAttachments = pendingUploads.some((item) => !item.attachmentId);
@@ -783,7 +943,7 @@ export default function SupportChatPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {sessionForUi?.status === "Pending" && canManage && (
+          {sessionForUi?.status === "Pending" && canManage && isOwner && (
             <Button size="sm" variant="ghost" onClick={handleRetry} disabled={retry.isPending}>
               <Icon name="refresh" className="h-4 w-4" /> Reenviar convite
             </Button>
@@ -822,7 +982,7 @@ export default function SupportChatPanel({
                 role="menu"
                 className="absolute right-0 z-30 mt-1.5 w-56 rounded-xl border border-border bg-surface p-1.5 shadow-xl"
               >
-                {sessionForUi?.status === "Active" && canManage && (
+                {sessionForUi?.status === "Active" && canManage && isOwner && (
                   <button
                     type="button"
                     role="menuitem"
@@ -898,6 +1058,93 @@ export default function SupportChatPanel({
           </div>
         </div>
       </div>
+
+      {callController.state && !handedOffCallId && (
+        <SupportCallControls
+          session={callController.session}
+          state={callController.state}
+          pendingInvites={callInvites}
+          chatParticipants={participants}
+          currentUserId={currentUserId}
+          conversationActive={sessionForUi?.status === "Active"}
+          isOwner={isOwner}
+          canManage={canManage}
+        />
+      )}
+
+      {callController.state && !handedOffCallId && (
+        <SupportCallRemoteMedia
+          state={callController.state}
+          streams={callController.remoteStreams}
+        />
+      )}
+
+      {handedOffCallId && callController.state?.call?.id === handedOffCallId &&
+        callController.state.phase === "active" && (
+          <section
+            aria-label="Chamada em andamento em outra janela"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-primary/5 px-3 py-2"
+          >
+            <p role="status" className="text-xs text-foreground">
+              <span className="font-semibold">Chamada em andamento na janela de acesso remoto.</span>{" "}
+              O áudio e o vídeo continuam lá.
+            </p>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={callController.state.busy !== null}
+              onClick={() => {
+                const callId = handedOffCallId;
+                const target = callController.session;
+                if (!callId || !target) return;
+                void target
+                  .joinCall(callId)
+                  .then(() => setHandedOffCallId(null))
+                  .catch(() => undefined);
+              }}
+            >
+              Retomar no chat
+            </Button>
+            {callController.state.error && (
+              <p role="alert" className="w-full text-[11px] text-danger">
+                {callController.state.error.message}
+              </p>
+            )}
+          </section>
+        )}
+      {callHandoff.error && (
+        <p role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
+          {callHandoff.error}
+        </p>
+      )}
+
+      {sessionForUi && (
+        <SupportChatTeam
+          participants={participants}
+          currentUserId={currentUserId}
+          canManageParticipants={canManageParticipants}
+          loading={participantsQuery.isLoading}
+          error={participantsQuery.isError}
+          onInvite={() => setInviteModalOpen(true)}
+          onRemove={setParticipantToRemove}
+        />
+      )}
+
+      {pendingInvites.length > 0 && (
+        <SupportPendingInvites
+          invites={pendingInvites}
+          responseInFlight={
+            respondInvite.isPending && respondInvite.variables
+              ? {
+                  participantId: respondInvite.variables.participantId,
+                  accept: respondInvite.variables.accept,
+                }
+              : null
+          }
+          onAccept={(invite) => handleRespondInvite(invite, true)}
+          onDecline={(invite) => handleRespondInvite(invite, false)}
+        />
+      )}
 
       {disabledReason && !sessionForUi && <p className="text-sm text-muted">{disabledReason}</p>}
 
@@ -1296,6 +1543,7 @@ export default function SupportChatPanel({
       <TransferChatModal
         open={transferModalOpen}
         isLoading={transfer.isPending}
+        participants={participants}
         onClose={() => setTransferModalOpen(false)}
         onConfirm={(targetUserId) => {
           if (!sessionId) return;
@@ -1309,6 +1557,34 @@ export default function SupportChatPanel({
               onError: (err) => toast.error(describeError(err, "Falha ao transferir atendimento.")),
             },
           );
+        }}
+      />
+      <SupportChatInviteModal
+        open={inviteModalOpen}
+        isLoading={inviteParticipant.isPending}
+        currentUserId={currentUserId}
+        participants={participants}
+        onClose={() => {
+          if (!inviteParticipant.isPending) setInviteModalOpen(false);
+        }}
+        onConfirm={handleInviteParticipant}
+      />
+      <ConfirmDialog
+        open={Boolean(participantToRemove)}
+        title={participantToRemove?.status === "Invited" ? "Cancelar convite" : "Remover apoio do chat"}
+        message={
+          participantToRemove
+            ? participantToRemove.status === "Invited"
+              ? `O convite de ${participantToRemove.displayName?.trim() || "apoio interno"} será cancelado. A pessoa não poderá mais aceitá-lo.`
+              : `${participantToRemove.displayName?.trim() || "O apoio interno"} perderá o acesso a esta conversa e ao histórico. Se já tiver visto mensagens, elas não podem ser recolhidas.`
+            : ""
+        }
+        confirmLabel={participantToRemove?.status === "Invited" ? "Cancelar convite" : "Remover acesso"}
+        tone="danger"
+        isLoading={removeParticipant.isPending}
+        onConfirm={handleRemoveParticipant}
+        onClose={() => {
+          if (!removeParticipant.isPending) setParticipantToRemove(null);
         }}
       />
       <LinkTicketModal

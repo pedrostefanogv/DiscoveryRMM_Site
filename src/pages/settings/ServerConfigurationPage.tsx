@@ -134,6 +134,8 @@ const featureIcons: Record<string, React.ReactNode> = {
   cloudBootstrapEnabled: <Icon name="cloud" className="h-4 w-4" />,
   chatAIEnabled: <Icon name="smart_toy" className="h-4 w-4" />,
   supportEnabled: <Icon name="monitoring" className="h-4 w-4" />,
+  supportCallsEnabled: <Icon name="videocam" className="h-4 w-4" />,
+  supportCallsEmergencyDisabled: <Icon name="warning" className="h-4 w-4" />,
   knowledgeBaseEnabled: <Icon name="verified_user" className="h-4 w-4" />,
   zeroTouchEnabled: <Icon name="handshake" className="h-4 w-4" />,
 };

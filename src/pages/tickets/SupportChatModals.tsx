@@ -1,45 +1,37 @@
-import { useEffect, useState } from "react";
-import { iamApi, type UserDto } from "@/api/iam";
+import { useEffect, useMemo, useState } from "react";
+import type { SupportChatParticipant } from "@/api/support-chat";
 import type { LinkSupportChatToTicketRequest } from "@/api/ticket-chat";
 import { Button } from "@/components/ui";
 
 interface TransferChatModalProps {
   open: boolean;
   isLoading: boolean;
+  /** Lista completa da sessão: só colaborador ATIVO pode receber a transferência. */
+  participants: SupportChatParticipant[];
   onConfirm: (targetUserId: string) => void;
   onClose: () => void;
 }
 
-export function TransferChatModal({ open, isLoading, onConfirm, onClose }: TransferChatModalProps) {
-  const [users, setUsers] = useState<UserDto[]>([]);
-  const [loadingUsers, setLoadingUsers] = useState(false);
+export function TransferChatModal({ open, isLoading, participants, onConfirm, onClose }: TransferChatModalProps) {
   const [selectedUserId, setSelectedUserId] = useState("");
+
+  // O backend passou a exigir que o novo responsável seja um colaborador ativo.
+  // Listar todos os usuários do IAM fazia a transferência falhar com
+  // target_not_collaborator; a origem da lista agora é a própria equipe.
+  const targets = useMemo(
+    () =>
+      participants.filter(
+        (participant) => participant.role === "Collaborator" && participant.status === "Active",
+      ),
+    [participants],
+  );
 
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
-    setLoadingUsers(true);
-    void iamApi
-      .listUsers()
-      .then((list) => {
-        if (cancelled) return;
-        const active = (list ?? []).filter((u) => u.isActive !== false);
-        setUsers(active);
-        if (active.length > 0 && !selectedUserId) {
-          setSelectedUserId(active[0].id);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setUsers([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingUsers(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    setSelectedUserId((current) =>
+      targets.some((target) => target.userId === current) ? current : targets[0]?.userId ?? "",
+    );
+  }, [open, targets]);
 
   useEffect(() => {
     if (!open) return;
@@ -74,21 +66,28 @@ export function TransferChatModal({ open, isLoading, onConfirm, onClose }: Trans
         </p>
 
         <div className="mt-4">
-          <label className="mb-1.5 block text-xs font-medium text-foreground">Técnico destino</label>
-          {loadingUsers ? (
-            <p className="text-xs text-muted">Carregando técnicos…</p>
-          ) : users.length === 0 ? (
-            <p className="text-xs text-danger">Nenhum técnico disponível encontrado.</p>
+          <label
+            htmlFor="transfer-chat-target"
+            className="mb-1.5 block text-xs font-medium text-foreground"
+          >
+            Técnico destino
+          </label>
+          {targets.length === 0 ? (
+            <p className="text-xs text-muted">
+              Nenhum colaborador ativo disponível. Convide um apoio e aguarde o aceite antes de
+              transferir.
+            </p>
           ) : (
             <select
+              id="transfer-chat-target"
               autoFocus
               className="w-full rounded-lg border border-border bg-surface-light px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
               value={selectedUserId}
               onChange={(e) => setSelectedUserId(e.target.value)}
             >
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.fullName ? `${u.fullName} (${u.login})` : u.login}
+              {targets.map((participant) => (
+                <option key={participant.userId} value={participant.userId}>
+                  {participant.displayName?.trim() || "Colaborador ativo"}
                 </option>
               ))}
             </select>
@@ -102,7 +101,7 @@ export function TransferChatModal({ open, isLoading, onConfirm, onClose }: Trans
           <Button
             size="sm"
             onClick={() => selectedUserId && onConfirm(selectedUserId)}
-            disabled={isLoading || !selectedUserId}
+            disabled={isLoading || !selectedUserId || targets.length === 0}
           >
             {isLoading ? "Transferindo…" : "Transferir"}
           </Button>

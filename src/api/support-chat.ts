@@ -21,6 +21,33 @@ import type {
 
 const AGENTS_BASE = "/api/v1/support-chat/agents";
 const SESSIONS_BASE = "/api/v1/support-chat/sessions";
+const INVITES_BASE = "/api/v1/support-chat/invites";
+
+export type SupportChatParticipantRole = "Owner" | "Collaborator";
+export type SupportChatParticipantStatus =
+  | "Invited"
+  | "Active"
+  | "Declined"
+  | "Removed"
+  | "Expired";
+
+export interface SupportChatParticipant {
+  id: string;
+  sessionId: string;
+  // A API usa JsonIgnoreCondition.WhenWritingNull: os anuláveis abaixo podem
+  // CHEGAR AUSENTES no JSON, não apenas com valor null.
+  ticketId?: string | null;
+  agentId?: string | null;
+  userId: string;
+  displayName?: string | null;
+  role: SupportChatParticipantRole;
+  status: SupportChatParticipantStatus;
+  invitedByUserId?: string | null;
+  invitedByName?: string | null;
+  createdAt: string;
+  acceptedAt?: string | null;
+  expiresAt?: string | null;
+}
 
 export const supportChatApi = {
   /** Sessão pendente/ativa da máquina (HasSession=false quando não há). */
@@ -65,6 +92,31 @@ export const supportChatApi = {
 
   retryInvite: (sessionId: string) =>
     api.post<TicketChatSession>(SESSIONS_BASE + "/" + sessionId + "/invite/retry"),
+
+  // ── Apoio interno (participantes da conversa) ──────────────────────────
+  // A API valida a membership em toda rota; esconder um botão na UI não é
+  // autorização. O listar devolve inclusive Owner, convidados e histórico.
+  listParticipants: (sessionId: string) =>
+    api.get<SupportChatParticipant[]>(SESSIONS_BASE + "/" + sessionId + "/participants"),
+
+  inviteParticipant: (sessionId: string, userId: string) =>
+    api.post<SupportChatParticipant>(SESSIONS_BASE + "/" + sessionId + "/participants", {
+      userId,
+    }),
+
+  removeParticipant: (sessionId: string, userId: string) =>
+    api.del<SupportChatParticipant>(
+      SESSIONS_BASE + "/" + sessionId + "/participants/" + userId,
+    ),
+
+  /** Convites pendentes do próprio usuário autenticado. */
+  listPendingInvites: () => api.get<SupportChatParticipant[]>(INVITES_BASE + "/pending"),
+
+  acceptInvite: (participantId: string) =>
+    api.post<SupportChatParticipant>(INVITES_BASE + "/" + participantId + "/accept"),
+
+  declineInvite: (participantId: string) =>
+    api.post<SupportChatParticipant>(INVITES_BASE + "/" + participantId + "/decline"),
 
   prepareUpload: (
     sessionId: string,

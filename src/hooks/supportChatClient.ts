@@ -30,11 +30,19 @@ export interface SupportChatRealtimeScope {
   siteId?: string | null;
 }
 
+/** Identidade da conversa independente do id da sessão (que ainda não existe para convidado). */
+export interface SupportChatConversationContext {
+  ticketId: string | null;
+  agentId: string | null;
+}
+
 export interface SupportChatClient {
   /** Chave estável das queries (ticket:<id> | agent:<id>). */
   key: string;
   /** Escopo do canal NATS (dashboard) usado para o sinal de atividade. */
   realtimeScope: SupportChatRealtimeScope;
+  /** Contexto para casar convites pendentes antes de existir membership/sessão. */
+  context: SupportChatConversationContext;
   /** O sinal sem corpo é desta conversa? */
   matchesRealtimeEvent: (
     event: DashboardEvent | Record<string, unknown> | null | undefined,
@@ -87,6 +95,7 @@ export function createTicketChatClient(params: {
   return {
     key: "ticket:" + ticketId,
     realtimeScope: { clientId, siteId },
+    context: { ticketId, agentId: agentId ?? null },
     matchesRealtimeEvent: (event, sessionId) => {
       const ids = ticketChatEventIds(event);
       if (!ids) return false;
@@ -131,6 +140,7 @@ export function createAgentSupportChatClient(params: {
   return {
     key: "agent:" + agentId,
     realtimeScope: { clientId, siteId },
+    context: { ticketId: null, agentId },
     matchesRealtimeEvent: (event, sessionId) => {
       const ids = ticketChatEventIds(event);
       return !!sessionId && !!ids?.sessionId && ids.sessionId === sessionId;
