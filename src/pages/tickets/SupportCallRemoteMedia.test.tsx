@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupportCallDto, SupportCallParticipantDto } from "@/api/support-calls";
 import type { SupportCallRemoteStream } from "@/hooks/useSupportCallController";
 import type { SupportCallMeshPeerSnapshot, SupportCallMeshState, SupportCallSessionState } from "@/modules/support-call";
-import { SupportCallRemoteMedia } from "./SupportCallRemoteMedia";
+import { SupportCallRemoteMedia, SupportCallVideoOverlay } from "./SupportCallRemoteMedia";
 
 const SESSION_ID = "session-1";
 const SELF_ID = "self-p";
@@ -13,14 +13,9 @@ const PEER_B = "peer-b";
 class FakeTrack extends EventTarget {
   muted = false;
   readyState: MediaStreamTrackState = "live";
-
-  constructor(
-    readonly kind: "audio" | "video",
-    readonly id: string,
-  ) {
+  constructor(readonly kind: "audio" | "video", readonly id: string) {
     super();
   }
-
   setMuted(muted: boolean): void {
     this.muted = muted;
     this.dispatchEvent(new Event(muted ? "mute" : "unmute"));
@@ -30,25 +25,20 @@ class FakeTrack extends EventTarget {
 class FakeMediaStream extends EventTarget {
   private readonly audio: FakeTrack[] = [];
   private readonly video: FakeTrack[] = [];
-
   addAudio(track: FakeTrack): void {
     this.audio.push(track);
     this.dispatchEvent(new Event("addtrack"));
   }
-
   addVideo(track: FakeTrack): void {
     this.video.push(track);
     this.dispatchEvent(new Event("addtrack"));
   }
-
   getTracks(): MediaStreamTrack[] {
     return [...this.audio, ...this.video] as unknown as MediaStreamTrack[];
   }
-
   getAudioTracks(): MediaStreamTrack[] {
     return this.audio as unknown as MediaStreamTrack[];
   }
-
   getVideoTracks(): MediaStreamTrack[] {
     return this.video as unknown as MediaStreamTrack[];
   }
@@ -81,7 +71,10 @@ function participant(
   return { id, displayName: name, role, status: "Active", userId: null };
 }
 
-function peer(peerId: string, connectionState: RTCPeerConnectionState = "connected"): SupportCallMeshPeerSnapshot {
+function peer(
+  peerId: string,
+  connectionState: RTCPeerConnectionState = "connected",
+): SupportCallMeshPeerSnapshot {
   return {
     peerId,
     role: "offerer",
@@ -153,6 +146,11 @@ function entry(peerId: string, stream: FakeMediaStream, revision = 1): SupportCa
   return { peerId, stream: stream as unknown as MediaStream, revision };
 }
 
+function twoPeersState(): SupportCallSessionState {
+  const state = makeState();
+  return makeState({ mesh: { ...state.mesh!, peers: [peer(PEER_A), peer(PEER_B)] } });
+}
+
 beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
@@ -163,13 +161,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("SupportCallRemoteMedia", () => {
-  it("cria exatamente um sink de áudio por par remoto e um vídeo mudo pela mesma stream", () => {
+describe("SupportCallRemoteMedia — somente áudio oculto", () => {
+  it("cria um sink de áudio por par remoto e não renderiza vídeo, tile nem placeholder", () => {
     const first = makeStream({ audio: true, video: true });
     const second = makeStream({ audio: true });
-    const state = makeState({ mesh: { ...makeState().mesh!, peers: [peer(PEER_A), peer(PEER_B)] } });
     const { container } = render(
-      <SupportCallRemoteMedia state={state} streams={[entry(PEER_A, first.stream), entry(PEER_B, second.stream)]} />,
+      <SupportCallRemoteMedia
+        state={twoPeersState()}
+        streams={[entry(PEER_A, first.stream), entry(PEER_B, second.stream)]}
+      />,
     );
 
     const audios = Array.from(container.querySelectorAll("audio"));
@@ -182,69 +182,14 @@ describe("SupportCallRemoteMedia", () => {
     }
     expect(audios.find((audio) => audio.dataset.supportCallAudio === PEER_A)?.srcObject).toBe(first.stream);
     expect(audios.find((audio) => audio.dataset.supportCallAudio === PEER_B)?.srcObject).toBe(second.stream);
-
-    const videos = Array.from(container.querySelectorAll("video"));
-    expect(videos).toHaveLength(1);
-    expect(videos[0].muted).toBe(true);
-    expect(videos[0].srcObject).toBe(first.stream);
-    expect(videos[0].hasAttribute("controls")).toBe(false);
-    expect(screen.getByRole("group", { name: "Vídeo de Carlos Apoio" })).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Vídeo de Bia Apoio" })).getByText("Câmera desligada")).toBeTruthy();
+    expect(container.querySelectorAll("video")).toHaveLength(0);
+    expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
+    expect(screen.queryByText("Câmera desligada")).toBeNull();
+    expect(screen.queryByText(/Reconectando vídeo/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("a nova track de vídeo no mesmo stream reavalia o tile; mutar a câmera troca por placeholder e desliga o srcObject", async () => {
-    const media = makeStream({ audio: true });
-    const { container, rerender } = render(
-      <SupportCallRemoteMedia state={makeState()} streams={[entry(PEER_A, media.stream, 1)]} />,
-    );
-    expect(container.querySelector("video")).toBeNull();
-    expect(screen.getByText("Câmera desligada")).toBeTruthy();
-
-    media.videoTrack = new FakeTrack("video", "video-track");
-    act(() => media.stream.addVideo(media.videoTrack!));
-    rerender(<SupportCallRemoteMedia state={makeState()} streams={[entry(PEER_A, media.stream, 2)]} />);
-
-    const displayed = container.querySelector("video");
-    expect(displayed).not.toBeNull();
-    expect(displayed?.muted).toBe(true);
-    expect(displayed?.srcObject).toBe(media.stream);
-    expect(screen.queryByText("Câmera desligada")).toBeNull();
-    expect(container.querySelectorAll("audio")).toHaveLength(1);
-
-    // replaceTrack(null) no par remoto deixa a receiver track muda (ou ended).
-    act(() => media.videoTrack!.setMuted(true));
-    await waitFor(() => expect(container.querySelector("video")).toBeNull());
-    expect(screen.getByText("Câmera desligada")).toBeTruthy();
-    expect(displayed?.srcObject).toBeNull();
-
-    act(() => media.videoTrack!.setMuted(false));
-    await waitFor(() => expect(container.querySelector("video")).not.toBeNull());
-    expect(container.querySelector("video")?.srcObject).toBe(media.stream);
-  });
-
-  it("usa placeholder de reconexão quando o peer cai, sem som duplicado no vídeo", async () => {
-    const media = makeStream({ audio: true, video: true });
-    const { container, rerender } = render(
-      <SupportCallRemoteMedia state={makeState()} streams={[entry(PEER_A, media.stream)]} />,
-    );
-    expect(container.querySelector("video")).not.toBeNull();
-
-    const disconnected = makeState();
-    disconnected.mesh = { ...disconnected.mesh!, peers: [peer(PEER_A, "disconnected")] };
-    rerender(<SupportCallRemoteMedia state={disconnected} streams={[entry(PEER_A, media.stream)]} />);
-    await waitFor(() => expect(container.querySelector("video")).toBeNull());
-    expect(screen.getByText("Reconectando vídeo…")).toBeTruthy();
-    expect(container.querySelectorAll("audio")).toHaveLength(1);
-
-    const reconnected = makeState();
-    reconnected.mesh = { ...reconnected.mesh!, peers: [peer(PEER_A, "connected")] };
-    rerender(<SupportCallRemoteMedia state={reconnected} streams={[entry(PEER_A, media.stream)]} />);
-    await waitFor(() => expect(container.querySelector("video")).not.toBeNull());
-    expect(screen.queryByText("Reconectando vídeo…")).toBeNull();
-  });
-
-  it("autoplay bloqueado mostra alerta e o botão chama play diretamente no gesto, limpando o aviso ao funcionar", async () => {
+  it("autoplay bloqueado mostra alerta e o botão chama play no gesto, limpando o aviso", async () => {
     const media = makeStream({ audio: true });
     const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
     playSpy.mockRejectedValue(new DOMException("Autoplay bloqueado", "NotAllowedError"));
@@ -273,10 +218,109 @@ describe("SupportCallRemoteMedia", () => {
     await waitFor(() => expect(container.querySelector("audio")).toBeNull());
     expect(audio.srcObject).toBeNull();
     expect(container.querySelector("video")).toBeNull();
-    expect(screen.getByText("Câmera desligada")).toBeTruthy();
 
     rerender(<SupportCallRemoteMedia state={makeState({ local: null, mesh: null })} streams={[]} />);
     expect(container.firstChild).toBeNull();
     unmount();
+  });
+});
+
+describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
+  it("não renderiza nada com áudio sozinho e só revela o botão quando chega vídeo vivo", async () => {
+    const first = makeStream({ audio: true });
+    const second = makeStream({ audio: true });
+    const { container } = render(
+      <SupportCallVideoOverlay
+        state={twoPeersState()}
+        streams={[entry(PEER_A, first.stream), entry(PEER_B, second.stream)]}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByRole("button", { name: /Abrir vídeo da chamada/ })).toBeNull();
+    expect(screen.queryByText("Câmera desligada")).toBeNull();
+
+    const track = new FakeTrack("video", "video-a");
+    act(() => first.stream.addVideo(track));
+    const toggle = await screen.findByTestId("support-call-video-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("Vídeo");
+    expect(toggle.textContent).toContain("1");
+    expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
+
+    fireEvent.click(toggle);
+    const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
+    const videos = overlay.querySelectorAll("video");
+    expect(videos).toHaveLength(1);
+    expect(videos[0].muted).toBe(true);
+    expect(videos[0].srcObject).toBe(first.stream);
+    expect(within(overlay).getByText("Carlos Apoio")).toBeTruthy();
+    expect(within(overlay).queryByText("Bia Apoio")).toBeNull();
+    expect(within(overlay).queryByText("Câmera desligada")).toBeNull();
+  });
+
+  it("mudo/ended esconde o overlay e o botão; desmutar restaura o que estava aberto", async () => {
+    const media = makeStream({ audio: true, video: true });
+    render(<SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />);
+    fireEvent.click(screen.getByTestId("support-call-video-toggle"));
+    const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
+    const video = overlay.querySelector("video")!;
+
+    act(() => media.videoTrack!.setMuted(true));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull());
+    expect(screen.queryByTestId("support-call-video-toggle")).toBeNull();
+    expect(screen.queryByText("Câmera desligada")).toBeNull();
+    expect(video.srcObject).toBeNull();
+
+    act(() => media.videoTrack!.setMuted(false));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Vídeo da chamada" })).toBeTruthy());
+    expect(screen.getByRole("region", { name: "Vídeo da chamada" }).querySelector("video")?.srcObject)
+      .toBe(media.stream);
+  });
+
+  it("some quando a track acaba e quando o peer desconecta; não deixa placeholder", async () => {
+    const media = makeStream({ audio: true, video: true });
+    const { rerender, container } = render(
+      <SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />,
+    );
+    fireEvent.click(screen.getByTestId("support-call-video-toggle"));
+    expect(screen.getByRole("region", { name: "Vídeo da chamada" })).toBeTruthy();
+
+    const disconnected = makeState();
+    disconnected.mesh = { ...disconnected.mesh!, peers: [peer(PEER_A, "disconnected")] };
+    rerender(<SupportCallVideoOverlay state={disconnected} streams={[entry(PEER_A, media.stream)]} />);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull());
+    expect(screen.queryByTestId("support-call-video-toggle")).toBeNull();
+    expect(screen.queryByText(/Reconectando vídeo/)).toBeNull();
+
+    rerender(<SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Vídeo da chamada" })).toBeTruthy());
+
+    act(() => {
+      media.videoTrack!.readyState = "ended";
+      media.videoTrack!.dispatchEvent(new Event("ended"));
+    });
+    await waitFor(() => expect(container.firstChild).toBeNull());
+    expect(screen.queryByText("Câmera desligada")).toBeNull();
+  });
+
+  it("recolher o overlay limpa o srcObject e devolve o botão; desmontar também limpa", async () => {
+    const media = makeStream({ audio: true, video: true });
+    const { unmount } = render(
+      <SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />,
+    );
+    fireEvent.click(screen.getByTestId("support-call-video-toggle"));
+    const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
+    const video = overlay.querySelector("video")!;
+    fireEvent.click(within(overlay).getByRole("button", { name: "Recolher vídeo da chamada" }));
+    expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
+    expect(screen.getByTestId("support-call-video-toggle").getAttribute("aria-expanded")).toBe("false");
+    expect(video.srcObject).toBeNull();
+
+    fireEvent.click(screen.getByTestId("support-call-video-toggle"));
+    const reopened = screen.getByRole("region", { name: "Vídeo da chamada" });
+    const secondVideo = reopened.querySelector("video")!;
+    expect(secondVideo.srcObject).toBe(media.stream);
+    unmount();
+    expect(secondVideo.srcObject).toBeNull();
   });
 });

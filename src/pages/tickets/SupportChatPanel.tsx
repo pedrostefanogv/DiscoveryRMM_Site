@@ -2,6 +2,7 @@ import { formatDateCompact } from '@/utils/format';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-hot-toast";
 import { apiFetchResponse } from "@/api/client";
+import { supportCallsApi } from "@/api/support-calls";
 import type { SupportChatParticipant } from "@/api/support-chat";
 import type { TicketChatAttachment, TicketChatMessage, TicketChatSession } from "@/api/ticket-chat";
 import { Icon, Button, ConfirmDialog, ImageLightbox } from "@/components/ui";
@@ -49,9 +50,16 @@ import {
 import { exportChatTranscript } from "@/utils/chatTranscriptExport";
 import { LinkTicketModal, TransferChatModal } from "./SupportChatModals";
 import { SupportChatInviteModal } from "./SupportChatInviteModal";
-import { SupportChatTeam, SupportPendingInvites } from "./SupportChatTeam";
-import { SupportCallControls } from "./SupportCallControls";
-import { SupportCallRemoteMedia } from "./SupportCallRemoteMedia";
+import { SupportPendingInvites } from "./SupportChatTeam";
+import { SupportChatTeamMenu } from "./SupportChatTeamMenu";
+import {
+  SupportCallControlsView,
+  SupportCallHeaderAction,
+  supportCallErrorPresentation,
+  type SupportCallViewError,
+} from "./SupportCallControls";
+import { SupportCallIndicator } from "./SupportCallIndicator";
+import { SupportCallRemoteMedia, SupportCallVideoOverlay } from "./SupportCallRemoteMedia";
 import { PopupBlockedError } from "./ticketChatLauncher";
 import {
   isLiveSupportChatStatus,
@@ -165,6 +173,16 @@ function describeError(error: unknown, fallback: string): string {
   return fallback + " — " + detail;
 }
 
+function toSupportCallViewError(error: unknown): SupportCallViewError {
+  const candidate = error as { message?: unknown; code?: unknown } | null;
+  return {
+    code: typeof candidate?.code === "string" ? candidate.code : undefined,
+    message:
+      (typeof candidate?.message === "string" && candidate.message.trim()) ||
+      "Não foi possível concluir a ação da chamada.",
+  };
+}
+
 export function statusMessage(session: TicketChatSession | null | undefined): string | null {
   if (!session) return null;
   switch (session.status) {
@@ -254,6 +272,7 @@ export default function SupportChatPanel({
   const [linkTicketModalOpen, setLinkTicketModalOpen] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [participantToRemove, setParticipantToRemove] = useState<SupportChatParticipant | null>(null);
+  const [callActionError, setCallActionError] = useState<SupportCallViewError | null>(null);
 
   useEffect(() => {
     if (!actionsMenuOpen) return;
@@ -438,20 +457,24 @@ export default function SupportChatPanel({
       (sessionForUi.status === "Active" || sessionForUi.status === "Pending"),
   );
 
-  // A chamada só existe em conversa Active e exige Tickets.Edit nas rotas do
-  // console. O controlador fica vivo para TODOS que podem gerenciar (não só o
-  // Owner): é assim que um apoio convidado percebe que deve entrar.
-  const callSessionEnabled = Boolean(sessionId) && canManage && sessionForUi?.status === "Active";
+  // O GET current exige só Tickets.View e é o que traz `capabilities`: por isso
+  // o controlador observa TODA conversa Active, mesmo sem permissão de editar.
+  // Esse usuário vê o indicador, mas não as ações de chamada.
+  const callConversationEnabled = Boolean(sessionId) && sessionForUi?.status === "Active";
+  const callSessionEnabled = callConversationEnabled && canManage;
   const callController = useSupportCallController({
     sessionId,
     currentUserId,
-    enabled: callSessionEnabled,
+    enabled: callConversationEnabled,
   });
   const callInvitesQuery = useSupportCallPendingInvites(callSessionEnabled);
   const callInvites = useMemo(
     () => supportCallInvitesForSession(callInvitesQuery.data, sessionId),
     [callInvitesQuery.data, sessionId],
   );
+  useEffect(() => {
+    setCallActionError(null);
+  }, [sessionId]);
   // Handoff explícito para a janela de acesso remoto do MESMO agent: depois de
   // soltar a mídia local, esta janela NÃO sai da chamada no servidor. O
   // controlador continua só observando o estado (sem heartbeat/malha) para
@@ -656,6 +679,90 @@ export default function SupportChatPanel({
       onSuccess: () => toast.success("Chat encerrado."),
       onError: () => toast.error("Não foi possível encerrar o chat."),
     });
+  }
+
+  function runCallAction(
+    action: (session: NonNullable<typeof callController.session>) => void | Promise<unknown>,
+  ) {
+    const target = callController.session;
+    if (!target) return;
+    setCallActionError(null);
+    try {
+      const result = action(target);
+      if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+        void Promise.resolve(result).catch((error) => setCallActionError(toSupportCallViewError(error)));
+      }
+    } catch (error) {
+      setCallActionError(toSupportCallViewError(error));
+    }
+  }
+
+  function handleCallStart() {
+    runCallAction((session) => session.startCall());
+  }
+
+  function handleCallJoin(callId: string) {
+    runCallAction((session) => session.joinCall(callId));
+  }
+
+  // Recusa semântica do convite de chamada (status Declined), sem encerrar a
+  // chamada dos demais participantes.
+  function handleDeclineCallInvite(callId: string) {
+    if (!callId) return;
+    setCallActionError(null);
+    void supportCallsApi
+      .declineInvite(callId)
+      .then(async () => {
+        await callInvitesQuery.refetch();
+        await callController.session?.refresh();
+      })
+      .catch((error) => setCallActionError(toSupportCallViewError(error)));
+  }
+
+  function handleCallLeave() {
+    runCallAction((session) => session.leaveCall());
+  }
+
+  function handleCallEnd() {
+    runCallAction((session) => session.endCall());
+  }
+
+  function handleInviteCallGuest(userId: string) {
+    runCallAction((session) => session.inviteGuest(userId));
+  }
+
+  function handleToggleCallMicrophone() {
+    const target = callController.session;
+    const snapshot = callController.state;
+    if (!target || !snapshot) return;
+    try {
+      target.setAudioMuted(!snapshot.media.audioMuted);
+    } catch (error) {
+      setCallActionError(toSupportCallViewError(error));
+    }
+  }
+
+  function handleToggleCallCamera() {
+    const target = callController.session;
+    const snapshot = callController.state;
+    if (!target || !snapshot) return;
+    try {
+      if (!snapshot.media.hasVideoTrack) {
+        if (snapshot.media.videoMuted) target.setVideoMuted(false);
+        runCallAction((session) => session.enableCamera());
+      } else if (snapshot.media.videoMuted) {
+        target.setVideoMuted(false);
+      } else {
+        runCallAction((session) => session.disableCamera());
+      }
+    } catch (error) {
+      setCallActionError(toSupportCallViewError(error));
+    }
+  }
+
+  function handleDismissCallError() {
+    setCallActionError(null);
+    callController.session?.clearError();
   }
 
   function handleInviteParticipant(userId: string) {
@@ -918,11 +1025,16 @@ export default function SupportChatPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStart, canManage, current.isLoading, session, disabledReason]);
 
+  const callError = callActionError ?? callController.state?.error ?? null;
+  const handedOffError = callController.state?.error
+    ? supportCallErrorPresentation(callController.state.error)
+    : null;
+
   return (
     // Coluna flex de altura cheia: cabeçalho/estado no topo, conversa rolando no
     // meio e o compositor ANCORADO no rodapé (antes ele rolava junto com as
     // mensagens e ficava cortado).
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       {/* Barra de estado e ações */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -934,6 +1046,9 @@ export default function SupportChatPanel({
           >
             {sessionForUi ? STATUS_LABEL[sessionForUi.status] ?? sessionForUi.status : "Sem conversa"}
           </span>
+          {sessionForUi?.status === "Active" && (
+            <SupportCallIndicator state={callController.state} />
+          )}
           {sessionForUi?.startedByName && (
             <span className="text-xs text-muted">Iniciado por {sessionForUi.startedByName}</span>
           )}
@@ -943,6 +1058,27 @@ export default function SupportChatPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {sessionForUi?.status === "Active" && (
+            <SupportCallHeaderAction
+              state={callController.state}
+              conversationActive={sessionForUi.status === "Active"}
+              isOwner={isOwner}
+              canManage={canManage}
+              onStartCall={handleCallStart}
+            />
+          )}
+          {sessionForUi && (
+            <SupportChatTeamMenu
+              sessionId={sessionForUi.id}
+              participants={participants}
+              currentUserId={currentUserId}
+              canManageParticipants={canManageParticipants}
+              loading={participantsQuery.isLoading}
+              error={participantsQuery.isError}
+              onInvite={() => setInviteModalOpen(true)}
+              onRemove={setParticipantToRemove}
+            />
+          )}
           {sessionForUi?.status === "Pending" && canManage && isOwner && (
             <Button size="sm" variant="ghost" onClick={handleRetry} disabled={retry.isPending}>
               <Icon name="refresh" className="h-4 w-4" /> Reenviar convite
@@ -1059,23 +1195,30 @@ export default function SupportChatPanel({
         </div>
       </div>
 
-      {callController.state && !handedOffCallId && (
-        <SupportCallControls
-          session={callController.session}
+      {callController.state && (
+        <SupportCallRemoteMedia
           state={callController.state}
-          pendingInvites={callInvites}
-          chatParticipants={participants}
-          currentUserId={currentUserId}
-          conversationActive={sessionForUi?.status === "Active"}
-          isOwner={isOwner}
-          canManage={canManage}
+          streams={callController.remoteStreams}
         />
       )}
 
       {callController.state && !handedOffCallId && (
-        <SupportCallRemoteMedia
+        <SupportCallControlsView
           state={callController.state}
-          streams={callController.remoteStreams}
+          pendingInvites={callInvites}
+          chatParticipants={participants}
+          currentUserId={currentUserId}
+          isOwner={isOwner}
+          canManage={canManage}
+          error={callError}
+          onDismissError={handleDismissCallError}
+          onJoinCall={handleCallJoin}
+          onLeaveCall={handleCallLeave}
+          onEndCall={handleCallEnd}
+          onInviteGuest={handleInviteCallGuest}
+          onDeclineInvite={handleDeclineCallInvite}
+          onToggleMicrophone={handleToggleCallMicrophone}
+          onToggleCamera={handleToggleCallCamera}
         />
       )}
 
@@ -1083,11 +1226,15 @@ export default function SupportChatPanel({
         callController.state.phase === "active" && (
           <section
             aria-label="Chamada em andamento em outra janela"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-primary/5 px-3 py-2"
+            className="flex min-h-12 min-w-0 flex-wrap items-center gap-2 rounded-xl border border-primary/35 bg-primary/5 px-2 py-1"
           >
-            <p role="status" className="text-xs text-foreground">
-              <span className="font-semibold">Chamada em andamento na janela de acesso remoto.</span>{" "}
-              O áudio e o vídeo continuam lá.
+            <Icon name="videocam" className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+            <p
+              role="status"
+              className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+              title="Chamada ativa na tela remota. O áudio e o vídeo continuam lá."
+            >
+              <span className="font-semibold">Chamada ativa na tela remota.</span> O áudio e o vídeo continuam lá.
             </p>
             <Button
               size="sm"
@@ -1100,34 +1247,35 @@ export default function SupportChatPanel({
                 void target
                   .joinCall(callId)
                   .then(() => setHandedOffCallId(null))
-                  .catch(() => undefined);
+                  .catch((error) => setCallActionError(toSupportCallViewError(error)));
               }}
+              className="!min-h-10 !min-w-0 px-3 py-1 text-xs"
             >
               Retomar no chat
             </Button>
-            {callController.state.error && (
-              <p role="alert" className="w-full text-[11px] text-danger">
-                {callController.state.error.message}
-              </p>
+            {handedOffError && (
+              <div
+                role="alert"
+                className="flex w-full items-center gap-1.5 rounded-md border border-danger/25 bg-danger/5 px-2 py-1 text-[11px] text-danger"
+              >
+                <Icon name="warning" className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <p className="min-w-0 flex-1">{handedOffError.message}</p>
+                <button
+                  type="button"
+                  onClick={handleDismissCallError}
+                  aria-label="Fechar aviso de erro da chamada"
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-danger/10"
+                >
+                  <Icon name="close" className="h-3 w-3" aria-hidden />
+                </button>
+              </div>
             )}
           </section>
         )}
       {callHandoff.error && (
-        <p role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
+        <p role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-2 py-1 text-[11px] text-danger">
           {callHandoff.error}
         </p>
-      )}
-
-      {sessionForUi && (
-        <SupportChatTeam
-          participants={participants}
-          currentUserId={currentUserId}
-          canManageParticipants={canManageParticipants}
-          loading={participantsQuery.isLoading}
-          error={participantsQuery.isError}
-          onInvite={() => setInviteModalOpen(true)}
-          onRemove={setParticipantToRemove}
-        />
       )}
 
       {pendingInvites.length > 0 && (
@@ -1510,6 +1658,11 @@ export default function SupportChatPanel({
               </div>
             </div>
           </div>
+          {/* Overlay absoluto dentro da área da conversa: só existe com track de vídeo viva. */}
+          <SupportCallVideoOverlay
+            state={callController.state}
+            streams={callController.remoteStreams}
+          />
         </div>
       )}
 

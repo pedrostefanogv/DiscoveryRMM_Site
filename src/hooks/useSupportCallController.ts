@@ -14,7 +14,11 @@ export type SupportCallSessionFactory = (options: SupportCallSessionOptions) => 
 export interface UseSupportCallControllerParams {
   sessionId: string | null | undefined;
   currentUserId: string | null;
-  /** Só crie o controlador para conversa Active e usuário com Tickets.Edit. */
+  /**
+   * Crie para conversa Active sempre que precisar observar capabilities
+   * (GET current exige Tickets.View). As ações de chamada continuam exigindo
+   * Tickets.Edit + o papel/permissão checados pela tela.
+   */
   enabled: boolean;
   createSession?: SupportCallSessionFactory;
   /** Observador opcional além dos streams já coletados pelo hook. */

@@ -17,7 +17,8 @@ describe("chat de suporte — integração de participantes internos", () => {
     const panel = source("SupportChatPanel.tsx");
     expect(panel).toContain("useSupportChatParticipants(sessionId");
     expect(panel).toContain("useSupportChatPendingInvites(client, canManage)");
-    expect(panel).toContain("<SupportChatTeam");
+    expect(panel).toContain("<SupportChatTeamMenu");
+    expect(panel).not.toMatch(/<SupportChatTeam\s/);
     expect(panel).toContain("<SupportPendingInvites");
     expect(panel).toContain("participants={participants}");
     expect(panel).toContain("<SupportChatInviteModal");
@@ -50,5 +51,9 @@ describe("chat de suporte — integração de participantes internos", () => {
     expect(invite).toContain("não dá acesso à tela remota");
     expect(team).toContain("visíveis à pessoa atendida");
     expect(team).toContain("não dá acesso à tela remota");
+    const menu = source("SupportChatTeamMenu.tsx");
+    expect(menu).toContain("<SupportHeaderPopover");
+    expect(menu).toContain("<SupportChatTeam");
+    expect(menu).toContain("onInvite");
   });
 });

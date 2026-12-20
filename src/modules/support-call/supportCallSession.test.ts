@@ -377,6 +377,36 @@ describe("SupportCallSession — estado, polling e início", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
+  it("propaga capabilities do GET current inclusive sem chamada e tolera API antiga", async () => {
+    const h = createHarness();
+    const available = {
+      webRtcEnabled: true,
+      callsEnabled: true,
+      emergencyDisabled: false,
+      callAvailable: true,
+      callUnavailableReason: "available",
+      webRtcSource: "Global",
+      callsSource: "Client",
+    };
+    h.api.current.mockResolvedValueOnce({ hasCall: false, capabilities: available });
+    const idle = await h.session.refresh();
+    expect(idle.phase).toBe("idle");
+    expect(idle.capabilities).toEqual(available);
+
+    const disabled = {
+      ...available,
+      callsEnabled: false,
+      callAvailable: false,
+      callUnavailableReason: "calls_disabled",
+    };
+    h.api.current.mockResolvedValueOnce({ hasCall: false, capabilities: disabled });
+    expect((await h.session.refresh()).capabilities).toEqual(disabled);
+
+    // Compatibilidade: uma API antiga sem capabilities não deve inventar gate.
+    h.api.current.mockResolvedValueOnce({ hasCall: false });
+    expect((await h.session.refresh()).capabilities).toBeNull();
+  });
+
   it("startCall pede o microfone no gesto, fica em ringing e faz join automático após o aceite", async () => {
     const h = createHarness();
     const ringing = makeCall({ status: "Ringing", acceptedAt: null, startedAt: null, participants: [

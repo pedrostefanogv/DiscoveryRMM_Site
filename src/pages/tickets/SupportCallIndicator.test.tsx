@@ -1,0 +1,151 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { SupportCallCapabilitiesDto } from "@/api/support-calls";
+import type { SupportCallSessionState } from "@/modules/support-call";
+import { SupportCallIndicator, describeSupportCallIndicator } from "./SupportCallIndicator";
+
+function cap(overrides: Partial<SupportCallCapabilitiesDto> = {}): SupportCallCapabilitiesDto {
+  return {
+    webRtcEnabled: true,
+    callsEnabled: true,
+    emergencyDisabled: false,
+    callAvailable: true,
+    callUnavailableReason: "available",
+    webRtcSource: "Global",
+    callsSource: "Client",
+    ...overrides,
+  };
+}
+
+function makeState(overrides: Partial<SupportCallSessionState> = {}): SupportCallSessionState {
+  return {
+    sessionId: "session-1",
+    phase: "idle",
+    connection: "not_joined",
+    transport: "disconnected",
+    call: null,
+    capabilities: cap(),
+    me: null,
+    local: null,
+    mesh: null,
+    media: {
+      audioMuted: false,
+      videoMuted: false,
+      hasAudioTrack: false,
+      hasVideoTrack: false,
+      audioDeviceId: null,
+      videoDeviceId: null,
+    },
+    canJoin: false,
+    busy: null,
+    error: null,
+    ...overrides,
+  };
+}
+
+const local = {
+  participantId: "self-p",
+  role: "Host" as const,
+  generation: 1,
+  leaseExpiresAt: "2026-12-19T22:00:00Z",
+};
+
+function inCall(overrides: Partial<SupportCallSessionState> = {}): SupportCallSessionState {
+  return makeState({
+    phase: "active",
+    connection: "connected",
+    transport: "connected",
+    local,
+    canJoin: false,
+    capabilities: cap({ callAvailable: false, callUnavailableReason: "calls_disabled", callsEnabled: false }),
+    ...overrides,
+  });
+}
+
+afterEach(cleanup);
+
+describe("SupportCallIndicator (fora da chamada)", () => {
+  it("não inventa conectado sem chamada e explica o gate disponível", () => {
+    render(<SupportCallIndicator state={makeState()} />);
+    const badge = screen.getByTestId("support-call-indicator");
+    expect(badge.getAttribute("data-call-indicator")).toBe("ready");
+    expect(badge.getAttribute("data-tone")).toBe("success");
+    expect(badge.getAttribute("aria-label")).toContain("WebRTC pronto");
+    expect(badge.getAttribute("aria-label")).not.toContain("Conectado");
+    expect(badge.getAttribute("title")).toContain("Cliente");
+    expect(screen.getByRole("status", { name: /WebRTC pronto/ })).toBe(badge);
+  });
+
+  it.each([
+    ["WebRTC desligado", cap({ webRtcEnabled: false, callAvailable: false, callUnavailableReason: "webrtc_disabled", webRtcSource: "Site" }), "webrtc-disabled"],
+    ["Chamadas desativadas", cap({ callsEnabled: false, callAvailable: false, callUnavailableReason: "calls_disabled", callsSource: "Global" }), "calls-disabled"],
+    ["Chamadas suspensas", cap({ emergencyDisabled: true, callAvailable: false, callUnavailableReason: "emergency_disabled" }), "emergency-disabled"],
+  ])("mostra %s quando a política bloqueia", (label, capabilities, key) => {
+    render(<SupportCallIndicator state={makeState({ capabilities })} />);
+    const badge = screen.getByTestId("support-call-indicator");
+    expect(badge.getAttribute("data-call-indicator")).toBe(key);
+    expect(badge.getAttribute("aria-label")).toContain(label);
+    expect(badge.getAttribute("aria-label")).not.toContain("Conectado");
+  });
+
+  it("prioriza emergência sobre qualquer outro motivo", () => {
+    const info = describeSupportCallIndicator(
+      makeState({
+        capabilities: cap({
+          callsEnabled: false,
+          webRtcEnabled: false,
+          emergencyDisabled: true,
+          callAvailable: false,
+          callUnavailableReason: "emergency_disabled",
+        }),
+      }),
+    );
+    expect(info?.key).toBe("emergency-disabled");
+    expect(info?.label).toBe("Chamadas suspensas");
+  });
+
+  it("não renderiza nada quando não há snapshot nem capabilities", () => {
+    const { container } = render(<SupportCallIndicator state={null} />);
+    expect(container.firstChild).toBeNull();
+  });
+});
+
+describe("SupportCallIndicator (durante a chamada)", () => {
+  it("fica Conectado somente com entrada local, mesh e sinalização conectados", () => {
+    render(<SupportCallIndicator state={inCall()} />);
+    const badge = screen.getByTestId("support-call-indicator");
+    expect(badge.getAttribute("data-call-indicator")).toBe("connected");
+    expect(badge.getAttribute("aria-label")).toContain("Conectado");
+    // O gate desligado não esconde uma chamada já em andamento.
+    expect(badge.getAttribute("aria-label")).not.toContain("desativadas");
+  });
+
+  it("nunca diz conectado para quem ainda não entrou", () => {
+    render(<SupportCallIndicator state={inCall({ local: null, connection: "not_joined", transport: "disconnected" })} />);
+    const badge = screen.getByTestId("support-call-indicator");
+    expect(badge.getAttribute("data-call-indicator")).toBe("active-not-joined");
+    expect(badge.getAttribute("aria-label")).toContain("Chamada ativa");
+    expect(badge.getAttribute("aria-label")).not.toContain("Conectado");
+  });
+
+  it("mostra Chamando durante o ringing, sem prometer conexão", () => {
+    render(<SupportCallIndicator state={inCall({ phase: "ringing", local: null, connection: "not_joined", transport: "disconnected" })} />);
+    const badge = screen.getByTestId("support-call-indicator");
+    expect(badge.getAttribute("data-call-indicator")).toBe("calling");
+    expect(badge.getAttribute("aria-label")).toContain("Chamando");
+    expect(badge.getAttribute("aria-label")).not.toContain("Conectado");
+  });
+
+  it.each([
+    ["joining", { connection: "joining" as const, transport: "connected" as const }, "joining", "Conectando"],
+    ["mesh degraded", { connection: "degraded" as const, transport: "connected" as const }, "reconnecting", "Reconectando"],
+    ["transport reconnecting", { connection: "connected" as const, transport: "reconnecting" as const }, "reconnecting", "Reconectando"],
+    ["falha da malha", { connection: "failed" as const, transport: "connected" as const }, "failed", "Falha na chamada"],
+    ["auth_error na sinalização", { connection: "connected" as const, transport: "auth_error" as const }, "failed", "Falha na chamada"],
+  ])("traduz %s", (_label, overrides, key, label) => {
+    render(<SupportCallIndicator state={inCall(overrides)} />);
+    const badge = screen.getByTestId("support-call-indicator");
+    expect(badge.getAttribute("data-call-indicator")).toBe(key);
+    expect(badge.getAttribute("aria-label")).toContain(label);
+  });
+});

@@ -1,27 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { SupportCallMeshPeerSnapshot } from "@/modules/support-call";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Button, Icon } from "@/components/ui";
 import type { SupportCallRemoteStream } from "@/hooks/useSupportCallController";
 import type { SupportCallSessionState } from "@/modules/support-call";
-import { Button } from "@/components/ui";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Mídia remota da chamada no console.
+// Mídia remota da chamada no console (layout compacto).
 //
-// - UM <audio> por participante remoto (fora do card de controles), sem controls
-//   e com o MediaStream inteiro: o áudio nunca é duplicado por um <video>.
-// - os <video> ficam mudos (muted), com o mesmo stream, em tiles próprios;
-// - um observador de mute/unmute/ended das tracks de vídeo troca o vídeo por um
-//   placeholder quando a câmera desliga ou o par fica desconectado.
+// SupportCallRemoteMedia: SÓ sinks de áudio ocultos e o alerta de autoplay.
+// Não cria tiles, não mostra placeholder de câmera desligada e não ocupa
+// espaço no fluxo do chat.
 //
-// O browser pode bloquear play() fora de um gesto do usuário. Tentamos assim
-// que a track chega e, se a Policy de autoplay recusar, mostramos um botão que
-// chama play() diretamente no clique (o único caminho garantido em Safari/iOS).
-// Limitações assumidas: (1) a decisão final do autoplay é do browser; o botão
-// só aparece quando play() rejeita com NotAllowedError; (2) não trocamos a
-// saída física (setSinkId) — cada sink segue o dispositivo padrão do sistema e
-// uma troca de saída exige novo gesto, como em qualquer HTMLMediaElement;
-// (3) o placeholder de câmera depende de track.muted/ended e do
-// connectionState do par; não há um sinal aplicacional de "câmera ligada".
+// SupportCallVideoOverlay: superfície recolhível, absoluta dentro da área da
+// conversa. Só existe enquanto houver track de vídeo VIVA; o botão "Vídeo"
+// aparece só nesse caso e abre o painel. Voltar a fechar não desconecta nada.
 // ─────────────────────────────────────────────────────────────────────────────
 
 function isAutoplayBlocked(error: unknown): boolean {
@@ -78,8 +69,6 @@ function RemoteAudioSink({
     };
   }, [entry, onBlocked, onPlaying]);
 
-  // O srcObject é limpo no unmount/troca do componente; o MediaStream é da
-  // malha e só ela encerra as tracks. Aqui só desligamos o sink local.
   useEffect(() => {
     const element = audioRef.current;
     return () => {
@@ -107,139 +96,20 @@ function RemoteAudioSink({
   );
 }
 
-function videoPlaceholder(peer: SupportCallMeshPeerSnapshot): string {
-  switch (peer.connectionState) {
-    case "connected":
-      return "Câmera desligada";
-    case "new":
-    case "connecting":
-      return "Conectando vídeo…";
-    case "disconnected":
-      return "Reconectando vídeo…";
-    case "failed":
-      return "Vídeo indisponível";
-    case "closed":
-      return "Participante saiu";
-    default:
-      return "Sem vídeo";
-  }
-}
-
-function RemoteVideoTile({
-  peer,
-  name,
-  entry,
-}: {
-  peer: SupportCallMeshPeerSnapshot;
-  name: string;
-  entry: SupportCallRemoteStream | undefined;
-}) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [, setTrackVersion] = useState(0);
-
-  // onRemoteStream já chega a cada track nova; os eventos abaixo cobrem também
-  // câmera desligando/religando sem renegociação (track.muted/ended).
-  useEffect(() => {
-    const stream = entry?.stream;
-    if (!stream) return;
-    const bump = () => setTrackVersion((version) => version + 1);
-    const tracks = stream.getVideoTracks();
-    for (const track of tracks) {
-      track.addEventListener("mute", bump);
-      track.addEventListener("unmute", bump);
-      track.addEventListener("ended", bump);
-    }
-    const events = ["addtrack", "removetrack"] as const;
-    if (typeof stream.addEventListener === "function") {
-      for (const event of events) stream.addEventListener(event, bump);
-    }
-    return () => {
-      for (const track of tracks) {
-        track.removeEventListener("mute", bump);
-        track.removeEventListener("unmute", bump);
-        track.removeEventListener("ended", bump);
-      }
-      if (typeof stream.removeEventListener === "function") {
-        for (const event of events) stream.removeEventListener(event, bump);
-      }
-    };
-  }, [entry]);
-
-  const videoTrack = (entry?.stream.getVideoTracks() ?? []).find(
-    (track) => track.readyState !== "ended" && !track.muted,
-  );
-  const peerConnected = peer.connectionState === "connected";
-  const showVideo = Boolean(entry) && peerConnected && Boolean(videoTrack);
-  const placeholder = showVideo ? null : videoPlaceholder(peer);
-
-  useEffect(() => {
-    if (!showVideo || !entry) return;
-    const element = videoRef.current;
-    if (!element) return;
-    const stream = entry.stream;
-    // muted ANTES de anexar: o <audio> é o único caminho do som remoto.
-    element.muted = true;
-    element.defaultMuted = true;
-    element.playsInline = true;
-    if (element.srcObject !== stream) element.srcObject = stream;
-    try {
-      const attempt = element.play();
-      if (attempt && typeof attempt.then === "function") {
-        void attempt.catch(() => {
-          // Vídeo mudo: aqui a falha de autoplay não esconde a track; o áudio
-          // tem seu próprio alerta e botão de ativação.
-        });
-      }
-    } catch {
-      // idem para navegadores que lançam de forma síncrona
-    }
-    return () => {
-      if (element.srcObject === stream) element.srcObject = null;
-      try {
-        element.pause();
-      } catch {
-        // jsdom/browser sem implementação de pause
-      }
-    };
-  }, [showVideo, entry]);
-
-  return (
-    <div
-      role="group"
-      aria-label={`Vídeo de ${name}`}
-      className="relative aspect-video min-h-24 overflow-hidden rounded-lg border border-border bg-black"
-    >
-      {showVideo ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          preload="auto"
-          aria-label={`Vídeo de ${name}`}
-          className="h-full w-full object-contain"
-        />
-      ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-surface-light/70 px-2 text-center text-[11px] text-muted">
-          <span className="font-medium text-foreground">{name}</span>
-          <span>{placeholder}</span>
-        </div>
-      )}
-      <span className="pointer-events-none absolute bottom-1 left-1 max-w-[90%] truncate rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white">
-        {name}
-      </span>
-    </div>
-  );
-}
-
 export interface SupportCallRemoteMediaProps {
   state: SupportCallSessionState | null;
   streams: readonly SupportCallRemoteStream[];
-  /** false = somente sinks de áudio e alerta de autoplay (HUD cuida do vídeo). */
+  /** @deprecated O componente só faz sinks de áudio; vídeo virou overlay recolhível. */
   showVideoPanel?: boolean;
 }
 
-export function SupportCallRemoteMedia({ state, streams, showVideoPanel = true }: SupportCallRemoteMediaProps) {
+/**
+ * Apenas áudio. Não renderiza vídeo/tiles/placeholder; o overlay de vídeo é
+ * outro componente e só existe com track viva. Retorna um fragmento: quando
+ * não há alerta de autoplay, o contêiner oculto (display:none) não gera gap
+ * no flex-column do chat.
+ */
+export function SupportCallRemoteMedia({ state, streams }: SupportCallRemoteMediaProps) {
   const blockedRef = useRef(new Map<string, HTMLAudioElement>());
   const [blockedPeers, setBlockedPeers] = useState<ReadonlySet<string>>(new Set());
 
@@ -263,8 +133,6 @@ export function SupportCallRemoteMedia({ state, streams, showVideoPanel = true }
     });
   }, []);
 
-  // Um participante que saiu não pode deixar o alerta de autoplay apontando
-  // para um elemento de áudio já desmontado.
   useEffect(() => {
     const allowed = new Set(streams.map((entry) => entry.peerId));
     let changed = false;
@@ -277,11 +145,15 @@ export function SupportCallRemoteMedia({ state, streams, showVideoPanel = true }
     if (changed) setBlockedPeers(new Set(blockedRef.current.keys()));
   }, [streams]);
 
+  const streamsByPeer = useMemo(() => {
+    const map = new Map<string, SupportCallRemoteStream>();
+    for (const entry of streams) map.set(entry.peerId, entry);
+    return map;
+  }, [streams]);
+
   const retryAudio = () => {
     for (const [peerId, element] of Array.from(blockedRef.current.entries())) {
       try {
-        // Chamado diretamente no clique: é o gesto que a política de autoplay
-        // (Safari/iOS inclusive) exige para liberar o áudio.
         const attempt = element.play();
         if (attempt && typeof attempt.then === "function") {
           void attempt.then(
@@ -297,70 +169,230 @@ export function SupportCallRemoteMedia({ state, streams, showVideoPanel = true }
     }
   };
 
-  const streamsByPeer = useMemo(() => {
-    const map = new Map<string, SupportCallRemoteStream>();
-    for (const entry of streams) map.set(entry.peerId, entry);
-    return map;
-  }, [streams]);
+  if (!state || !state.local) return null;
 
-  const local = state?.local;
-  if (!state || !local) return null;
-
-  const peers = (state.mesh?.peers ?? []).filter((peer) => peer.peerId !== local.participantId);
-  const names = new Map(
-    (state.call?.participants ?? []).map((participant) => [participant.id, participant.displayName?.trim() || ""]),
+  const sinks = (
+    <div aria-hidden="true" className="hidden" data-support-call-audio-sinks>
+      {Array.from(streamsByPeer.values()).map((entry) => (
+        <RemoteAudioSink
+          key={entry.peerId}
+          entry={entry}
+          onBlocked={onBlocked}
+          onPlaying={onPlaying}
+        />
+      ))}
+    </div>
   );
-  const peerName = (peerId: string): string => names.get(peerId) || "Participante remoto";
+
+  if (blockedPeers.size === 0) return sinks;
 
   return (
-    <div className="space-y-2">
-      <div aria-hidden="true" className="hidden" data-support-call-audio-sinks>
-        {Array.from(streamsByPeer.values()).map((entry) => (
-          <RemoteAudioSink
-            key={entry.peerId}
-            entry={entry}
-            onBlocked={onBlocked}
-            onPlaying={onPlaying}
-          />
+    <>
+      {sinks}
+      <div
+        role="alert"
+        className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-foreground"
+      >
+        <p>
+          <span className="font-semibold">O navegador bloqueou o áudio automático da chamada.</span>{" "}
+          Clique para ouvir quem está falando.
+        </p>
+        <Button size="sm" onClick={retryAudio}>
+          Ativar som da chamada
+        </Button>
+      </div>
+    </>
+  );
+}
+
+export interface SupportCallLiveVideoFeed {
+  peerId: string;
+  name: string;
+  stream: MediaStream;
+}
+
+/**
+ * Coleta apenas os pares conectados cuja track de vídeo está viva (nem ended
+ * nem muted). Escuta mute/unmute/ended/addtrack/removetrack para atualizar o
+ * overlay sem renegociação (replaceTrack).
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useLiveRemoteVideoFeeds(
+  state: SupportCallSessionState | null,
+  streams: readonly SupportCallRemoteStream[],
+): SupportCallLiveVideoFeed[] {
+  const [, bumpVersion] = useState(0);
+
+  useEffect(() => {
+    const bump = () => bumpVersion((version) => version + 1);
+    const cleanups: (() => void)[] = [];
+    for (const entry of streams) {
+      const stream = entry.stream;
+      const tracks = stream.getVideoTracks();
+      for (const track of tracks) {
+        track.addEventListener("mute", bump);
+        track.addEventListener("unmute", bump);
+        track.addEventListener("ended", bump);
+        cleanups.push(() => {
+          track.removeEventListener("mute", bump);
+          track.removeEventListener("unmute", bump);
+          track.removeEventListener("ended", bump);
+        });
+      }
+      if (typeof stream.addEventListener === "function") {
+        stream.addEventListener("addtrack", bump);
+        stream.addEventListener("removetrack", bump);
+        cleanups.push(() => {
+          stream.removeEventListener("addtrack", bump);
+          stream.removeEventListener("removetrack", bump);
+        });
+      }
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [streams]);
+
+  if (!state || !state.local) return [];
+
+  const byPeer = new Map(streams.map((entry) => [entry.peerId, entry]));
+  const names = new Map(
+    (state.call?.participants ?? []).map((participant) => [
+      participant.id,
+      participant.displayName?.trim() || "",
+    ]),
+  );
+  const feeds: SupportCallLiveVideoFeed[] = [];
+  for (const peer of state.mesh?.peers ?? []) {
+    if (peer.peerId === state.local.participantId || peer.connectionState !== "connected") {
+      continue;
+    }
+    const entry = byPeer.get(peer.peerId);
+    if (!entry) continue;
+    const live = entry.stream
+      .getVideoTracks()
+      .some((track) => track.readyState !== "ended" && !track.muted);
+    if (!live) continue;
+    feeds.push({
+      peerId: peer.peerId,
+      name: names.get(peer.peerId) || "Participante remoto",
+      stream: entry.stream,
+    });
+  }
+  return feeds;
+}
+
+function LiveVideoTile({ feed }: { feed: SupportCallLiveVideoFeed }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!element) return;
+    // Mudo ANTES de anexar: o <audio> oculto é o único caminho do som remoto.
+    element.muted = true;
+    element.defaultMuted = true;
+    element.playsInline = true;
+    if (element.srcObject !== feed.stream) element.srcObject = feed.stream;
+    try {
+      const attempt = element.play();
+      if (attempt && typeof attempt.then === "function") void attempt.catch(() => undefined);
+    } catch {
+      // Vídeo mudo: autoplay bloqueado não apaga a track; o áudio tem seu alerta.
+    }
+    return () => {
+      if (element.srcObject === feed.stream) element.srcObject = null;
+      try {
+        element.pause();
+      } catch {
+        // jsdom/browser sem implementação de pause
+      }
+    };
+  }, [feed.stream]);
+
+  return (
+    <figure className="relative overflow-hidden rounded-lg border border-border bg-black">
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        preload="auto"
+        aria-label={`Vídeo de ${feed.name}`}
+        className="aspect-video w-full object-contain"
+      />
+      <figcaption className="pointer-events-none absolute bottom-1 left-1 max-w-[90%] truncate rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
+        {feed.name}
+      </figcaption>
+    </figure>
+  );
+}
+
+/**
+ * Overlay recolhível de vídeo, para ficar dentro da área relativa da conversa.
+ * Sem track viva não renderiza nem o botão: não há placeholder de câmera
+ * desligada. O botão compacto não ocupa espaço no fluxo.
+ */
+export function SupportCallVideoOverlay({
+  state,
+  streams,
+}: {
+  state: SupportCallSessionState | null;
+  streams: readonly SupportCallRemoteStream[];
+}) {
+  const feeds = useLiveRemoteVideoFeeds(state, streams);
+  const panelId = `support-call-video-${useId().replace(/:/g, "")}`;
+  const callKey = `${state?.call?.id ?? ""}|${state?.local?.participantId ?? ""}`;
+  const [openForKey, setOpenForKey] = useState<string | null>(null);
+  const open = openForKey === callKey;
+
+  if (feeds.length === 0) return null;
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        data-testid="support-call-video-toggle"
+        aria-expanded="false"
+        aria-controls={panelId}
+        aria-label={`Abrir vídeo da chamada (${feeds.length})`}
+        title="Abrir vídeo da chamada"
+        onClick={() => setOpenForKey(callKey)}
+        className="absolute right-2 top-2 z-20 inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface/95 px-2.5 text-[11px] font-medium text-foreground shadow-md backdrop-blur-sm transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+      >
+        <Icon name="videocam" className="h-3.5 w-3.5" aria-hidden />
+        Vídeo
+        <span className="rounded-full bg-surface-hover px-1.5 text-[10px] leading-4 text-muted">
+          {feeds.length}
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <section
+      id={panelId}
+      role="region"
+      aria-label="Vídeo da chamada"
+      data-testid="support-call-video-overlay"
+      className="absolute right-2 top-2 z-20 max-h-[70%] w-[min(19rem,calc(100%-1rem))] overflow-y-auto rounded-xl border border-border bg-surface/95 p-1.5 shadow-2xl backdrop-blur-md"
+    >
+      <div className="flex items-center justify-between gap-2 px-1 py-0.5">
+        <p className="text-[11px] font-semibold text-foreground">Vídeo da chamada</p>
+        <button
+          type="button"
+          onClick={() => setOpenForKey(null)}
+          aria-label="Recolher vídeo da chamada"
+          title="Recolher vídeo"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+        >
+          <Icon name="close" className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </div>
+      <div className="mt-1 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+        {feeds.map((feed) => (
+          <LiveVideoTile key={feed.peerId} feed={feed} />
         ))}
       </div>
-
-      {blockedPeers.size > 0 && (
-        <div
-          role="alert"
-          className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-foreground"
-        >
-          <p>
-            <span className="font-semibold">O navegador bloqueou o áudio automático da chamada.</span>{" "}
-            Clique para ouvir quem está falando.
-          </p>
-          <Button size="sm" onClick={retryAudio}>
-            Ativar som da chamada
-          </Button>
-        </div>
-      )}
-
-      {showVideoPanel && peers.length > 0 && (
-        <section
-          aria-label="Vídeo dos participantes remotos"
-          className="rounded-xl border border-border bg-surface-light/50 px-3 py-2"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-foreground">Vídeo da chamada</h3>
-            <span className="text-[11px] text-muted">{peers.length} remoto(s)</span>
-          </div>
-          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {peers.map((peer) => (
-              <RemoteVideoTile
-                key={peer.peerId}
-                peer={peer}
-                name={peerName(peer.peerId)}
-                entry={streamsByPeer.get(peer.peerId)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-    </div>
+    </section>
   );
 }

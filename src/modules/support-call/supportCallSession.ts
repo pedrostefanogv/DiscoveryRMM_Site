@@ -2,6 +2,7 @@ import { realtimeConfig, resolveNatsWsUrl } from "@/config/realtime";
 import {
   SupportCallApiError,
   supportCallsApi,
+  type SupportCallCapabilitiesDto,
   type SupportCallDto,
   type SupportCallIceServerDto,
   type SupportCallJoinDto,
@@ -74,6 +75,8 @@ export interface SupportCallSessionState {
   connection: SupportCallConnection;
   transport: SupportCallTransportState;
   call: SupportCallDto | null;
+  /** Gate efetivo devolvido por `current`; null antes da primeira resposta. */
+  capabilities?: SupportCallCapabilitiesDto | null;
   /** Participante do usuário atual, quando `currentUserId` foi informado ou há join local. */
   me: SupportCallParticipantDto | null;
   local: SupportCallLocalState | null;
@@ -87,7 +90,11 @@ export interface SupportCallSessionState {
 
 export interface SupportCallApiPort {
   start(sessionId: string): Promise<SupportCallDto>;
-  current(sessionId: string): Promise<{ hasCall: boolean; call?: SupportCallDto | null }>;
+  current(sessionId: string): Promise<{
+    hasCall: boolean;
+    call?: SupportCallDto | null;
+    capabilities?: SupportCallCapabilitiesDto | null;
+  }>;
   inviteGuest(callId: string, userId: string): Promise<SupportCallDto>;
   join(callId: string): Promise<SupportCallJoinDto>;
   heartbeat(callId: string, generation: number): Promise<SupportCallLeaseDto>;
@@ -220,6 +227,7 @@ export class SupportCallSession {
   private disposed = false;
 
   private call: SupportCallDto | null = null;
+  private capabilities: SupportCallCapabilitiesDto | null = null;
   private localParticipantId: string | null = null;
   private localRole: SupportCallParticipantRole | null = null;
   private leaseGeneration: number | null = null;
@@ -718,6 +726,7 @@ export class SupportCallSession {
       connection: this.connection(),
       transport: this.transportState,
       call: this.call,
+      capabilities: this.capabilities,
       me,
       local:
         joined && this.leaseExpiresAt
@@ -769,6 +778,8 @@ export class SupportCallSession {
     try {
       const state = await this.api.current(this.sessionId);
       if (this.disposed) return this.snapshot;
+      // O gate vem do servidor; não inferimos disponibilidade pelo estado local.
+      this.capabilities = state.capabilities ?? null;
       this.setCallFromServer(state.hasCall ? state.call ?? null : null);
       await this.syncMeshRosterIfJoined();
       this.maybeAutoJoin();

@@ -47,6 +47,7 @@ describe("supportCallsApi", () => {
     fetchMock.mockImplementation(async () => jsonResponse({}));
     await supportCallsApi.inviteGuest("call-1", "user-2");
     await supportCallsApi.leave("call-1");
+    await supportCallsApi.declineInvite("call-1");
     await supportCallsApi.end("call-1");
     await supportCallsApi.start("session-1");
     await supportCallsApi.pendingInvites();
@@ -54,6 +55,7 @@ describe("supportCallsApi", () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "/api/v1/support-chat/calls/call-1/participants",
       "/api/v1/support-chat/calls/call-1/leave",
+      "/api/v1/support-chat/calls/call-1/decline",
       "/api/v1/support-chat/calls/call-1/end",
       "/api/v1/support-chat/sessions/session-1/calls",
       "/api/v1/support-chat/calls/invites/pending",

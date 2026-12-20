@@ -48,6 +48,25 @@ export interface SupportCallDto {
 export interface SupportCallStateDto {
   hasCall: boolean;
   call?: SupportCallDto | null;
+  /** Sempre presente nos endpoints `current` novos; ausente em API antiga. */
+  capabilities?: SupportCallCapabilitiesDto | null;
+}
+
+/**
+ * Disponibilidade efetiva da chamada NESTE escopo. Espelho do contrato do
+ * backend (task-19): `callAvailable = callsEnabled && webRtcEnabled && !emergencyDisabled`.
+ * O indicador do chat consome estes campos; a UI nunca recalcula o gate.
+ */
+export interface SupportCallCapabilitiesDto {
+  webRtcEnabled: boolean;
+  callsEnabled: boolean;
+  emergencyDisabled: boolean;
+  callAvailable: boolean;
+  /** available | calls_disabled | webrtc_disabled | emergency_disabled */
+  callUnavailableReason: string;
+  /** Global | Client | Site | Block | ... (origem do flag efetivo) */
+  webRtcSource: string;
+  callsSource: string;
 }
 
 export interface SupportCallIceServerDto {
@@ -179,6 +198,11 @@ export const supportCallsApi = {
 
   leave(callId: string): Promise<SupportCallDto> {
     return requestJson<SupportCallDto>(apiPath(["calls", callId, "leave"]), { method: "POST" });
+  },
+
+  /** Recusa o convite de chamada como convidado (não é o mesmo que sair). */
+  declineInvite(callId: string): Promise<SupportCallDto> {
+    return requestJson<SupportCallDto>(apiPath(["calls", callId, "decline"]), { method: "POST" });
   },
 
   end(callId: string): Promise<SupportCallDto> {

@@ -1,63 +1,67 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SupportChatParticipant } from "@/api/support-chat";
-import type { SupportCallDto, SupportCallParticipantDto } from "@/api/support-calls";
-import type { SupportCallSession, SupportCallSessionState } from "@/modules/support-call";
+import type {
+  SupportCallCapabilitiesDto,
+  SupportCallDto,
+  SupportCallParticipantDto,
+} from "@/api/support-calls";
+import type { SupportCallSessionState } from "@/modules/support-call";
 import {
-  SupportCallControls,
   SupportCallControlsView,
+  SupportCallHeaderAction,
+  supportCallErrorPresentation,
   type SupportCallControlsViewProps,
 } from "./SupportCallControls";
 
-const CALL_ID = "call-1";
 const SESSION_ID = "session-1";
-const OWNER_USER = "owner-user";
-const COLLAB_USER = "collab-user";
-const BUSY_USER = "busy-user";
+const SELF = "self-p";
+const GUEST = "guest-p";
+const END_USER = "end-p";
+const SELF_USER = "user-self";
+const GUEST_USER = "user-guest";
+const EXTRA_USER = "user-bia";
+const OTHER_CALL = "call-other";
 
-function callParticipant(
-  id: string,
-  role: SupportCallParticipantDto["role"],
-  status: SupportCallParticipantDto["status"],
-  userId: string | null = null,
-  displayName = "Participante",
-): SupportCallParticipantDto {
-  return { id, role, status, userId, displayName };
-}
-
-function makeCall(overrides: Partial<SupportCallDto> = {}): SupportCallDto {
+function cap(overrides: Partial<SupportCallCapabilitiesDto> = {}): SupportCallCapabilitiesDto {
   return {
-    id: CALL_ID,
-    chatSessionId: SESSION_ID,
-    ticketId: "ticket-1",
-    agentId: "agent-1",
-    status: "Active",
-    version: 3,
-    initiatedByUserId: OWNER_USER,
-    createdAt: "2026-12-19T22:00:00Z",
-    ringExpiresAt: "2026-12-19T22:01:00Z",
-    acceptedAt: "2026-12-19T22:00:10Z",
-    startedAt: "2026-12-19T22:00:10Z",
-    participants: [
-      callParticipant("host-p", "Host", "Active", OWNER_USER, "Ana Responsável"),
-      callParticipant("end-p", "EndUser", "Active", null, "Pessoa atendida"),
-      callParticipant("guest-p", "Guest", "Active", COLLAB_USER, "Carlos Apoio"),
-    ],
+    webRtcEnabled: true,
+    callsEnabled: true,
+    emergencyDisabled: false,
+    callAvailable: true,
+    callUnavailableReason: "available",
+    webRtcSource: "Global",
+    callsSource: "Client",
     ...overrides,
   };
 }
 
-function makeChatParticipant(overrides: Partial<SupportChatParticipant> = {}): SupportChatParticipant {
+function callParticipant(
+  id: string,
+  role: SupportCallParticipantDto["role"],
+  displayName: string,
+  status: SupportCallParticipantDto["status"] = "Active",
+  userId: string | null = null,
+): SupportCallParticipantDto {
+  return { id, role, displayName, status, userId };
+}
+
+function makeCall(overrides: Partial<SupportCallDto> = {}): SupportCallDto {
   return {
-    id: "chat-participant",
-    sessionId: SESSION_ID,
+    id: "call-1",
+    chatSessionId: SESSION_ID,
     ticketId: "ticket-1",
     agentId: "agent-1",
-    userId: COLLAB_USER,
-    displayName: "Carlos Apoio",
-    role: "Collaborator",
     status: "Active",
-    createdAt: "2026-12-19T21:55:00Z",
+    version: 2,
+    initiatedByUserId: SELF_USER,
+    createdAt: "2026-12-19T22:00:00Z",
+    ringExpiresAt: "2026-12-19T22:01:00Z",
+    participants: [
+      callParticipant(SELF, "Host", "Ana Responsável", "Active", SELF_USER),
+      callParticipant(GUEST, "Guest", "Carlos Apoio", "Active", GUEST_USER),
+      callParticipant(END_USER, "EndUser", "Pessoa atendida"),
+    ],
     ...overrides,
   };
 }
@@ -69,14 +73,15 @@ function makeState(overrides: Partial<SupportCallSessionState> = {}): SupportCal
     connection: "not_joined",
     transport: "disconnected",
     call: null,
+    capabilities: cap(),
     me: null,
     local: null,
     mesh: null,
     media: {
       audioMuted: false,
       videoMuted: false,
-      hasAudioTrack: false,
-      hasVideoTrack: false,
+      hasAudioTrack: true,
+      hasVideoTrack: true,
       audioDeviceId: null,
       videoDeviceId: null,
     },
@@ -87,307 +92,351 @@ function makeState(overrides: Partial<SupportCallSessionState> = {}): SupportCal
   };
 }
 
-function joinedState(role: "Host" | "Guest" = "Host"): SupportCallSessionState {
+function hostState(overrides: Partial<SupportCallSessionState> = {}): SupportCallSessionState {
   const call = makeCall();
-  const me = call.participants.find((participant) => participant.role === role)!;
+  const host = call.participants[0];
   return makeState({
     phase: "active",
     connection: "connected",
     transport: "connected",
     call,
-    me,
+    me: host,
     local: {
-      participantId: me.id,
-      role,
+      participantId: SELF,
+      role: "Host",
       generation: 1,
-      leaseExpiresAt: "2026-12-19T22:05:00Z",
+      leaseExpiresAt: "2026-12-19T22:00:00Z",
     },
-    media: {
-      audioMuted: false,
-      videoMuted: false,
-      hasAudioTrack: true,
-      hasVideoTrack: false,
-      audioDeviceId: null,
-      videoDeviceId: null,
+    mesh: {
+      selfId: SELF,
+      phase: "connected",
+      peers: [],
+      localAudioMuted: false,
+      localVideoMuted: false,
+      hasLocalAudioTrack: true,
+      hasLocalVideoTrack: true,
     },
-    canJoin: false,
+    ...overrides,
   });
 }
 
-function callbacks(): Pick<
-  SupportCallControlsViewProps,
-  | "onDismissError"
-  | "onStartCall"
-  | "onJoinCall"
-  | "onLeaveCall"
-  | "onEndCall"
-  | "onInviteGuest"
-  | "onToggleMicrophone"
-  | "onToggleCamera"
-> {
+function collaborator(id: string, userId: string, displayName: string): SupportChatParticipant {
   return {
+    id,
+    sessionId: SESSION_ID,
+    userId,
+    displayName,
+    role: "Collaborator",
+    status: "Active",
+    createdAt: "2026-12-19T22:00:00Z",
+  };
+}
+
+const chatParticipants = [
+  collaborator("chat-bia", EXTRA_USER, "Bia Apoio"),
+  collaborator("chat-guest", GUEST_USER, "Carlos Apoio"),
+];
+
+function viewProps(overrides: Partial<SupportCallControlsViewProps> = {}): SupportCallControlsViewProps {
+  return {
+    state: hostState(),
+    pendingInvites: [],
+    chatParticipants,
+    currentUserId: SELF_USER,
+    isOwner: true,
+    canManage: true,
+    error: null,
     onDismissError: vi.fn(),
-    onStartCall: vi.fn(),
     onJoinCall: vi.fn(),
     onLeaveCall: vi.fn(),
     onEndCall: vi.fn(),
     onInviteGuest: vi.fn(),
     onToggleMicrophone: vi.fn(),
     onToggleCamera: vi.fn(),
-  };
-}
-
-function renderView(overrides: Partial<SupportCallControlsViewProps> = {}) {
-  const props: SupportCallControlsViewProps = {
-    state: makeState(),
-    pendingInvites: [],
-    chatParticipants: [],
-    currentUserId: OWNER_USER,
-    conversationActive: true,
-    isOwner: true,
-    canManage: true,
-    error: null,
-    ...callbacks(),
     ...overrides,
   };
-  render(<SupportCallControlsView {...props} />);
-  return props;
 }
 
-describe("SupportCallControlsView", () => {
-  it("mostra Ligar só para Owner em conversa Active e só dispara no clique", () => {
-    const props = renderView();
-    const start = screen.getByRole("button", { name: "Ligar" });
-    expect(props.onStartCall).not.toHaveBeenCalled();
-    expect(props.onToggleMicrophone).not.toHaveBeenCalled();
-    expect(props.onToggleCamera).not.toHaveBeenCalled();
-    fireEvent.click(start);
-    expect(props.onStartCall).toHaveBeenCalledTimes(1);
-  });
+function openDetails() {
+  fireEvent.click(screen.getByTestId("support-call-details-button"));
+  return screen.getByRole("dialog", { name: "Detalhes da chamada" });
+}
 
-  it("não oferece Ligar a não-Owner, conversa inativa ou view-only", () => {
-    const { unmount } = render(
-      <SupportCallControlsView
-        {...{
-          state: makeState(),
-          pendingInvites: [],
-          chatParticipants: [],
-          currentUserId: OWNER_USER,
-          conversationActive: true,
-          isOwner: false,
-          canManage: true,
-          error: null,
-          ...callbacks(),
-        }}
-      />,
-    );
-    expect(screen.queryByRole("button", { name: "Ligar" })).toBeNull();
-    unmount();
+afterEach(cleanup);
 
-    renderView({ conversationActive: false });
-    expect(screen.queryByRole("button", { name: "Ligar" })).toBeNull();
-  });
-
-  it("durante o toque mostra o status, os participantes e permite ao Owner cancelar", () => {
-    const ringing = makeCall({
-      status: "Ringing",
-      acceptedAt: null,
-      startedAt: null,
-      participants: [
-        callParticipant("host-p", "Host", "Active", OWNER_USER, "Ana Responsável"),
-        callParticipant("end-p", "EndUser", "Invited", null, "Pessoa atendida"),
-      ],
-    });
-    const props = renderView({ state: makeState({ phase: "ringing", call: ringing }) });
-
-    expect(screen.getByRole("status").textContent).toContain("Chamando a pessoa atendida");
-    expect(screen.getByText(/Ana Responsável/)).toBeTruthy();
-    expect(screen.getAllByText(/Pessoa atendida/).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar chamada" }));
-    expect(props.onEndCall).toHaveBeenCalledTimes(1);
-  });
-
-  it("na chamada ativa: muta microfone, liga câmera, confirma encerrar e convida só apoio elegível", () => {
-    const props = renderView({
-      state: joinedState("Host"),
-      chatParticipants: [
-        makeChatParticipant(),
-        makeChatParticipant({ id: "busy", userId: BUSY_USER, displayName: "Bia Apoio" }),
-        makeChatParticipant({ id: "invited", userId: "invited-user", displayName: "Dora Convidada", status: "Invited" }),
-        makeChatParticipant({ id: "other-owner", userId: OWNER_USER, displayName: "Ana", role: "Owner" }),
-      ],
-    });
-    // Carlos já está na chamada (Call.participants), então só sobra a Bia? Não:
-    // Bia não está no call DTO de joinedState, portanto é a única elegível.
-    expect(screen.getByText("Chamada em andamento")).toBeTruthy();
-    expect(screen.getByText(/Ana Responsável/)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Silenciar microfone" }));
-    expect(props.onToggleMicrophone).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Ligar câmera" }));
-    expect(props.onToggleCamera).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: /Convidar para a chamada/ }));
-    const select = screen.getByRole("combobox", {
-      name: "Colaborador ativo para convidar para a chamada",
-    });
-    expect([...select.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
-      "Bia Apoio",
-    ]);
-    fireEvent.click(screen.getByRole("button", { name: "Enviar convite" }));
-    expect(props.onInviteGuest).toHaveBeenCalledWith(BUSY_USER);
-
-    fireEvent.click(screen.getByRole("button", { name: "Encerrar chamada" }));
-    expect(props.onEndCall).not.toHaveBeenCalled();
-    expect(screen.getByRole("group", { name: "Confirmar encerramento da chamada" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Encerrar para todos" }));
-    expect(props.onEndCall).toHaveBeenCalledTimes(1);
-  });
-
-  it("apoio participante não vê convite/encerrar do anfitrião e sai pelo próprio botão", () => {
-    const props = renderView({ state: joinedState("Guest"), currentUserId: COLLAB_USER, isOwner: false });
-    expect(screen.queryByRole("button", { name: /Convidar para a chamada/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Encerrar chamada" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Sair da chamada" }));
-    expect(props.onLeaveCall).toHaveBeenCalledTimes(1);
-  });
-
-  it("convidado ativo vê um único Entrar, com o nome do anfitrião vindo do convite pendente", () => {
-    const invite = makeCall({ participants: [
-      callParticipant("host-p", "Host", "Active", OWNER_USER, "Ana Responsável"),
-      callParticipant("guest-p", "Guest", "Invited", COLLAB_USER, "Carlos Apoio"),
-      callParticipant("end-p", "EndUser", "Active", null, "Pessoa atendida"),
-    ] });
-    const props = renderView({
-      state: makeState({
-        phase: "active",
-        call: invite,
-        me: invite.participants.find((participant) => participant.id === "guest-p")!,
-        canJoin: true,
-      }),
-      pendingInvites: [invite],
-      currentUserId: COLLAB_USER,
-      isOwner: false,
-    });
-
-    expect(screen.getByText("Ana Responsável convidou você para a chamada")).toBeTruthy();
-    const enterButtons = screen.getAllByRole("button", { name: "Entrar na chamada" });
-    expect(enterButtons).toHaveLength(1);
-    fireEvent.click(enterButtons[0]);
-    expect(props.onJoinCall).toHaveBeenCalledWith(CALL_ID);
-  });
-
-  it("lista convites ainda sem estado da chamada e só oferece Recusar quando a API foi ligada", () => {
-    const invite = makeCall();
-    const onDeclineInvite = vi.fn();
-    const props = renderView({
-      state: makeState({ phase: "idle" }),
-      pendingInvites: [invite],
-      isOwner: false,
-      canManage: true,
-      onDeclineInvite,
-    });
-
-    expect(screen.getByRole("region", { name: "Convites pendentes de chamada" })).toBeTruthy();
-    expect(screen.getByText(/Ana Responsável convidou você/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Entrar na chamada" }));
-    expect(props.onJoinCall).toHaveBeenCalledWith(CALL_ID);
-    fireEvent.click(screen.getByRole("button", { name: "Recusar" }));
-    expect(onDeclineInvite).toHaveBeenCalledWith(CALL_ID);
-  });
-
-  it("mostra o erro devolvido pela sessão, com código, e permite fechá-lo", () => {
-    const stateWithError = makeState({
-      error: {
-        code: "calls_disabled",
-        message: "As chamadas de suporte estão desativadas para este escopo.",
-        source: "api",
-        recoverable: true,
-      },
-    });
-    const props = renderView({
-      state: stateWithError,
-      error: stateWithError.error,
-    });
-
-    expect(screen.getByRole("alert").textContent).toContain("As chamadas de suporte estão desativadas");
-    expect(screen.getByRole("alert").textContent).toContain("calls_disabled");
-    fireEvent.click(screen.getByRole("button", { name: "Fechar aviso de erro da chamada" }));
-    expect(props.onDismissError).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("SupportCallControls (container com sessão fake)", () => {
-  function fakeSession() {
+describe("SupportCallHeaderAction", () => {
+  function headerProps(overrides: Partial<Parameters<typeof SupportCallHeaderAction>[0]> = {}) {
     return {
-      startCall: vi.fn().mockResolvedValue(undefined),
-      joinCall: vi.fn().mockResolvedValue(undefined),
-      leaveCall: vi.fn().mockResolvedValue(undefined),
-      endCall: vi.fn().mockResolvedValue(undefined),
-      inviteGuest: vi.fn().mockResolvedValue(undefined),
-      setAudioMuted: vi.fn(),
-      setVideoMuted: vi.fn(),
-      enableCamera: vi.fn().mockResolvedValue(undefined),
-      disableCamera: vi.fn().mockResolvedValue(undefined),
-      clearError: vi.fn(),
+      state: makeState(),
+      conversationActive: true,
+      isOwner: true,
+      canManage: true,
+      onStartCall: vi.fn(),
+      ...overrides,
     };
   }
 
-  it("não chama startCall no render; o clique em Ligar chama a sessão", () => {
-    const session = fakeSession();
-    render(
-      <SupportCallControls
-        session={session as unknown as SupportCallSession}
-        state={makeState()}
-        currentUserId={OWNER_USER}
-        conversationActive
-        isOwner
-        canManage
+  it("só mostra Ligar com capabilities.callAvailable, Owner e permissão em conversa ativa", () => {
+    const { rerender } = render(<SupportCallHeaderAction {...headerProps()} />);
+    expect(screen.getByRole("button", { name: "Ligar para a pessoa atendida" })).toBeTruthy();
+
+    rerender(
+      <SupportCallHeaderAction
+        {...headerProps({ state: makeState({ capabilities: cap({ callsEnabled: false, callAvailable: false, callUnavailableReason: "calls_disabled" }) }) })}
       />,
     );
-    expect(session.startCall).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Ligar" }));
-    expect(session.startCall).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Ligar para a pessoa atendida" })).toBeNull();
+
+    rerender(<SupportCallHeaderAction {...headerProps({ isOwner: false })} />);
+    expect(screen.queryByRole("button", { name: "Ligar para a pessoa atendida" })).toBeNull();
+
+    rerender(<SupportCallHeaderAction {...headerProps({ canManage: false })} />);
+    expect(screen.queryByRole("button", { name: "Ligar para a pessoa atendida" })).toBeNull();
+
+    rerender(<SupportCallHeaderAction {...headerProps({ conversationActive: false })} />);
+    expect(screen.queryByRole("button", { name: "Ligar para a pessoa atendida" })).toBeNull();
+
+    rerender(<SupportCallHeaderAction {...headerProps({ state: makeState({ capabilities: null }) })} />);
+    expect(screen.queryByRole("button", { name: "Ligar para a pessoa atendida" })).toBeNull();
+
+    rerender(<SupportCallHeaderAction {...headerProps({ state: hostState() })} />);
+    expect(screen.queryByRole("button", { name: "Ligar para a pessoa atendida" })).toBeNull();
   });
 
-  it("uma rejeição do controlador vira alerta local e Fechar limpa também o erro da sessão", async () => {
-    const session = fakeSession();
-    session.startCall.mockRejectedValueOnce(
-      Object.assign(new Error("Chamadas de suporte desativadas."), { code: "calls_disabled" }),
-    );
-    render(
-      <SupportCallControls
-        session={session as unknown as SupportCallSession}
-        state={makeState()}
-        currentUserId={OWNER_USER}
-        conversationActive
-        isOwner
-        canManage
+  it("dispara o início e bloqueia enquanto inicia", () => {
+    const onStartCall = vi.fn();
+    const { rerender } = render(<SupportCallHeaderAction {...headerProps({ onStartCall })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Ligar para a pessoa atendida" }));
+    expect(onStartCall).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SupportCallHeaderAction
+        {...headerProps({ onStartCall, state: makeState({ busy: "start" }) })}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Ligar" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("Chamadas de suporte desativadas.");
-    expect(screen.getByRole("alert").textContent).toContain("calls_disabled");
-    fireEvent.click(screen.getByRole("button", { name: "Fechar aviso de erro da chamada" }));
-    expect(session.clearError).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("alert")).toBeNull();
+    const button = screen.getByRole("button", { name: "Ligar para a pessoa atendida" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+  });
+});
+
+describe("SupportCallControlsView — faixa compacta", () => {
+  it("não renderiza card idle quando não há chamada nem convite", () => {
+    const { container } = render(<SupportCallControlsView {...viewProps({ state: makeState() })} />);
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByText(/Ligar/)).toBeNull();
   });
 
-  it("alterna microfone e câmera chamando os métodos corretos do controlador", () => {
-    const session = fakeSession();
-    render(
-      <SupportCallControls
-        session={session as unknown as SupportCallSession}
-        state={joinedState("Host")}
-        currentUserId={OWNER_USER}
-        conversationActive
-        isOwner
-        canManage
+  it("mostra UMA faixa de 48px com microfone, câmera e detalhes em popover", () => {
+    const props = viewProps();
+    render(<SupportCallControlsView {...props} />);
+    const bar = screen.getByTestId("support-call-bar");
+    expect(bar.className).toContain("min-h-12");
+    expect(screen.queryByText(/Chamada em andamento/)).toBeNull();
+    fireEvent.click(within(bar).getByRole("button", { name: "Silenciar microfone" }));
+    expect(props.onToggleMicrophone).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(bar).getByRole("button", { name: "Desligar câmera" }));
+    expect(props.onToggleCamera).toHaveBeenCalledTimes(1);
+    expect(within(bar).getByTestId("support-call-details-button").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("troca o rótulo de mudo/câmera conforme o estado real das tracks", () => {
+    const state = hostState({
+      media: {
+        audioMuted: true,
+        videoMuted: true,
+        hasAudioTrack: true,
+        hasVideoTrack: false,
+        audioDeviceId: null,
+        videoDeviceId: null,
+      },
+    });
+    render(<SupportCallControlsView {...viewProps({ state })} />);
+    expect(screen.getByRole("button", { name: "Ativar microfone" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ligar câmera" })).toBeTruthy();
+  });
+
+  it("põe participantes, convite de apoio e confirmação de encerrar no popover", () => {
+    const props = viewProps();
+    render(<SupportCallControlsView {...props} />);
+    const dialog = openDetails();
+    expect(within(dialog).getByText(/Ana Responsável/)).toBeTruthy();
+    expect(within(dialog).getByText(/Carlos Apoio/)).toBeTruthy();
+    expect(within(dialog).getByText("Convidar apoio para a chamada")).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Encerrar chamada" }));
+    expect(props.onEndCall).not.toHaveBeenCalled();
+    const confirmation = within(dialog).getByRole("group", { name: "Confirmar encerramento da chamada" });
+    expect(within(confirmation).getByRole("button", { name: "Encerrar para todos" })).toBeTruthy();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Voltar" }));
+    expect(within(dialog).queryByRole("group", { name: "Confirmar encerramento da chamada" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Encerrar chamada" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Encerrar para todos" }),
+    );
+    expect(props.onEndCall).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "Detalhes da chamada" })).toBeNull();
+  });
+
+  it("convida o colaborador ativo escolhido e fecha o popover", () => {
+    const props = viewProps();
+    render(<SupportCallControlsView {...props} />);
+    const dialog = openDetails();
+    const select = within(dialog).getByRole("combobox", { name: /Colaborador ativo para convidar/ });
+    expect((select as HTMLSelectElement).value).toBe(EXTRA_USER);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enviar convite" }));
+    expect(props.onInviteGuest).toHaveBeenCalledWith(EXTRA_USER);
+    expect(screen.queryByRole("dialog", { name: "Detalhes da chamada" })).toBeNull();
+  });
+
+  it("esconde convite de apoio quando a política está indisponível (mesmo em chamada ativa)", () => {
+    const state = hostState({
+      capabilities: cap({ callsEnabled: false, callAvailable: false, callUnavailableReason: "calls_disabled" }),
+    });
+    render(<SupportCallControlsView {...viewProps({ state })} />);
+    expect(screen.getByTestId("support-call-bar")).toBeTruthy();
+    const dialog = openDetails();
+    expect(within(dialog).getByText(/Novos convites estão indisponíveis/)).toBeTruthy();
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Enviar convite" })).toBeNull();
+  });
+
+  it("para apoio convidado, oferece Sair no popover e não mostra gestão de Host", () => {
+    const call = makeCall();
+    const guest = call.participants[1];
+    const state = hostState({
+      me: guest,
+      local: {
+        participantId: GUEST,
+        role: "Guest",
+        generation: 1,
+        leaseExpiresAt: "2026-12-19T22:00:00Z",
+      },
+    });
+    const props = viewProps({ state });
+    render(<SupportCallControlsView {...props} />);
+    const dialog = openDetails();
+    expect(within(dialog).queryByText(/Convidar apoio/)).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Encerrar chamada" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sair da chamada" }));
+    expect(props.onLeaveCall).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape fecha o popover e devolve foco ao gatilho de detalhes", () => {
+    render(<SupportCallControlsView {...viewProps()} />);
+    openDetails();
+    const trigger = screen.getByTestId("support-call-details-button");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Detalhes da chamada" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("oferece Entrar na chamada ativa somente com callAvailable; dono ainda consegue encerrar", () => {
+    const call = makeCall();
+    const ownerNotJoined = hostState({
+      local: null,
+      me: call.participants[0],
+      connection: "not_joined",
+      transport: "disconnected",
+      canJoin: true,
+      mesh: null,
+    });
+    const onJoinCall = vi.fn();
+    const props = viewProps({ state: ownerNotJoined, onJoinCall });
+    const { rerender } = render(<SupportCallControlsView {...props} />);
+    const enter = screen.getByRole("button", { name: "Entrar na chamada" });
+    fireEvent.click(enter);
+    expect(onJoinCall).toHaveBeenCalledWith(call.id);
+
+    const blocked = {
+      ...ownerNotJoined,
+      capabilities: cap({ callsEnabled: false, callAvailable: false, callUnavailableReason: "calls_disabled" }),
+    };
+    rerender(<SupportCallControlsView {...props} state={blocked} />);
+    expect(screen.queryByRole("button", { name: "Entrar na chamada" })).toBeNull();
+    expect(screen.getByTestId("support-call-bar")).toBeTruthy();
+    const dialog = openDetails();
+    expect(within(dialog).getByRole("button", { name: "Encerrar chamada" })).toBeTruthy();
+  });
+
+  it("mostra Chamando no ringing e só o dono pode cancelar", () => {
+    const ringingCall = makeCall({
+      status: "Ringing",
+      participants: [
+        callParticipant(SELF, "Host", "Ana Responsável", "Active", SELF_USER),
+        callParticipant(END_USER, "EndUser", "Pessoa atendida", "Invited"),
+      ],
+    });
+    const ringing = makeState({
+      phase: "ringing",
+      call: ringingCall,
+      me: ringingCall.participants[0],
+      connection: "not_joined",
+    });
+    const props = viewProps({ state: ringing, chatParticipants: [] });
+    const { rerender } = render(<SupportCallControlsView {...props} />);
+    expect(screen.getByText("Chamando a pessoa atendida…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Entrar na chamada" })).toBeNull();
+    let dialog = openDetails();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar chamada" }));
+    expect(props.onEndCall).toHaveBeenCalledTimes(1);
+
+    rerender(<SupportCallControlsView {...props} isOwner={false} />);
+    dialog = screen.getByRole("dialog", { name: "Detalhes da chamada" });
+    expect(within(dialog).queryByRole("button", { name: "Cancelar chamada" })).toBeNull();
+  });
+
+  it("compacta convites de outra chamada e só oferece Entrar quando disponível", () => {
+    const invite = makeCall({
+      id: OTHER_CALL,
+      participants: [callParticipant("other-host", "Host", "Outro Anfitrião", "Active", "user-other")],
+    });
+    const onJoinCall = vi.fn();
+    const { rerender } = render(
+      <SupportCallControlsView
+        {...viewProps({ state: makeState(), pendingInvites: [invite], onJoinCall })}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Silenciar microfone" }));
-    expect(session.setAudioMuted).toHaveBeenCalledWith(true);
-    fireEvent.click(screen.getByRole("button", { name: "Ligar câmera" }));
-    expect(session.enableCamera).toHaveBeenCalledTimes(1);
+    const inviteBar = screen.getByTestId("support-call-invite-bar");
+    expect(inviteBar.className).toContain("min-h-12");
+    fireEvent.click(within(inviteBar).getByRole("button", { name: "Entrar na chamada" }));
+    expect(onJoinCall).toHaveBeenCalledWith(OTHER_CALL);
+
+    rerender(
+      <SupportCallControlsView
+        {...viewProps({
+          state: makeState({
+            capabilities: cap({ callsEnabled: false, callAvailable: false, callUnavailableReason: "calls_disabled" }),
+          }),
+          pendingInvites: [invite],
+        })}
+      />,
+    );
+    expect(screen.queryByTestId("support-call-invite-bar")).toBeNull();
+  });
+});
+
+describe("erros de chamada sem código como texto principal", () => {
+  it("humaniza o gate e deixa o código opcional em Detalhes", () => {
+    const props = viewProps({
+      state: makeState(),
+      error: { code: "webrtc_disabled", message: "webrtc_disabled" },
+    });
+    render(<SupportCallControlsView {...props} />);
+    const alert = screen.getByRole("alert");
+    expect(alert.querySelector("p")?.textContent).toContain("O WebRTC está desligado neste escopo");
+    expect(alert.querySelector("p")?.textContent).not.toContain("webrtc_disabled");
+    expect(within(alert).getByText("Detalhes").tagName).toBe("SUMMARY");
+    expect(within(alert).getByText(/Código: webrtc_disabled/)).toBeTruthy();
+    fireEvent.click(within(alert).getByRole("button", { name: "Fechar aviso de erro da chamada" }));
+    expect(props.onDismissError).toHaveBeenCalledTimes(1);
+  });
+
+  it("mantém mensagem humana quando o código é desconhecido e nunca usa o código como frase", () => {
+    expect(supportCallErrorPresentation({ code: "x_custom", message: "Mensagem vinda da API" }).message)
+      .toBe("Mensagem vinda da API");
+    const fallback = supportCallErrorPresentation({ code: "x_custom", message: "x_custom" });
+    expect(fallback.message).not.toBe("x_custom");
+    expect(fallback.message.length).toBeGreaterThan(10);
   });
 });

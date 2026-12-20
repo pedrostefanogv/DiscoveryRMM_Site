@@ -48,6 +48,9 @@ interface SupportChatTeamProps {
   canManageParticipants: boolean;
   loading?: boolean;
   error?: boolean;
+  /** Quando dentro do popover, o contêiner externo já fornece borda/fundo. */
+  embedded?: boolean;
+  onClose?: () => void;
   onInvite?: () => void;
   onRemove?: (participant: SupportChatParticipant) => void;
 }
@@ -58,6 +61,8 @@ export function SupportChatTeam({
   canManageParticipants,
   loading = false,
   error = false,
+  embedded = false,
+  onClose,
   onInvite,
   onRemove,
 }: SupportChatTeamProps) {
@@ -67,7 +72,11 @@ export function SupportChatTeam({
   return (
     <section
       aria-label="Equipe do atendimento"
-      className="rounded-xl border border-border bg-surface-light/50 px-3 py-2"
+      className={
+        embedded
+          ? "bg-surface px-3 py-2.5"
+          : "rounded-xl border border-border bg-surface-light/50 px-3 py-2"
+      }
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -85,6 +94,17 @@ export function SupportChatTeam({
           >
             <Icon name="person_add" className="h-3.5 w-3.5" aria-hidden />
             Convidar apoio
+          </button>
+        )}
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar equipe do atendimento"
+            title="Fechar equipe"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+          >
+            <Icon name="close" className="h-4 w-4" aria-hidden />
           </button>
         )}
       </div>
