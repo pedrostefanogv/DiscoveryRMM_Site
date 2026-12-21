@@ -1,6 +1,7 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Icon, Button, Card, type MaterialSymbolName } from '@/components/ui';
 import { ThemeToggle } from '@/components/auth/ThemeToggle';
+import { useTheme } from '@/theme/ThemeContext';
 
 import { toast } from 'react-hot-toast';
 import { useEffect, useRef, useState, useCallback } from 'react';
@@ -465,9 +466,11 @@ export default function RemoteSession() {
     const validTabs: Tab[] = ['screen', 'terminal', 'files', 'rdp', 'processes', 'services', 'registry', 'proxy'];
     return raw && validTabs.includes(raw as Tab) ? (raw as Tab) : 'screen';
   });
+  const { mode: themeMode, toggleMode: toggleThemeMode } = useTheme();
   const [mobileTabsOpen, setMobileTabsOpen] = useState(false);
   const [mobileKeysOpen, setMobileKeysOpen] = useState(false);
   const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
+  const [mobileSessionMenuOpen, setMobileSessionMenuOpen] = useState(false);
   const autoConnect = searchParams.get('autoConnect') === '1';
   const autoConnectFiredRef = useRef(false);
 
@@ -733,6 +736,7 @@ export default function RemoteSession() {
     setLockConfirmOpen(false);
     setLivenessPopoverOpen(false);
     setQualitySettingsOpen(false);
+    setMobileSessionMenuOpen(false);
   }, [activeTab]);
 
   // Sem sessões ativas o chip/popover desaparece; fecha o estado para não
@@ -1897,17 +1901,19 @@ export default function RemoteSession() {
   }, [autoConnect, agentId, activeTab, startTabSession]);
 
   useEffect(() => {
-    if (!mobileTabsOpen && !mobileKeysOpen && !mobileOptionsOpen) return;
+    if (!mobileTabsOpen && !mobileKeysOpen && !mobileOptionsOpen && !mobileSessionMenuOpen && !livenessPopoverOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMobileTabsOpen(false);
         setMobileKeysOpen(false);
         setMobileOptionsOpen(false);
+        setMobileSessionMenuOpen(false);
+        setLivenessPopoverOpen(false);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [mobileTabsOpen, mobileKeysOpen, mobileOptionsOpen]);
+  }, [mobileTabsOpen, mobileKeysOpen, mobileOptionsOpen, mobileSessionMenuOpen, livenessPopoverOpen]);
 
   // O estado de tela cheia do RDP também precisa de um listener AQUI, no pai.
   // O viewer é DESMONTADO ao trocar de aba; sem isto ninguém mais notificaria e
@@ -1992,6 +1998,14 @@ export default function RemoteSession() {
     : livenessStatusList.length > 0 && livenessStatusList.every((s) => s === 'alive')
       ? 'bg-success'
       : 'bg-warning';
+  const activeTabLabel = tabs.find((t) => t.key === activeTab)?.label ?? activeTab;
+  const mobileStatusDot = !isActiveConnected
+    ? 'bg-warning'
+    : livenessTone === 'bg-danger'
+      ? 'bg-danger'
+      : livenessTone === 'bg-warning' && activeLivenessTabs.length > 0
+        ? 'bg-warning'
+        : 'bg-success';
 
   return (
     <div ref={rootRef} className="relative flex h-dvh flex-col bg-background text-foreground">
@@ -2008,7 +2022,7 @@ export default function RemoteSession() {
       {/* Barra superior ÚNICA: identidade do agent + status/liveness +
           navegação e controles da tela. Antes eram duas barras (header e abas),
           que consumiam ~36px de altura útil do viewer. */}
-      <div className={`flex flex-wrap items-center gap-2 px-2 py-1.5 bg-surface border-b border-border text-xs ${screenFullscreen && activeTab === 'screen' && screenSession ? 'hidden' : ''}`}>
+      <div className={`flex flex-nowrap items-center gap-2 px-2 py-1.5 bg-surface border-b border-border text-xs lg:flex-wrap ${screenFullscreen && activeTab === 'screen' && screenSession ? 'hidden' : ''}`}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {typeof window !== 'undefined' && !window.opener && (
             <button
@@ -2020,9 +2034,34 @@ export default function RemoteSession() {
               <Icon name="arrow_back" className="h-4 w-4" />
             </button>
           )}
+
+          {/* Resumo compacto no mobile (< lg): hostname + aba/status sem poluir o topo */}
+          <button
+            type="button"
+            onClick={() => setMobileSessionMenuOpen(true)}
+            aria-label={`Detalhes da sessão em ${agentIdentity?.hostname ?? activeTabLabel}`}
+            className="flex min-w-0 flex-1 flex-col items-start justify-center rounded-lg px-1 py-0.5 text-left transition-colors hover:bg-surface-hover lg:hidden"
+          >
+            <span className="flex w-full min-w-0 items-center gap-1.5">
+              <span className="truncate text-sm font-semibold leading-tight text-foreground">
+                {agentIdentity?.hostname ?? activeTabLabel}
+              </span>
+            </span>
+            <span className="mt-0.5 flex w-full min-w-0 items-center gap-1.5 text-[11px] leading-tight text-muted">
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${mobileStatusDot}`} aria-hidden />
+              <span className="truncate">
+                {agentIdentity ? `${activeTabLabel} · ` : ''}
+                {isActiveConnected ? 'Conectado' : 'Não conectado'}
+              </span>
+              {activeLivenessTabs.length > 0 && livenessTone !== 'bg-success' && (
+                <Icon name="warning" className="h-3 w-3 shrink-0 text-warning" aria-hidden />
+              )}
+            </span>
+          </button>
+
           {agentIdentity && (
             <span
-              className="inline-flex min-w-0 items-center gap-1 px-2 py-0.5 rounded bg-surface-hover text-foreground/80 text-xs font-medium truncate max-w-[28vw]"
+              className="hidden min-w-0 items-center gap-1 rounded bg-surface-hover px-2 py-0.5 text-xs font-medium text-foreground/80 truncate max-w-[28vw] lg:inline-flex"
               title={`${agentIdentity.hostname} — ${agentIdentity.site}`}
             >
               <Icon name="desktop_windows" className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
@@ -2035,17 +2074,18 @@ export default function RemoteSession() {
               <strong className="text-foreground">{agentIdentity.hostname}</strong>
             </span>
           )}
-          <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${isActiveConnected ? 'bg-success/20 text-success' : 'bg-warning/20 text-warning'}`}>
+          <span className={`hidden items-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap lg:inline-flex ${isActiveConnected ? 'bg-success/20 text-success' : 'bg-warning/20 text-warning'}`}>
             {isActiveConnected ? 'Conectado' : 'Não conectado'}
           </span>
           {/* Liveness compacto: 1 chip com contador em vez de até 5 badges
               inline (que quebravam a barra para 2 linhas em 1024px). Os
-              detalhes continuam disponíveis no popover. */}
+              detalhes continuam disponíveis no popover (desktop) ou bottom
+              sheet (mobile). */}
           {activeLivenessTabs.length > 0 && (
             <div ref={livenessPopoverRef} className="relative">
               <button
                 type="button"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-hover text-muted-foreground hover:text-foreground"
+                className="hidden items-center gap-1 whitespace-nowrap rounded bg-surface-hover px-2 py-0.5 text-muted-foreground hover:text-foreground lg:inline-flex"
                 onClick={() => setLivenessPopoverOpen((open) => !open)}
                 aria-expanded={livenessPopoverOpen}
                 aria-haspopup="dialog"
@@ -2057,6 +2097,13 @@ export default function RemoteSession() {
                 Sessões ({activeLivenessTabs.length})
                 {livenessTone !== 'bg-success' && <Icon name="warning" className="h-3.5 w-3.5 text-warning" aria-hidden />}
               </button>
+              {livenessPopoverOpen && (
+                <div
+                  aria-hidden="true"
+                  onClick={() => setLivenessPopoverOpen(false)}
+                  className="fixed inset-0 z-[45] bg-overlay backdrop-blur-sm lg:hidden"
+                />
+              )}
               {/* O popover fica SEMPRE montado (só oculto quando fechado):
                   cada SessionLivenessBadge mantém a conexão de liveness ativa
                   (ping/renovação). Desmontá-lo ao fechar interromperia o
@@ -2064,35 +2111,64 @@ export default function RemoteSession() {
               <div
                 role="dialog"
                 aria-label="Status das sessões"
-                className={`absolute left-0 top-full z-50 mt-1 w-60 flex-col gap-1 rounded border border-border bg-surface p-2 text-xs shadow-lg ${livenessPopoverOpen ? 'flex' : 'hidden'}`}
+                className={`fixed inset-x-3 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 flex-col gap-2 rounded-2xl border border-border bg-surface p-4 text-xs shadow-2xl lg:absolute lg:inset-x-auto lg:bottom-auto lg:left-0 lg:top-full lg:mt-1 lg:w-60 lg:gap-1 lg:rounded lg:p-2 lg:shadow-lg ${livenessPopoverOpen ? 'flex' : 'hidden'}`}
               >
-                  {activeLivenessTabs.map(({ key, label }) => {
-                    const session = sessions[key];
-                    if (!session) return null;
-                    return (
-                      <div key={`${key}-${session.sessionId}`} className="flex items-center justify-between gap-2">
-                        <span className="text-muted-foreground">{label}</span>
-                        <SessionLivenessBadge
-                          tab={key}
-                          label=""
-                          enabled={!livenessFailure[key]}
-                          agentId={agentId}
-                          session={session}
-                          attemptsRef={livenessAttemptsRef}
-                          onStatusChange={handleLivenessStatus}
-                          onTransport={handleTransport}
-                          onFatal={handleLivenessFatal}
-                          onRecreate={handleLivenessRecreate}
-                        />
-                      </div>
-                    );
-                  })}
+                <div className="mb-1 flex items-center justify-between lg:hidden">
+                  <span className="text-sm font-semibold text-foreground">Status das sessões</span>
+                  <button
+                    type="button"
+                    onClick={() => setLivenessPopoverOpen(false)}
+                    aria-label="Fechar status das sessões"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-light hover:text-foreground"
+                  >
+                    <Icon name="close" className="h-4 w-4" />
+                  </button>
+                </div>
+                {activeLivenessTabs.map(({ key, label }) => {
+                  const session = sessions[key];
+                  if (!session) return null;
+                  return (
+                    <div key={`${key}-${session.sessionId}`} className="flex items-center justify-between gap-2 py-0.5 lg:py-0">
+                      <span className="text-muted-foreground">{label}</span>
+                      <SessionLivenessBadge
+                        tab={key}
+                        label=""
+                        enabled={!livenessFailure[key]}
+                        agentId={agentId}
+                        session={session}
+                        attemptsRef={livenessAttemptsRef}
+                        onStatusChange={handleLivenessStatus}
+                        onTransport={handleTransport}
+                        onFatal={handleLivenessFatal}
+                        onRecreate={handleLivenessRecreate}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        {/* Menu compacto da sessão no mobile (< lg) */}
+        <button
+          type="button"
+          onClick={() => setMobileSessionMenuOpen(true)}
+          aria-label="Opções da sessão"
+          aria-haspopup="dialog"
+          aria-expanded={mobileSessionMenuOpen}
+          className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-light text-foreground hover:bg-surface-hover lg:hidden"
+        >
+          <Icon name="more_vert" className="h-4 w-4" />
+          {activeLivenessTabs.length > 0 && livenessTone !== 'bg-success' && (
+            <span
+              aria-hidden="true"
+              className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ${livenessTone}`}
+            />
+          )}
+        </button>
+
+        <div className="hidden flex-wrap items-center justify-end gap-2 lg:flex">
           {/* Modo de qualidade da tela: Auto (adaptativo) / HD / Manual.
               Só aparece DEPOIS que a sessão de tela está conectada: antes disso
               não há stream para ajustar (o start usa o padrão Auto). */}
@@ -3157,6 +3233,119 @@ export default function RemoteSession() {
         </nav>
       )}
 
+      {/* Bottom Sheet: Opções da sessão remota (mobile) */}
+      {mobileSessionMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-sm lg:hidden"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setMobileSessionMenuOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Opções da sessão"
+            className="max-h-[85dvh] w-full overflow-y-auto rounded-t-2xl border-t border-border bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-foreground">Sessão remota</h2>
+                {agentIdentity && (
+                  <p className="truncate text-xs text-muted">
+                    {agentIdentity.client || '—'} → {agentIdentity.site || '—'} →{' '}
+                    <span className="font-medium text-foreground">{agentIdentity.hostname}</span>
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileSessionMenuOpen(false)}
+                aria-label="Fechar opções da sessão"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-light hover:text-foreground"
+              >
+                <Icon name="close" className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-light px-3 py-2.5">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                  isActiveConnected ? 'bg-success/20 text-success' : 'bg-warning/20 text-warning'
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${isActiveConnected ? 'bg-success' : 'bg-warning'}`} aria-hidden />
+                {activeTabLabel} · {isActiveConnected ? 'Conectado' : 'Não conectado'}
+              </span>
+              <TransportBadge info={transportByTab[activeTab] ?? null} />
+            </div>
+
+            <div className="space-y-2">
+              {activeLivenessTabs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSessionMenuOpen(false);
+                    setLivenessPopoverOpen(true);
+                  }}
+                  className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border bg-surface-light px-3 py-2 text-left text-xs font-medium text-foreground hover:bg-surface-hover"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span className={`h-2 w-2 rounded-full ${livenessTone}`} aria-hidden />
+                    <span>Sessões ativas ({activeLivenessTabs.length})</span>
+                  </span>
+                  {livenessTone !== 'bg-success' && (
+                    <Icon name="warning" className="h-4 w-4 text-warning" aria-hidden />
+                  )}
+                </button>
+              )}
+
+              {activeTab === 'terminal' && sessions.terminal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSessionMenuOpen(false);
+                    handleReconnect('terminal');
+                  }}
+                  className="flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-border bg-surface-light px-3 py-2 text-left text-xs font-medium text-foreground hover:bg-surface-hover"
+                >
+                  <Icon name="refresh" className="h-4 w-4 text-muted-foreground" />
+                  <span>Reconectar terminal</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  toggleThemeMode();
+                  setMobileSessionMenuOpen(false);
+                }}
+                className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border bg-surface-light px-3 py-2 text-left text-xs font-medium text-foreground hover:bg-surface-hover"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Icon name={themeMode === 'dark' ? 'light_mode' : 'dark_mode'} className="h-4 w-4 text-muted-foreground" />
+                  <span>{themeMode === 'dark' ? 'Mudar para tema claro' : 'Mudar para tema escuro'}</span>
+                </span>
+                <span className="rounded bg-surface px-1.5 py-0.5 text-[11px] text-muted">
+                  {themeMode === 'dark' ? 'Escuro' : 'Claro'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSessionMenuOpen(false);
+                  handleStop();
+                }}
+                className="flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-left text-xs font-medium text-danger hover:bg-danger/20"
+              >
+                <Icon name="power_settings_new" className="h-4 w-4" />
+                <span>Encerrar todas as sessões</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Bottom Sheet: Trocar aba da sessão remota */}
       {mobileTabsOpen && (
         <div
@@ -3363,6 +3552,67 @@ export default function RemoteSession() {
                   ))}
                 </div>
               </div>
+
+              {qualityMode === 'manual' && (
+                <div className="space-y-2 rounded-xl border border-border bg-surface-light p-3">
+                  <p className="text-xs font-medium text-muted">Ajustes finos</p>
+                  <label className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted-foreground">Codec</span>
+                    <select
+                      className="min-h-9 w-36 rounded-lg border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-50"
+                      value={liveCodec}
+                      disabled={qualityChanging}
+                      onChange={(e) => handleCodecChange(e.target.value as NonNullable<ChangeQualityRequest['codec']>)}
+                    >
+                      {CODECS.map((c) => (
+                        <option key={c.value} value={c.value}>{c.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted-foreground">Compressão</span>
+                    <select
+                      className="min-h-9 w-36 rounded-lg border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-50"
+                      value={liveImageQuality ?? ''}
+                      disabled={qualityChanging}
+                      onChange={(e) => handleImageQualityChange(Number(e.target.value))}
+                    >
+                      {liveImageQuality === null && (
+                        <option value="" disabled>Perfil</option>
+                      )}
+                      {IMAGE_QUALITY_PRESETS.map((iq) => (
+                        <option key={iq.value} value={iq.value}>{iq.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted-foreground">FPS</span>
+                    <select
+                      className="min-h-9 w-36 rounded-lg border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-50"
+                      value={liveMaxFps}
+                      disabled={qualityChanging}
+                      onChange={(e) => handleFpsChange(Number(e.target.value))}
+                    >
+                      {FPS_PRESETS.map((f) => (
+                        <option key={f.value} value={f.value}>{f.label} FPS</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted-foreground">Banda</span>
+                    <select
+                      className="min-h-9 w-36 rounded-lg border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-50"
+                      value={bandwidthPresetId}
+                      disabled={bandwidthChanging || connectingTab === 'screen'}
+                      onChange={(e) => { void applyBandwidthMode('manual', e.target.value); }}
+                    >
+                      {(bandwidthPolicy?.manualPresets ?? BANDWIDTH_PRESETS_FALLBACK).map((preset) => (
+                        <option key={preset.id} value={preset.id}>{preset.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
 
               {monitors.length > 1 && (
                 <div>
