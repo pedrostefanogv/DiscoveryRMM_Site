@@ -9,6 +9,10 @@ export const SENSORS_MIN_INTERVAL_SECONDS = 30;
 export const SENSORS_MAX_INTERVAL_SECONDS = 86_400;
 /** Default do servidor quando a chave está ausente. */
 export const SENSORS_DEFAULT_INTERVAL_SECONDS = 300;
+/** Faixa e default da janela de alerta em tempo real (proteção anti-storm offline). */
+export const SENSORS_MIN_REALTIME_WINDOW_MINUTES = 1;
+export const SENSORS_MAX_REALTIME_WINDOW_MINUTES = 1_440;
+export const SENSORS_DEFAULT_REALTIME_WINDOW_MINUTES = 15;
 
 export interface SensorsSettings {
   /** Kill switch: desligado, o sync entrega 0 sensores aos agentes. */
@@ -19,6 +23,8 @@ export interface SensorsSettings {
   autoTicketEnabled: boolean;
   /** Notificações (e-mail/webhook/in-app) dos alertas de sensor. */
   notifyEnabled: boolean;
+  /** Janela máxima (min) para disparar alertas em tempo real após coleta (anti-storm backfill). */
+  realtimeAlertWindowMinutes?: number;
 }
 
 /**
@@ -32,6 +38,7 @@ const SENSORS_SETTINGS_DEFAULTS: SensorsSettings = {
   defaultIntervalSeconds: SENSORS_DEFAULT_INTERVAL_SECONDS,
   autoTicketEnabled: true,
   notifyEnabled: true,
+  realtimeAlertWindowMinutes: SENSORS_DEFAULT_REALTIME_WINDOW_MINUTES,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,6 +72,15 @@ export function clampSensorsInterval(value: number): number {
   return rounded;
 }
 
+/** Clamp na janela de alerta em tempo real (1..1440 min). */
+export function clampRealtimeAlertWindow(value: number): number {
+  if (!Number.isFinite(value)) return SENSORS_DEFAULT_REALTIME_WINDOW_MINUTES;
+  const rounded = Math.round(value);
+  if (rounded < SENSORS_MIN_REALTIME_WINDOW_MINUTES) return SENSORS_MIN_REALTIME_WINDOW_MINUTES;
+  if (rounded > SENSORS_MAX_REALTIME_WINDOW_MINUTES) return SENSORS_MAX_REALTIME_WINDOW_MINUTES;
+  return rounded;
+}
+
 /**
  * Lê o JSON salvo em ServerConfiguration.SensorsSettingsJson.
  * Vazio/inválido/fora de forma cai nos defaults do servidor (o parser do backend
@@ -84,6 +100,8 @@ export function parseSensorsSettings(raw: string | null | undefined): SensorsSet
 
   const rawInterval = readKey(parsed, "defaultIntervalSeconds");
   const interval = typeof rawInterval === "number" ? rawInterval : Number(rawInterval);
+  const rawWindow = readKey(parsed, "realtimeAlertWindowMinutes");
+  const windowMinutes = typeof rawWindow === "number" ? rawWindow : Number(rawWindow);
 
   return {
     enabled: readBoolean(parsed, "enabled", SENSORS_SETTINGS_DEFAULTS.enabled),
@@ -98,16 +116,24 @@ export function parseSensorsSettings(raw: string | null | undefined): SensorsSet
       SENSORS_SETTINGS_DEFAULTS.autoTicketEnabled,
     ),
     notifyEnabled: readBoolean(parsed, "notifyEnabled", SENSORS_SETTINGS_DEFAULTS.notifyEnabled),
+    realtimeAlertWindowMinutes: clampRealtimeAlertWindow(
+      Number.isFinite(windowMinutes) && String(rawWindow ?? "").trim() !== ""
+        ? windowMinutes
+        : SENSORS_DEFAULT_REALTIME_WINDOW_MINUTES,
+    ),
   };
 }
 
-/** Serializa no formato que o servidor grava (camelCase, intervalo já clampado). */
+/** Serializa no formato que o servidor grava (camelCase, campos já clampados). */
 export function serializeSensorsSettings(settings: SensorsSettings): string {
   return JSON.stringify({
     enabled: settings.enabled,
     defaultIntervalSeconds: clampSensorsInterval(settings.defaultIntervalSeconds),
     autoTicketEnabled: settings.autoTicketEnabled,
     notifyEnabled: settings.notifyEnabled,
+    realtimeAlertWindowMinutes: clampRealtimeAlertWindow(
+      settings.realtimeAlertWindowMinutes ?? SENSORS_DEFAULT_REALTIME_WINDOW_MINUTES,
+    ),
   });
 }
 
@@ -167,18 +193,58 @@ export default function SensorsSettingsEditor({
   const settings = useMemo(() => parseSensorsSettings(value), [value]);
   const [intervalText, setIntervalText] = useState(String(settings.defaultIntervalSeconds));
   const [intervalError, setIntervalError] = useState<string | null>(null);
+  const [windowText, setWindowText] = useState(
+    String(settings.realtimeAlertWindowMinutes ?? SENSORS_DEFAULT_REALTIME_WINDOW_MINUTES),
+  );
+  const [windowError, setWindowError] = useState<string | null>(null);
 
   // Re-sincroniza com o valor externo (descartar alterações / refetch). Depende
   // da string, não do objeto parseado, para não sobrescrever a digitação.
   useEffect(() => {
-    setIntervalText(String(parseSensorsSettings(value).defaultIntervalSeconds));
+    const parsed = parseSensorsSettings(value);
+    setIntervalText(String(parsed.defaultIntervalSeconds));
     setIntervalError(null);
+    setWindowText(
+      String(parsed.realtimeAlertWindowMinutes ?? SENSORS_DEFAULT_REALTIME_WINDOW_MINUTES),
+    );
+    setWindowError(null);
   }, [value]);
 
   const emit = (next: SensorsSettings) => onChange(serializeSensorsSettings(next));
 
   const handleBoolean = (key: SensorsBooleanKey, checked: boolean) => {
     emit({ ...settings, [key]: checked });
+  };
+
+  const handleWindowChange = (text: string) => {
+    setWindowText(text);
+    const parsed = Number(text);
+    if (
+      !Number.isInteger(parsed) ||
+      parsed < SENSORS_MIN_REALTIME_WINDOW_MINUTES ||
+      parsed > SENSORS_MAX_REALTIME_WINDOW_MINUTES
+    ) {
+      setWindowError(
+        "Janela deve estar entre " +
+          SENSORS_MIN_REALTIME_WINDOW_MINUTES +
+          " e " +
+          SENSORS_MAX_REALTIME_WINDOW_MINUTES +
+          " minutos.",
+      );
+      return;
+    }
+    setWindowError(null);
+    emit({ ...settings, realtimeAlertWindowMinutes: parsed });
+  };
+
+  const handleWindowBlur = () => {
+    const parsed = Number(windowText);
+    const clamped = clampRealtimeAlertWindow(
+      Number.isFinite(parsed) ? parsed : SENSORS_DEFAULT_REALTIME_WINDOW_MINUTES,
+    );
+    setWindowText(String(clamped));
+    setWindowError(null);
+    emit({ ...settings, realtimeAlertWindowMinutes: clamped });
   };
 
   const handleIntervalChange = (text: string) => {
@@ -274,6 +340,25 @@ export default function SensorsSettingsEditor({
           checked={settings.notifyEnabled}
           disabled={disabled}
           onChange={(checked) => handleBoolean("notifyEnabled", checked)}
+        />
+
+        <Input
+          label="Janela de alerta em tempo real (minutos)"
+          type="number"
+          min={SENSORS_MIN_REALTIME_WINDOW_MINUTES}
+          max={SENSORS_MAX_REALTIME_WINDOW_MINUTES}
+          value={windowText}
+          disabled={disabled}
+          error={windowError ?? undefined}
+          hint={
+            windowError
+              ? undefined
+              : "Evita tempestade de alertas/tickets ao drenar amostras antigas coletadas offline (padrão: " +
+                SENSORS_DEFAULT_REALTIME_WINDOW_MINUTES +
+                " min)."
+          }
+          onChange={(event) => handleWindowChange(event.target.value)}
+          onBlur={handleWindowBlur}
         />
       </div>
     </div>

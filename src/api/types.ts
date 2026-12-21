@@ -5439,6 +5439,11 @@ export type SensorType =
   | "CertificateExpiry"
   | "DefenderStatus"
   | "BitLocker"
+  | "ADConsistency"
+  | "WindowsUpdateStatus"
+  | "ScheduledTaskStatus"
+  | "FileAge"
+  | "FolderSize"
   | "Script";
 
 /** Unidade de um canal/limiar. */

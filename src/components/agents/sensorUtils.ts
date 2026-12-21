@@ -84,6 +84,11 @@ export const SENSOR_TYPE_LABELS: Record<SensorType, string> = {
   CertificateExpiry: "Expiração de certificado",
   DefenderStatus: "Microsoft Defender",
   BitLocker: "BitLocker",
+  ADConsistency: "Consistência do AD",
+  WindowsUpdateStatus: "Windows Update",
+  ScheduledTaskStatus: "Tarefa agendada",
+  FileAge: "Idade de arquivo",
+  FolderSize: "Tamanho de pasta",
   Script: "Script (métricas)",
 };
 
@@ -201,6 +206,11 @@ export const SENSOR_PRIMARY_CHANNEL: Record<SensorType, string | null> = {
   CertificateExpiry: "days_to_expiry",
   DefenderStatus: "defender_real_time",
   BitLocker: "bitlocker_status",
+  ADConsistency: "replication_failures",
+  WindowsUpdateStatus: "pending_updates_count",
+  ScheduledTaskStatus: "task_ok",
+  FileAge: "file_age_minutes",
+  FolderSize: "folder_size_bytes",
   Script: null,
 };
 
@@ -336,11 +346,13 @@ export const SENSOR_TYPE_GUIDE: Record<SensorType, SensorTypeGuide> = {
     [
       "Timeout em segundos",
       "Limiares de atenção e crítico (ms)",
+      "Opções HTTP (TLS, redirects, headers e corpo esperado)",
     ],
     [
       "https://intranet.local",
       "http://10.0.0.5/health",
     ],
+    "{\"insecureSkipVerify\":false,\"followRedirects\":true,\"expectedBodyContains\":\"ok\"}",
   ),
   HttpThroughput: guide(
     "URL usada para medir download/upload.",
@@ -447,6 +459,59 @@ export const SENSOR_TYPE_GUIDE: Record<SensorType, SensorTypeGuide> = {
     ],
     "{\"drive\":\"C:\"}",
   ),
+  ADConsistency: guide(
+    "Vazio = controlador de domínio local (repadmin, dcdiag e w32tm).",
+    [
+      "Sem limiar obrigatório (o servidor avalia replicação, dcdiag e relógio)",
+    ],
+    [
+      "",
+    ],
+  ),
+  WindowsUpdateStatus: guide(
+    "Vazio = verifica updates pendentes e reinício pendente neste Windows.",
+    [
+      "Limiares opcionais (quantidade de updates pendentes)",
+    ],
+    [
+      "",
+    ],
+  ),
+  ScheduledTaskStatus: guide(
+    "Nome ou caminho completo da tarefa agendada do Windows (ex.: \\Backups\\Nightly).",
+    [
+      "Opções (maxAgeMinutes opcional)",
+    ],
+    [
+      "\\Backups\\Nightly",
+      "BackupDiario",
+    ],
+    "{\"maxAgeMinutes\":1440}",
+  ),
+  FileAge: guide(
+    "Caminho de arquivo ou glob (ex.: C:\\Backups\\*.bak). Mede o mais recente.",
+    [
+      "Unidade do limiar (minutos / contagem)",
+      "Limiares de atenção e crítico",
+    ],
+    [
+      "C:\\Backups\\*.bak",
+      "C:\\Logs\\app.log",
+    ],
+  ),
+  FolderSize: guide(
+    "Caminho da pasta a medir (ex.: C:\\Logs).",
+    [
+      "Unidade do limiar (Bytes)",
+      "Limiares de atenção e crítico",
+      "Opções (maxDepth / maxFiles)",
+    ],
+    [
+      "C:\\Logs",
+      "C:\\Temp",
+    ],
+    "{\"maxDepth\":3,\"maxFiles\":100000}",
+  ),
   Script: guide(
     "Valor repassado ao script (opcional).",
     [
@@ -498,7 +563,13 @@ export function defaultThresholdUnit(sensorType: SensorType): SensorChannelUnit 
       return "MegabitsPerSecond";
     case "Bandwidth":
       return "BytesPerSecond";
+    case "FolderSize":
+      return "Bytes";
     case "EventLogRate":
+    case "WindowsUpdateStatus":
+    case "ScheduledTaskStatus":
+    case "FileAge":
+    case "ADConsistency":
       return "Count";
     case "CertificateExpiry":
       return "Days";
@@ -765,6 +836,36 @@ export const SENSOR_TYPE_CHANNEL_FALLBACK: Record<
     { key: "read_bps", label: "Leitura", unit: "BytesPerSecond" },
     { key: "write_bps", label: "Escrita", unit: "BytesPerSecond" },
     { key: "disk_latency_ms", label: "Latência", unit: "Milliseconds" },
+  ],
+  ADConsistency: [
+    { key: "replication_failures", label: "Falhas de replicação", unit: "Count" },
+    { key: "replication_ok", label: "Replicação saudável", unit: "Boolean" },
+    { key: "dcdiag_failed_tests", label: "Testes dcdiag com falha", unit: "Count" },
+    { key: "dcdiag_ok", label: "dcdiag saudável", unit: "Boolean" },
+    { key: "time_offset_seconds", label: "Desvio de relógio", unit: "Seconds" },
+    { key: "clock_ok", label: "Relógio sincronizado", unit: "Boolean" },
+  ],
+  WindowsUpdateStatus: [
+    { key: "pending_updates_count", label: "Updates pendentes", unit: "Count" },
+    { key: "critical_updates_count", label: "Updates críticos", unit: "Count" },
+    { key: "security_updates_count", label: "Updates de segurança", unit: "Count" },
+    { key: "reboot_required", label: "Reinício pendente", unit: "Boolean" },
+  ],
+  ScheduledTaskStatus: [
+    { key: "task_ok", label: "Tarefa saudável", unit: "Boolean" },
+    { key: "last_result", label: "Último resultado", unit: "Count" },
+    { key: "missed_runs", label: "Execuções perdidas", unit: "Count" },
+    { key: "last_run_age_minutes", label: "Idade da última execução (min)", unit: "Count" },
+  ],
+  FileAge: [
+    { key: "file_age_minutes", label: "Idade (min)", unit: "Count" },
+    { key: "file_exists", label: "Arquivo existe", unit: "Boolean" },
+    { key: "file_size_bytes", label: "Tamanho", unit: "Bytes" },
+    { key: "file_count", label: "Arquivos encontrados", unit: "Count" },
+  ],
+  FolderSize: [
+    { key: "folder_size_bytes", label: "Tamanho da pasta", unit: "Bytes" },
+    { key: "file_count", label: "Arquivos na pasta", unit: "Count" },
   ],
 };
 
@@ -1058,7 +1159,14 @@ export const MAX_SUSTAIN_SAMPLES = 50;
 export const DEFAULT_SUSTAIN_SAMPLES = 1;
 
 /** Chaves que a aba "Sensores" gerencia dentro de optionsJson. */
-export const SENSOR_OPTION_KEYS = ["sustainSamples", "restartIfStopped"] as const;
+export const SENSOR_OPTION_KEYS = [
+  "sustainSamples",
+  "restartIfStopped",
+  "insecureSkipVerify",
+  "followRedirects",
+  "expectedBodyContains",
+  "headers",
+] as const;
 
 export interface SensorOptions {
   /**
@@ -1069,6 +1177,14 @@ export interface SensorOptions {
   sustainSamples: number;
   /** Só para sensores de Serviço: reiniciar o serviço quando estiver parado. */
   restartIfStopped: boolean;
+  /** HttpProbe: ignorar erros de certificado TLS. */
+  insecureSkipVerify?: boolean;
+  /** HttpProbe: seguir redirecionamentos HTTP (default true). */
+  followRedirects?: boolean;
+  /** HttpProbe: texto esperado no corpo da resposta. */
+  expectedBodyContains?: string;
+  /** HttpProbe: cabeçalhos HTTP extras. */
+  headers?: Record<string, string>;
 }
 
 /** Lê o objeto de optionsJson; JSON inválido/vazio vira objeto vazio. */
@@ -1099,9 +1215,23 @@ export function normalizeSustainSamples(value: unknown): number {
 /** Opções efetivas do sensor, com os padrões aplicados. */
 export function sensorOptionsFromJson(raw: string | null | undefined): SensorOptions {
   const parsed = parseSensorOptionsJson(raw);
+  const rawHeaders = parsed.headers;
+  let headers: Record<string, string> | undefined;
+  if (rawHeaders && typeof rawHeaders === "object" && !Array.isArray(rawHeaders)) {
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawHeaders as Record<string, unknown>)) {
+      if (k.trim() && typeof v === "string") clean[k.trim()] = v;
+    }
+    if (Object.keys(clean).length > 0) headers = clean;
+  }
   return {
     sustainSamples: normalizeSustainSamples(parsed.sustainSamples ?? DEFAULT_SUSTAIN_SAMPLES),
     restartIfStopped: parsed.restartIfStopped === true,
+    insecureSkipVerify: parsed.insecureSkipVerify === true,
+    followRedirects: parsed.followRedirects === false ? false : true,
+    expectedBodyContains:
+      typeof parsed.expectedBodyContains === "string" ? parsed.expectedBodyContains : "",
+    ...(headers ? { headers } : {}),
   };
 }
 
@@ -1119,6 +1249,26 @@ export function mergeSensorOptionsJson(
   }
   if (options.restartIfStopped !== undefined) {
     merged.restartIfStopped = options.restartIfStopped === true;
+  }
+  if (options.insecureSkipVerify !== undefined) {
+    if (options.insecureSkipVerify) merged.insecureSkipVerify = true;
+    else delete merged.insecureSkipVerify;
+  }
+  if (options.followRedirects !== undefined) {
+    if (options.followRedirects === false) merged.followRedirects = false;
+    else delete merged.followRedirects;
+  }
+  if (options.expectedBodyContains !== undefined) {
+    const trimmed = options.expectedBodyContains.trim();
+    if (trimmed) merged.expectedBodyContains = trimmed;
+    else delete merged.expectedBodyContains;
+  }
+  if (options.headers !== undefined) {
+    if (options.headers && Object.keys(options.headers).length > 0) {
+      merged.headers = options.headers;
+    } else {
+      delete merged.headers;
+    }
   }
   return Object.keys(merged).length === 0 ? null : JSON.stringify(merged);
 }

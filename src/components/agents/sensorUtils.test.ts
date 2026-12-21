@@ -383,7 +383,8 @@ function sensorTypeLabelAll(): Record<string, string> {
     Process: "1", Ping: "1", TcpPort: "1", HttpProbe: "1", HttpThroughput: "1",
     DnsLatency: "1", Bandwidth: "1", DiskIo: "1", EventLogRate: "1",
     SmartStatus: "1", CertificateExpiry: "1", DefenderStatus: "1",
-    BitLocker: "1", Script: "1",
+    BitLocker: "1", ADConsistency: "1", WindowsUpdateStatus: "1",
+    ScheduledTaskStatus: "1", FileAge: "1", FolderSize: "1", Script: "1",
   };
 }
 

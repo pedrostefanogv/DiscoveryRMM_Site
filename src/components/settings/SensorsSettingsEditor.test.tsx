@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS: SensorsSettings = {
   defaultIntervalSeconds: SENSORS_DEFAULT_INTERVAL_SECONDS,
   autoTicketEnabled: true,
   notifyEnabled: true,
+  realtimeAlertWindowMinutes: 15,
 };
 
 const SAVED_JSON = JSON.stringify({
@@ -22,6 +23,7 @@ const SAVED_JSON = JSON.stringify({
   defaultIntervalSeconds: 300,
   autoTicketEnabled: true,
   notifyEnabled: true,
+  realtimeAlertWindowMinutes: 15,
 });
 
 afterEach(() => cleanup());
@@ -43,6 +45,7 @@ describe("parseSensorsSettings", () => {
       defaultIntervalSeconds: 600,
       autoTicketEnabled: false,
       notifyEnabled: true,
+      realtimeAlertWindowMinutes: 15,
     });
 
     expect(
@@ -54,6 +57,7 @@ describe("parseSensorsSettings", () => {
       defaultIntervalSeconds: 120,
       autoTicketEnabled: true,
       notifyEnabled: false,
+      realtimeAlertWindowMinutes: 15,
     });
   });
 
@@ -63,6 +67,7 @@ describe("parseSensorsSettings", () => {
       defaultIntervalSeconds: SENSORS_DEFAULT_INTERVAL_SECONDS,
       autoTicketEnabled: true,
       notifyEnabled: true,
+      realtimeAlertWindowMinutes: 15,
     });
   });
 
@@ -98,6 +103,7 @@ describe("clampSensorsInterval / serializeSensorsSettings", () => {
       defaultIntervalSeconds: 1,
       autoTicketEnabled: false,
       notifyEnabled: true,
+      realtimeAlertWindowMinutes: 15,
     });
 
     expect(JSON.parse(json)).toEqual({
@@ -105,6 +111,7 @@ describe("clampSensorsInterval / serializeSensorsSettings", () => {
       defaultIntervalSeconds: SENSORS_MIN_INTERVAL_SECONDS,
       autoTicketEnabled: false,
       notifyEnabled: true,
+      realtimeAlertWindowMinutes: 15,
     });
   });
 
@@ -114,6 +121,7 @@ describe("clampSensorsInterval / serializeSensorsSettings", () => {
       defaultIntervalSeconds: 600,
       autoTicketEnabled: false,
       notifyEnabled: true,
+      realtimeAlertWindowMinutes: 30,
     };
 
     expect(parseSensorsSettings(serializeSensorsSettings(settings))).toEqual(settings);
@@ -149,6 +157,7 @@ describe("SensorsSettingsEditor", () => {
       defaultIntervalSeconds: 300,
       autoTicketEnabled: true,
       notifyEnabled: true,
+      realtimeAlertWindowMinutes: 15,
     });
   });
 

@@ -142,25 +142,30 @@ const STATUS_NAMES: readonly SensorStatus[] = [
 ];
 const SEVERITY_NAMES: readonly SensorSeverity[] = ["Info", "Warning", "Critical"];
 const TYPE_NAMES: readonly SensorType[] = [
-  "DiskSpace",
-  "Cpu",
-  "Memory",
-  "Uptime",
-  "Service",
-  "Process",
-  "Ping",
-  "TcpPort",
-  "HttpProbe",
-  "HttpThroughput",
-  "DnsLatency",
-  "Bandwidth",
-  "DiskIo",
-  "EventLogRate",
-  "SmartStatus",
-  "CertificateExpiry",
-  "DefenderStatus",
-  "BitLocker",
-  "Script",
+  "DiskSpace",           // 0
+  "Cpu",                 // 1
+  "Memory",              // 2
+  "Uptime",              // 3
+  "Service",             // 4
+  "Process",             // 5
+  "Ping",                // 6
+  "TcpPort",             // 7
+  "HttpProbe",           // 8
+  "HttpThroughput",      // 9
+  "DnsLatency",          // 10
+  "Bandwidth",           // 11
+  "DiskIo",              // 12
+  "Script",              // 13
+  "EventLogRate",        // 14
+  "SmartStatus",         // 15
+  "CertificateExpiry",   // 16
+  "DefenderStatus",      // 17
+  "BitLocker",           // 18
+  "ADConsistency",       // 19
+  "WindowsUpdateStatus", // 20
+  "ScheduledTaskStatus", // 21
+  "FileAge",             // 22
+  "FolderSize",          // 23
 ];
 const UNIT_NAMES: readonly SensorChannelUnit[] = [
   "Percent",

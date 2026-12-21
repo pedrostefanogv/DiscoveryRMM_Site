@@ -81,6 +81,11 @@ interface FormValues {
   sustainSamples: string;
   /** Só sensores de Serviço: reiniciar o serviço quando estiver parado. */
   restartIfStopped: boolean;
+  /** Só sensores HttpProbe. */
+  httpInsecureSkipVerify: boolean;
+  httpFollowRedirects: boolean;
+  httpExpectedBodyContains: string;
+  httpHeadersJson: string;
   minSeverityToAlert: SensorSeverity;
   severityWhenFailing: SensorSeverity;
   isActive: boolean;
@@ -111,6 +116,7 @@ const TAB_ERROR_FIELDS: Record<SensorModalTab, Array<keyof FormErrors>> = {
     "timeoutSeconds",
     "failsBeforeAlert",
     "sustainSamples",
+    "httpHeadersJson",
   ],
   alerts: [
     "minSeverityToAlert",
@@ -165,6 +171,10 @@ function emptyValues(
     failsBeforeAlert: "2",
     sustainSamples: String(DEFAULT_SUSTAIN_SAMPLES),
     restartIfStopped: false,
+    httpInsecureSkipVerify: false,
+    httpFollowRedirects: true,
+    httpExpectedBodyContains: "",
+    httpHeadersJson: "",
     minSeverityToAlert: "Warning",
     severityWhenFailing: "Critical",
     isActive: true,
@@ -211,6 +221,10 @@ function valuesFromItem(
     failsBeforeAlert: String(item.failsBeforeAlert),
     sustainSamples: String(options.sustainSamples),
     restartIfStopped: options.restartIfStopped,
+    httpInsecureSkipVerify: options.insecureSkipVerify === true,
+    httpFollowRedirects: options.followRedirects !== false,
+    httpExpectedBodyContains: options.expectedBodyContains ?? "",
+    httpHeadersJson: options.headers ? JSON.stringify(options.headers, null, 2) : "",
     minSeverityToAlert: item.minSeverityToAlert,
     severityWhenFailing: "Critical",
     isActive: true,
@@ -249,6 +263,10 @@ function valuesFromDefinition(
     failsBeforeAlert: String(definition.failsBeforeAlert),
     sustainSamples: String(options.sustainSamples),
     restartIfStopped: options.restartIfStopped,
+    httpInsecureSkipVerify: options.insecureSkipVerify === true,
+    httpFollowRedirects: options.followRedirects !== false,
+    httpExpectedBodyContains: options.expectedBodyContains ?? "",
+    httpHeadersJson: options.headers ? JSON.stringify(options.headers, null, 2) : "",
     minSeverityToAlert: definition.minSeverityToAlert,
     severityWhenFailing: definition.severityWhenFailing,
     isActive: definition.isActive,
@@ -387,6 +405,24 @@ function validate(values: FormValues, channelRows: SensorChannelRow[]): FormErro
     if (exitMapError) errors.exitCodeMapJson = exitMapError;
   }
 
+  if (values.sensorType === "HttpProbe" && values.httpHeadersJson.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(values.httpHeadersJson);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        errors.httpHeadersJson = "Cabeçalhos HTTP devem ser um objeto JSON {\"Chave\":\"Valor\"}.";
+      } else {
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (!k.trim() || typeof v !== "string") {
+            errors.httpHeadersJson = "Cada cabeçalho HTTP deve ter chave e valor em texto.";
+            break;
+          }
+        }
+      }
+    } catch {
+      errors.httpHeadersJson = "JSON de cabeçalhos HTTP inválido.";
+    }
+  }
+
   return errors;
 }
 
@@ -452,8 +488,32 @@ function buildRequest(
       // O reinício só faz sentido para sensor de serviço; nos demais o campo é
       // ignorado pelo agente, mas gravamos explicitamente para não herdar lixo.
       restartIfStopped: values.sensorType === "Service" ? values.restartIfStopped : false,
+      ...(values.sensorType === "HttpProbe"
+        ? {
+            insecureSkipVerify: values.httpInsecureSkipVerify,
+            followRedirects: values.httpFollowRedirects,
+            expectedBodyContains: values.httpExpectedBodyContains,
+            headers: parseHttpHeadersJson(values.httpHeadersJson),
+          }
+        : {}),
     }),
   };
+}
+
+function parseHttpHeadersJson(raw: string): Record<string, string> | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const result: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (k.trim() && typeof v === "string") result[k.trim()] = v;
+    }
+    return result;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Bloco do formulário com título — o modal é longo e precisa de seções visíveis. */
@@ -1037,6 +1097,54 @@ export default function SensorFormModal({
                         Tenta reiniciar o serviço automaticamente quando ele estiver parado.
                         O resultado volta no próprio sensor (tentativa e sucesso do reinício).
                       </p>
+                    </div>
+                  ) : null}
+                  {values.sensorType === "HttpProbe" ? (
+                    <div className="space-y-3 border-t border-border pt-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                        Opções HTTP
+                      </p>
+                      <div className="flex flex-wrap gap-4">
+                        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                          <input
+                            type="checkbox"
+                            checked={values.httpInsecureSkipVerify}
+                            onChange={(event) =>
+                              setField("httpInsecureSkipVerify", event.target.checked)
+                            }
+                            className="h-4 w-4 rounded border-border accent-primary"
+                          />
+                          Ignorar erros de certificado TLS
+                        </label>
+                        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                          <input
+                            type="checkbox"
+                            checked={values.httpFollowRedirects}
+                            onChange={(event) =>
+                              setField("httpFollowRedirects", event.target.checked)
+                            }
+                            className="h-4 w-4 rounded border-border accent-primary"
+                          />
+                          Seguir redirecionamentos
+                        </label>
+                      </div>
+                      <Input
+                        label="Texto esperado no corpo (opcional)"
+                        value={values.httpExpectedBodyContains}
+                        onChange={(event) =>
+                          setField("httpExpectedBodyContains", event.target.value)
+                        }
+                        placeholder="Ex.: ok"
+                        hint="Se preenchido, o sensor falha quando o corpo da resposta (até 4 MiB) não contiver este texto."
+                      />
+                      <TextArea
+                        label="Cabeçalhos HTTP (JSON opcional)"
+                        value={values.httpHeadersJson}
+                        onChange={(event) => setField("httpHeadersJson", event.target.value)}
+                        error={errors.httpHeadersJson}
+                        placeholder={'{"Authorization": "Bearer ..."}'}
+                        rows={3}
+                      />
                     </div>
                   ) : null}
                 </FormSection>
