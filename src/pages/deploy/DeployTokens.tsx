@@ -1,5 +1,5 @@
 import { formatDateTime } from '@/utils/format';
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
@@ -106,7 +106,7 @@ function triggerInstallerDownload(fileName: string, blob: Blob) {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(objectUrl);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 /**
@@ -245,6 +245,7 @@ export default function DeployTokens() {
   const [downloadPrompt, setDownloadPrompt] = useState<DeployToken | null>(null);
   const [downloadPromptValue, setDownloadPromptValue] = useState('');
   const [invite, setInvite] = useState<ActiveInvite | null>(null);
+  const activeInviteTokenIdRef = useRef<string | null>(null);
 
   const [tokenSearch, setTokenSearch] = useState('');
   const deferredTokenSearch = useDeferredValue(tokenSearch);
@@ -482,6 +483,11 @@ export default function DeployTokens() {
         : { tokenId: token.id, rawToken: token.rawToken },
       {
         onSuccess: response => {
+          if (activeInviteTokenIdRef.current !== token.id) {
+            deliverToken.reset();
+            discardSensitiveDeployMutations(queryClient);
+            return;
+          }
           setInvite(current => {
             if (!current || current.token.id !== token.id) return current;
             return {
@@ -496,6 +502,11 @@ export default function DeployTokens() {
           if (settings) toast.success('Comando e script atualizados com o mesmo convite.');
         },
         onError: error => {
+          if (activeInviteTokenIdRef.current !== token.id) {
+            deliverToken.reset();
+            discardSensitiveDeployMutations(queryClient);
+            return;
+          }
           const message = describeDeployDeliveryError(error);
           setInvite(current =>
             current && current.token.id === token.id ? { ...current, error: message } : current,
@@ -540,6 +551,8 @@ export default function DeployTokens() {
         }
         // Não deixamos outra cópia do rawToken no cache da mutation.
         createToken.reset();
+        discardSensitiveDeployMutations(queryClient);
+        activeInviteTokenIdRef.current = token.id;
         setInvite({
           token,
           multiUse,
@@ -570,6 +583,7 @@ export default function DeployTokens() {
 
   function handleCloseInvite() {
     // Descarta o convite (e o rawToken em memória): só um novo POST /deploy-tokens o recupera.
+    activeInviteTokenIdRef.current = null;
     setInvite(null);
     createToken.reset();
     deliverToken.reset();
@@ -616,6 +630,8 @@ export default function DeployTokens() {
         },
         onSettled: () => {
           setDownloadingTokenId(null);
+          downloadInstaller.reset();
+          discardSensitiveDeployMutations(queryClient);
         },
       },
     );

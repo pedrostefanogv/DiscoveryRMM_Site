@@ -22,8 +22,8 @@ const STATUS_CLASS: Record<SupportChatParticipantStatus, string> = {
   Active: 'text-success',
   Invited: 'text-warning',
   Declined: 'text-danger',
-  Removed: 'text-muted-foreground',
-  Expired: 'text-muted-foreground',
+  Removed: 'text-muted',
+  Expired: 'text-muted',
 };
 
 function displayName(participant: SupportChatParticipant): string {

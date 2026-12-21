@@ -213,7 +213,12 @@ export function DeployInvitePanel({
           <section className="space-y-2 rounded-xl border border-border bg-surface-light p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-semibold text-foreground">2. Arquivo de convite (.dagent)</h4>
-              <Button size="sm" variant="secondary" onClick={handleDownloadDagent}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={handleDownloadDagent}
+                disabled={!delivery.fileContent}
+              >
                 <Icon name="download" className="h-4 w-4" />
                 Baixar .dagent
               </Button>
@@ -454,7 +459,12 @@ export function DeployInvitePanel({
                 <Icon name="content_copy" className="h-4 w-4" />
                 Copiar script
               </Button>
-              <Button size="sm" variant="secondary" onClick={handleDownloadScript}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={handleDownloadScript}
+                disabled={!delivery.scriptContent}
+              >
                 <Icon name="download" className="h-4 w-4" />
                 Baixar script (.ps1)
               </Button>

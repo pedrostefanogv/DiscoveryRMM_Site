@@ -30,6 +30,17 @@ describe("envelope de sinalização da chamada", () => {
       type: "ready",
       to: "*",
     });
+
+    expect(
+      parseSupportCallWireMessage(
+        JSON.stringify({ v: 1, type: "ready", to: "*", instanceId: "mesh-inst-1" }),
+      ),
+    ).toEqual({
+      v: 1,
+      type: "ready",
+      to: "*",
+      instanceId: "mesh-inst-1",
+    });
   });
 
   it("rejeita versão errada, alvo vazio, signal curinga e sinal inválido", () => {

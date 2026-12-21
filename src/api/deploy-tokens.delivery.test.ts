@@ -108,4 +108,46 @@ describe('deploy-tokens delivery', () => {
       message: 'Token inválido',
     });
   });
+
+  it('probeGenericInstaller preserva o corpo JSON de erro 503 antes de cancelar o stream', async () => {
+    let bodyCancelled = false;
+    const cancel = vi.fn(async () => {
+      bodyCancelled = true;
+    });
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 503,
+      statusText: 'Service Unavailable',
+      headers: new Headers({ 'content-type': 'application/json' }),
+      body: { cancel },
+      json: async () => {
+        if (bodyCancelled) throw new TypeError('Body has already been cancelled');
+        return { message: 'Build NSIS em andamento, tente em instantes.' };
+      },
+      text: async () => {
+        if (bodyCancelled) throw new TypeError('Body has already been cancelled');
+        return JSON.stringify({ message: 'Build NSIS em andamento, tente em instantes.' });
+      },
+    } as unknown as Response);
+
+    await expect(deployTokensApi.probeGenericInstaller()).rejects.toMatchObject({
+      status: 503,
+      message: 'Build NSIS em andamento, tente em instantes.',
+    });
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('probeGenericInstaller cancela o stream quando a resposta é 200 OK', async () => {
+    const cancel = vi.fn(async () => undefined);
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'content-type': 'application/octet-stream' }),
+      body: { cancel },
+    } as unknown as Response);
+
+    await expect(deployTokensApi.probeGenericInstaller()).resolves.toBeUndefined();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
 });

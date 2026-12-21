@@ -204,4 +204,42 @@ describe("handoff BroadcastChannel — chat → remote", () => {
     sameAgent.unmount();
     otherAgent.unmount();
   });
+
+  it("não reemite offers quando heartbeat available não altera campos e memoiza clearError", async () => {
+    const donorChannel = new FakeBroadcastChannel(SUPPORT_CALL_HANDOFF_CHANNEL);
+    const receiver = renderHook(() =>
+      useSupportCallHandoffOffers({
+        agentId: "agent-1",
+        windowId: "window-remote",
+        probeIntervalMs: 50_000,
+      }),
+    );
+    const firstClearError = receiver.result.current.clearError;
+
+    const payload = {
+      v: 1,
+      type: "available",
+      from: "window-chat",
+      sentAt: Date.now(),
+      ...availability(),
+    };
+    act(() => {
+      donorChannel.postMessage(payload);
+    });
+    await waitFor(() => expect(receiver.result.current.offers).toHaveLength(1));
+    const initialOffersRef = receiver.result.current.offers;
+
+    // Heartbeat idêntico (apenas sentAt diferente) não deve gerar novo array de offers.
+    act(() => {
+      donorChannel.postMessage({ ...payload, sentAt: Date.now() + 2500 });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(receiver.result.current.offers).toBe(initialOffersRef);
+    expect(receiver.result.current.clearError).toBe(firstClearError);
+
+    donorChannel.close();
+    receiver.unmount();
+  });
 });

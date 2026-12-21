@@ -18,6 +18,7 @@ interface SupportHeaderPopoverProps {
   onClose: () => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
   ariaLabel: string;
+  align?: 'left' | 'right';
   children: ReactNode;
 }
 
@@ -27,6 +28,7 @@ export function SupportHeaderPopover({
   onClose,
   triggerRef,
   ariaLabel,
+  align = 'right',
   children,
 }: SupportHeaderPopoverProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -100,7 +102,7 @@ export function SupportHeaderPopover({
         role="dialog"
         aria-label={ariaLabel}
         tabIndex={-1}
-        className="fixed inset-x-0 bottom-0 z-50 max-h-[80dvh] overflow-y-auto rounded-t-2xl border-t border-border bg-surface shadow-2xl outline-none sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:z-40 sm:mt-1.5 sm:max-h-[70vh] sm:w-96 sm:rounded-xl sm:border sm:border-border sm:shadow-2xl"
+        className={`fixed inset-x-0 bottom-0 z-50 max-h-[80dvh] overflow-y-auto rounded-t-2xl border-t border-border bg-surface shadow-2xl outline-none sm:absolute sm:inset-auto ${align === 'left' ? 'sm:left-0' : 'sm:right-0'} sm:top-full sm:z-40 sm:mt-1.5 sm:max-h-[70vh] sm:w-96 sm:rounded-xl sm:border sm:border-border sm:shadow-2xl`}
       >
         {children}
       </div>

@@ -87,6 +87,7 @@ export function SupportChatTeamMenu({
         onClose={close}
         triggerRef={triggerRef}
         ariaLabel="Equipe do atendimento"
+        align="left"
       >
         <SupportChatTeam
           participants={participants}

@@ -795,12 +795,12 @@ export default function RemoteScreenViewer({
         videoPaintTimer = window.setInterval(() => {
           if (cancelled) return;
           if (videoEl.readyState < 2) return;
-          paintVideoFrameToCanvas();
           const t = videoEl.currentTime;
           if (t !== lastCountedTime) {
             lastCountedTime = t;
             rtpFallbackFramesRef.current++;
             videoFrameCountRef.current++;
+            paintVideoFrameToCanvas();
           }
         }, 33);
         return;
@@ -1482,11 +1482,23 @@ export default function RemoteScreenViewer({
                       } else if (!fromTimeUpdate) {
                         return;
                       }
-                      applyVideoPath('video', 'quadro do track RTP disponível');
-                      markVideoReady(
-                        { totalDecodedFrames: quality ? quality.totalVideoFrames : 1 },
-                        'primeiro quadro do track',
-                      );
+                      if (stallSuspendedRef.current) return;
+                      const totalDecodedFrames = quality ? quality.totalVideoFrames : 1;
+                      const decision = resolveVideoPath({
+                        current: videoPathRef.current,
+                        hasTrack: rtpTrackPresentRef.current,
+                        totalDecodedFrames,
+                        decodedFramesGrew: true,
+                        stallSuspended: stallSuspendedRef.current,
+                        userWantsVideo: userWantsVideoRef.current,
+                      });
+                      applyVideoPath(decision.path, decision.reason);
+                      if (decision.path === 'video') {
+                        markVideoReady(
+                          { totalDecodedFrames },
+                          'primeiro quadro do track',
+                        );
+                      }
                     };
                     videoEl.onloadeddata = () => activateIfReady(false);
                     videoEl.onresize = () => activateIfReady(false);
@@ -1599,7 +1611,7 @@ export default function RemoteScreenViewer({
               keyframeTimer = setTimeout(() => {
                 keyframeTimer = null;
                 if (!cancelled && wsRef.current?.readyState === WebSocket.OPEN) {
-                  wsRef.current.send(`PUB ${natsSubject}.control ${new TextEncoder().encode(kf).length}\r\n${kf}\r\n`);
+                  wsRef.current.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(kf).length}\r\n${kf}\r\n`);
                 }
               }, 150);
             }
@@ -1819,7 +1831,7 @@ export default function RemoteScreenViewer({
         // Prova positiva de recebimento para o agente (uma vez por track).
         markVideoReady({ totalDecodedFrames, statsFramesDecoded: decodedFromStats }, 'getVideoStats/totalVideoFrames');
         const action = rtpWatchdogRef.current?.sample(decodedFromStats, Date.now()) ?? 'none';
-        rtpStalledRef.current = action !== 'none';
+        if (action !== 'none') rtpStalledRef.current = true;
         if (action === 'keyframe') {
           console.warn('[RemoteScreenViewer] RTP sem frames decodificados por ~2s; pedindo keyframe');
           requestKeyframeNow();
@@ -2083,7 +2095,7 @@ export default function RemoteScreenViewer({
       if (wsRef.current?.readyState !== WebSocket.OPEN || !natsSubject) return false;
       const payload = JSON.stringify(cmd);
       wsRef.current.send(
-        `PUB ${natsSubject}.annotate ${new TextEncoder().encode(payload).length}\r\n${payload}\r\n`,
+        `PUB ${natsSubject}.annotate ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`,
       );
       return true;
     };
@@ -2161,16 +2173,24 @@ export default function RemoteScreenViewer({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (!activeRef.current || annotatingRef.current) return;
-      // Ignora se o foco está em um input/textarea/select (não rouba o teclado)
+      // Ignora se o foco está em um input/textarea/select/contentEditable (não rouba o teclado)
       const active = document.activeElement;
-      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          (active instanceof HTMLElement && active.isContentEditable))
+      ) {
+        return;
+      }
       if (!isKeyboardTarget()) return;
 
       // Clipboard: Ctrl+V → envia o clipboard local para o remoto (via .clipboard.req).
       // O agente aplica o texto no clipboard do Windows e injeta Ctrl+V no app remoto.
       // e.repeat: Ctrl+V segurado dispara keydown repetido (~30/s) — sem o guard,
       // cada repeat colaria o clipboard de novo no remoto.
-      if (e.ctrlKey && e.key === 'v') {
+      if (e.ctrlKey && e.key.toLowerCase() === 'v') {
         if (!e.repeat) {
           e.preventDefault();
           sendClipboard();
@@ -2719,8 +2739,16 @@ export default function RemoteScreenViewer({
 
   // Keyboard shortcuts
   useEffect(() => {
+    const isEditable = (el: EventTarget | null) =>
+      el instanceof HTMLElement &&
+      (el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable);
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'f' && e.ctrlKey) {
+      if (!activeRef.current || e.defaultPrevented) return;
+      if (isEditable(e.target) || isEditable(document.activeElement)) return;
+      if (e.ctrlKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         toggleFullscreen();
       }

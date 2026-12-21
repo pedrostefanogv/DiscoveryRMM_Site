@@ -345,15 +345,15 @@ export const deployTokensApi = {
       retryOnAuthError: false,
     });
 
+    if (!response.ok) {
+      const message = await parseErrorMessage(response);
+      throw new ApiError(response.status, message);
+    }
+
     try {
       await response.body?.cancel();
     } catch {
       // Corpo ja fechado/consumido — irrelevante para a sonda.
-    }
-
-    if (!response.ok) {
-      const message = await parseErrorMessage(response);
-      throw new ApiError(response.status, message);
     }
   },
 };

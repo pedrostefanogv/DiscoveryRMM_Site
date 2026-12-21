@@ -353,8 +353,20 @@ export function useSupportCallHandoffOffers({
 
       if (message.type === "available") {
         if (message.to && message.to !== windowIdRef.current) return;
-        entriesRef.current.set(message.from, { offer: message, seenAt: Date.now() });
-        publish();
+        const previous = entriesRef.current.get(message.from);
+        const changed =
+          !previous ||
+          previous.offer.agentId !== message.agentId ||
+          previous.offer.sessionId !== message.sessionId ||
+          previous.offer.callId !== message.callId ||
+          previous.offer.participantId !== message.participantId ||
+          previous.offer.role !== message.role ||
+          previous.offer.displayName !== message.displayName;
+        entriesRef.current.set(message.from, {
+          offer: changed ? message : previous.offer,
+          seenAt: Date.now(),
+        });
+        if (changed) publish();
         return;
       }
       if (message.type === "withdraw") {
@@ -471,11 +483,13 @@ export function useSupportCallHandoffOffers({
     [claimTimeoutMs],
   );
 
+  const clearError = useCallback(() => setError(null), []);
+
   return {
     offers,
     claimingKey,
     error,
-    clearError: () => setError(null),
+    clearError,
     claim,
   };
 }

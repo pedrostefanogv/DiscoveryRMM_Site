@@ -17,6 +17,10 @@ import {
 
 type LocalTrackKind = "audio" | "video";
 
+const AUTO_ICE_RESTART_DISCONNECTED_MS = 5_500;
+const AUTO_ICE_RESTART_COOLDOWN_MS = 6_000;
+const AUTO_ICE_RESTART_MAX_ATTEMPTS = 3;
+
 interface InternalPeer {
   id: string;
   role: SupportCallMeshRole;
@@ -29,6 +33,9 @@ interface InternalPeer {
   remoteAppliedGeneration: number;
   pendingAnswerGeneration: number | null;
   pendingIceRestart: boolean;
+  iceRestartTimer: ReturnType<typeof setTimeout> | null;
+  iceRestartAttempts: number;
+  lastIceRestartAt: number;
   disposed: boolean;
   remoteStream: MediaStream | null;
   remoteTracks: Set<MediaStreamTrack>;
@@ -40,11 +47,13 @@ interface InternalPeer {
 }
 
 function copyRtcConfiguration(input: RTCConfiguration | undefined): RTCConfiguration {
-  if (!input) return {};
+  const copy: RTCConfiguration = {
+    bundlePolicy: "max-bundle",
+    rtcpMuxPolicy: "require",
+    ...(input ?? {}),
+  };
 
-  const copy: RTCConfiguration = { ...input };
-
-  if (input.iceServers) {
+  if (input?.iceServers) {
     copy.iceServers = input.iceServers.map((server) => ({
       ...server,
       urls: Array.isArray(server.urls) ? [...server.urls] : server.urls,
@@ -52,6 +61,41 @@ function copyRtcConfiguration(input: RTCConfiguration | undefined): RTCConfigura
   }
 
   return copy;
+}
+
+async function applySenderEncodingLimits(
+  sender: RTCRtpSender | null | undefined,
+  kind: LocalTrackKind,
+  peerCount: number,
+): Promise<void> {
+  if (!sender || typeof sender.getParameters !== "function" || typeof sender.setParameters !== "function") {
+    return;
+  }
+  try {
+    const params = sender.getParameters();
+    if (!params) return;
+    const encodings: RTCRtpEncodingParameters[] =
+      Array.isArray(params.encodings) && params.encodings.length > 0
+        ? params.encodings.map((encoding) => ({ ...encoding }))
+        : [{}];
+    if (kind === "audio") {
+      encodings[0] = {
+        ...encodings[0],
+        maxBitrate: 40_000,
+      };
+    } else {
+      encodings[0] = {
+        ...encodings[0],
+        maxBitrate: peerCount > 1 ? 300_000 : 550_000,
+        maxFramerate: peerCount > 1 ? 15 : 20,
+      };
+      params.degradationPreference = "maintain-framerate";
+    }
+    params.encodings = encodings;
+    await sender.setParameters(params);
+  } catch {
+    // Melhor esforço: alguns navegadores/mocks rejeitam setParameters antes da negociação.
+  }
 }
 
 function stopTrack(track: MediaStreamTrack | null | undefined): void {
@@ -375,6 +419,9 @@ export class SupportCallMesh {
       remoteAppliedGeneration: 0,
       pendingAnswerGeneration: null,
       pendingIceRestart: false,
+      iceRestartTimer: null,
+      iceRestartAttempts: 0,
+      lastIceRestartAt: 0,
       disposed: false,
       remoteStream: null,
       remoteTracks: new Set(),
@@ -386,7 +433,74 @@ export class SupportCallMesh {
 
     this.peers.set(peerId, peer);
     this.bindPeerEvents(peer);
+    void this.refreshAllVideoEncodingLimits();
     return peer;
+  }
+
+  private clearPeerIceRestartTimer(peer: InternalPeer): void {
+    if (peer.iceRestartTimer !== null) {
+      clearTimeout(peer.iceRestartTimer);
+      peer.iceRestartTimer = null;
+    }
+  }
+
+  private handlePeerConnectivityChange(peer: InternalPeer): void {
+    if (peer.disposed || this.closed) return;
+    const connState = peer.pc.connectionState;
+    const iceState = peer.pc.iceConnectionState;
+
+    if (connState === "connected" || iceState === "connected" || iceState === "completed") {
+      this.clearPeerIceRestartTimer(peer);
+      peer.iceRestartAttempts = 0;
+      return;
+    }
+
+    if (connState === "failed" || iceState === "failed") {
+      this.clearPeerIceRestartTimer(peer);
+      this.tryAutoIceRestart(peer);
+      return;
+    }
+
+    if (connState === "disconnected" || iceState === "disconnected") {
+      if (peer.iceRestartTimer === null && peer.generation >= 1) {
+        peer.iceRestartTimer = setTimeout(() => {
+          peer.iceRestartTimer = null;
+          if (peer.disposed || this.closed) return;
+          const stillDisconnected =
+            peer.pc.connectionState === "disconnected" ||
+            peer.pc.connectionState === "failed" ||
+            peer.pc.iceConnectionState === "disconnected" ||
+            peer.pc.iceConnectionState === "failed";
+          if (stillDisconnected) {
+            this.tryAutoIceRestart(peer);
+          }
+        }, AUTO_ICE_RESTART_DISCONNECTED_MS);
+      }
+    }
+  }
+
+  private tryAutoIceRestart(peer: InternalPeer): void {
+    if (peer.disposed || this.closed || peer.generation < 1) return;
+    if (peer.iceRestartAttempts >= AUTO_ICE_RESTART_MAX_ATTEMPTS) return;
+    const now = Date.now();
+    if (peer.lastIceRestartAt > 0 && now - peer.lastIceRestartAt < AUTO_ICE_RESTART_COOLDOWN_MS) {
+      return;
+    }
+    peer.iceRestartAttempts += 1;
+    peer.lastIceRestartAt = now;
+    void this.restartPeer(peer.id).catch(() => undefined);
+  }
+
+  private refreshAllVideoEncodingLimits(): Promise<void> {
+    if (!this.localVideoTrack || this.closed) return Promise.resolve();
+    const peerCount = this.peers.size;
+    const updates: Promise<void>[] = [];
+    for (const peer of this.peers.values()) {
+      if (!peer.disposed && peer.videoTransceiver) {
+        updates.push(applySenderEncodingLimits(peer.videoTransceiver.sender, "video", peerCount));
+      }
+    }
+    return Promise.all(updates).then(() => undefined);
   }
 
   private bindPeerEvents(peer: InternalPeer): void {
@@ -400,11 +514,15 @@ export class SupportCallMesh {
     };
 
     pc.onconnectionstatechange = () => {
-      if (!peer.disposed && !this.closed) this.emitState();
+      if (peer.disposed || this.closed) return;
+      this.handlePeerConnectivityChange(peer);
+      this.emitState();
     };
 
     pc.oniceconnectionstatechange = () => {
-      if (!peer.disposed && !this.closed) this.emitState();
+      if (peer.disposed || this.closed) return;
+      this.handlePeerConnectivityChange(peer);
+      this.emitState();
     };
 
     pc.ontrack = (event: RTCTrackEvent) => {
@@ -460,12 +578,15 @@ export class SupportCallMesh {
   }
 
   private async attachLocalTracks(peer: InternalPeer): Promise<void> {
+    const peerCount = Math.max(1, this.peers.size);
     if (this.localAudioTrack && peer.audioTransceiver) {
       await peer.audioTransceiver.sender.replaceTrack(this.localAudioTrack);
+      await applySenderEncodingLimits(peer.audioTransceiver.sender, "audio", peerCount);
     }
     if (peer.disposed) return;
     if (this.localVideoTrack && peer.videoTransceiver) {
       await peer.videoTransceiver.sender.replaceTrack(this.localVideoTrack);
+      await applySenderEncodingLimits(peer.videoTransceiver.sender, "video", peerCount);
     }
   }
 
@@ -524,12 +645,14 @@ export class SupportCallMesh {
     peer.generation = generation;
     this.discardBufferedCandidatesBelow(peer, generation);
 
+    let localDescriptionSet = false;
     try {
       const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
       if (peer.disposed || this.closed) return;
 
       peer.pendingAnswerGeneration = generation;
       await pc.setLocalDescription(offer);
+      localDescriptionSet = true;
       if (peer.disposed || this.closed) return;
 
       const sdp = pc.localDescription?.sdp ?? offer.sdp;
@@ -542,6 +665,18 @@ export class SupportCallMesh {
       this.emitState();
     } catch (error) {
       if (peer.pendingAnswerGeneration === generation) peer.pendingAnswerGeneration = null;
+      if (
+        localDescriptionSet &&
+        !peer.disposed &&
+        !this.closed &&
+        (pc.signalingState as RTCSignalingState) === "have-local-offer"
+      ) {
+        try {
+          await pc.setLocalDescription({ type: "rollback" });
+        } catch {
+          // Melhor esforço: evita manter signalingState preso em have-local-offer.
+        }
+      }
       throw error;
     }
   }
@@ -705,6 +840,11 @@ export class SupportCallMesh {
     }
 
     if (track) track.enabled = !muted;
+    // Atualiza a referência local antes do await para que peers criados ou
+    // adotados concorrentemente por attachLocalTracks já recebam a track nova.
+    if (kind === "audio") this.localAudioTrack = track;
+    else this.localVideoTrack = track;
+
     const replaceTargets = [...this.peers.values()]
       .filter((peer) => !peer.disposed)
       .map((peer) => ({ peer, transceiver: this.getTransceiver(peer, kind) }))
@@ -720,10 +860,14 @@ export class SupportCallMesh {
       (result, index) => result.status === "rejected" && !replaceTargets[index]?.peer.disposed,
     );
     if (failedIndex >= 0) {
+      if (kind === "audio") this.localAudioTrack = previous;
+      else this.localVideoTrack = previous;
+      const rollbackTargets = [...this.peers.values()]
+        .filter((peer) => !peer.disposed)
+        .map((peer) => this.getTransceiver(peer, kind))
+        .filter((transceiver): transceiver is RTCRtpTransceiver => transceiver !== null);
       await Promise.allSettled(
-        replaceTargets
-          .filter(({ peer }) => !peer.disposed)
-          .map(({ transceiver }) => transceiver.sender.replaceTrack(previous)),
+        rollbackTargets.map((transceiver) => transceiver.sender.replaceTrack(previous)),
       );
       if (this.manageLocalTracks) stopTrack(track);
       if (this.closed) {
@@ -734,12 +878,37 @@ export class SupportCallMesh {
     }
 
     if (this.closed) {
+      if (kind === "audio") this.localAudioTrack = null;
+      else this.localVideoTrack = null;
       if (this.manageLocalTracks) stopTrack(track);
       throw new SupportCallMeshError("closed", "A malha já foi encerrada.");
     }
 
-    if (kind === "audio") this.localAudioTrack = track;
-    else this.localVideoTrack = track;
+    // Reconcilia peers que adotaram transceptores enquanto o replaceTrack estava em voo.
+    const replacedPeers = new Set(replaceTargets.map((target) => target.peer));
+    const lateTargets = [...this.peers.values()]
+      .filter((peer) => !peer.disposed && !replacedPeers.has(peer))
+      .map((peer) => this.getTransceiver(peer, kind))
+      .filter(
+        (transceiver): transceiver is RTCRtpTransceiver =>
+          transceiver !== null && transceiver.sender.track !== track,
+      );
+    if (lateTargets.length > 0) {
+      await Promise.allSettled(
+        lateTargets.map((transceiver) => transceiver.sender.replaceTrack(track)),
+      );
+    }
+
+    if (track) {
+      const peerCount = Math.max(1, this.peers.size);
+      const activeSenders = [...this.peers.values()]
+        .filter((peer) => !peer.disposed)
+        .map((peer) => this.getTransceiver(peer, kind)?.sender)
+        .filter((sender): sender is RTCRtpSender => Boolean(sender));
+      await Promise.allSettled(
+        activeSenders.map((sender) => applySenderEncodingLimits(sender, kind, peerCount)),
+      );
+    }
 
     if (this.manageLocalTracks && previous && previous !== track) stopTrack(previous);
     this.emitState();
@@ -813,6 +982,7 @@ export class SupportCallMesh {
   private disposePeer(peer: InternalPeer, emit: boolean): void {
     if (peer.disposed) return;
     peer.disposed = true;
+    this.clearPeerIceRestartTimer(peer);
 
     const pc = peer.pc;
     pc.onicecandidate = null;
@@ -845,6 +1015,7 @@ export class SupportCallMesh {
     peer.pendingIceRestart = false;
 
     if (this.peers.get(peer.id) === peer) this.peers.delete(peer.id);
+    if (!this.closed) void this.refreshAllVideoEncodingLimits();
     if (emit) this.emitState();
   }
 }

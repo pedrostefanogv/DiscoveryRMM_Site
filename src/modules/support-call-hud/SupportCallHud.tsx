@@ -111,13 +111,30 @@ function HudVideo({
   className: string;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
 
   // srcObject é propriedade, não atributo: precisa ser ligada depois do render.
+  // muted é aplicado ANTES de srcObject para respeitar políticas de autoplay.
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
+    el.muted = mutedRef.current;
     el.srcObject = feed.stream;
+    try {
+      const attempt = el.play();
+      if (attempt && typeof attempt.then === 'function') {
+        void attempt.catch(() => {});
+      }
+    } catch {
+      // jsdom/autoplay sem suporte a play
+    }
     return () => {
+      try {
+        el.pause();
+      } catch {
+        // jsdom/browser sem implementação de pause
+      }
       el.srcObject = null;
     };
   }, [feed.stream]);
@@ -459,7 +476,7 @@ export default function SupportCallHud({
           aria-label="Arrastar HUD da chamada (setas movem, Shift acelera, Home restaura)"
           aria-describedby={instructionsId}
           title="Arrastar HUD (setas movem, Shift acelera, Home restaura)"
-          className={`inline-flex h-11 w-11 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:cursor-grabbing lg:h-9 lg:w-8 ${
+          className={`inline-flex h-11 w-11 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground active:cursor-grabbing lg:h-9 lg:w-8 ${
             dragging ? 'cursor-grabbing text-foreground' : ''
           }`}
           onPointerDown={handleDragPointerDown}
@@ -492,7 +509,7 @@ export default function SupportCallHud({
             role="status"
             aria-live="polite"
             data-testid="support-call-hud-status"
-            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
+            className="inline-flex items-center gap-1 text-[11px] text-muted"
           >
             <span
               aria-hidden="true"

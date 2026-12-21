@@ -110,4 +110,12 @@ describe("SupportChatTeamMenu — Equipe no cabeçalho em popover", () => {
     expect(within(dialog).queryByRole("button", { name: /Remover acesso/ })).toBeNull();
     expect(within(dialog).getByRole("list", { name: "Participantes internos" })).toBeTruthy();
   });
+
+  it("alinha o popover à esquerda em telas >= sm para não cortar na borda", () => {
+    renderMenu();
+    fireEvent.click(screen.getByTestId("support-chat-team-button"));
+    const dialog = screen.getByRole("dialog", { name: "Equipe do atendimento" });
+    expect(dialog.className).toContain("sm:left-0");
+    expect(dialog.className).not.toContain("sm:right-0");
+  });
 });

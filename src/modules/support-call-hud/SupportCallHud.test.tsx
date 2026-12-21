@@ -439,4 +439,18 @@ describe('SupportCallHud — vídeos, estado e controles', () => {
     expect(screen.getByText('Conectando vídeo…')).toBeTruthy();
     expect(screen.getByTestId('support-call-hud-status').textContent).toContain('Conectando…');
   });
+
+  it('HudVideo chama play() ao montar e pause() antes de limpar srcObject ao desmontar', () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+
+    const { unmount } = render(<Harness />);
+    const primary = screen.getByLabelText('Vídeo de Pessoa atendida') as HTMLVideoElement;
+    expect(primary.muted).toBe(true);
+    expect(playSpy).toHaveBeenCalled();
+
+    unmount();
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(primary.srcObject).toBeNull();
+  });
 });

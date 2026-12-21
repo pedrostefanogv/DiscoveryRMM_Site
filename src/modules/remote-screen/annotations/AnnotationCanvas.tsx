@@ -328,6 +328,13 @@ export default function AnnotationCanvas({
       if (active instanceof HTMLElement && active.dataset.testid === 'annotation-toolbar-drag-handle') {
         return;
       }
+      const targetEl = e.target instanceof Element ? e.target : null;
+      if (
+        targetEl?.closest('[data-support-call-hud]') ||
+        (active instanceof Element && active.closest('[data-support-call-hud]'))
+      ) {
+        return;
+      }
 
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -494,6 +501,9 @@ export default function AnnotationCanvas({
     }
   }, [settings.color, settings.tool, settings.width, syncSize, presentation, shapes]);
 
+  const renderPreviewRef = useRef(renderPreview);
+  renderPreviewRef.current = renderPreview;
+
   // Redesenha a camada de anotação quando as formas ou o modo apresentação
   // mudam (sem isso, congelar/desfazer não refletiria no que está na tela).
   useEffect(() => {
@@ -621,7 +631,11 @@ export default function AnnotationCanvas({
       return;
     }
 
-    canvas.setPointerCapture(e.pointerId);
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // pointerId pode não ser capturável em eventos sintéticos ou já liberados.
+    }
     pendingPreviewRef.current = null;
     clearPendingTimer();
 
@@ -767,7 +781,7 @@ export default function AnnotationCanvas({
     pendingTimerRef.current = setTimeout(() => {
       pendingPreviewRef.current = null;
       pendingTimerRef.current = null;
-      renderPreview();
+      renderPreviewRef.current();
     }, OPTIMISTIC_PREVIEW_MS);
 
     onCommit(cmd);

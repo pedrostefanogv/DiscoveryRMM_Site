@@ -26,6 +26,8 @@ export interface SupportCallWireReadyMessage {
   type: "ready";
   /** ID do participante destino, ou "*" para anunciar a todos. */
   to: string;
+  /** Identificador único da instância da malha local (opcional p/ compatibilidade). */
+  instanceId?: string;
 }
 
 export type SupportCallWireMessage = SupportCallWireSignalMessage | SupportCallWireReadyMessage;
@@ -47,7 +49,13 @@ export function parseSupportCallWireMessage(input: unknown): SupportCallWireMess
   if (typeof value.to !== "string" || value.to.trim().length === 0) return null;
 
   if (value.type === "ready") {
-    return { v: SUPPORT_CALL_WIRE_VERSION, type: "ready", to: value.to };
+    const instanceId =
+      typeof value.instanceId === "string" && value.instanceId.trim().length > 0
+        ? value.instanceId.trim()
+        : undefined;
+    return instanceId
+      ? { v: SUPPORT_CALL_WIRE_VERSION, type: "ready", to: value.to, instanceId }
+      : { v: SUPPORT_CALL_WIRE_VERSION, type: "ready", to: value.to };
   }
   if (value.type === "signal") {
     // Signal é ponto a ponto; o curinga é reservado ao anúncio de presença.

@@ -24,6 +24,15 @@ function isAutoplayBlocked(error: unknown): boolean {
   );
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
 function liveAudioTracks(stream: MediaStream): MediaStreamTrack[] {
   return stream.getAudioTracks().filter((track) => track.readyState !== "ended");
 }
@@ -48,24 +57,44 @@ function RemoteAudioSink({
     if (liveAudioTracks(entry.stream).length === 0) return;
 
     let cancelled = false;
-    try {
-      const attempt = element.play();
-      if (attempt && typeof attempt.then === "function") {
-        void attempt.then(
-          () => {
-            if (!cancelled) onPlaying(entry.peerId);
-          },
-          (error: unknown) => {
-            if (!cancelled && isAutoplayBlocked(error)) onBlocked(entry.peerId, element);
-          },
-        );
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const maxAbortRetries = 2;
+
+    const tryPlay = (attemptNumber: number) => {
+      if (cancelled) return;
+      try {
+        const attempt = element.play();
+        if (attempt && typeof attempt.then === "function") {
+          void attempt.then(
+            () => {
+              if (!cancelled) onPlaying(entry.peerId);
+            },
+            (error: unknown) => {
+              if (cancelled) return;
+              if (isAutoplayBlocked(error)) {
+                onBlocked(entry.peerId, element);
+              } else if (isAbortError(error) && attemptNumber < maxAbortRetries) {
+                retryTimer = setTimeout(() => {
+                  retryTimer = null;
+                  tryPlay(attemptNumber + 1);
+                }, 150);
+              }
+            },
+          );
+        }
+      } catch (error) {
+        if (isAutoplayBlocked(error)) onBlocked(entry.peerId, element);
       }
-    } catch (error) {
-      if (isAutoplayBlocked(error)) onBlocked(entry.peerId, element);
-    }
+    };
+
+    tryPlay(0);
 
     return () => {
       cancelled = true;
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
     };
   }, [entry, onBlocked, onPlaying]);
 
@@ -90,7 +119,7 @@ function RemoteAudioSink({
       playsInline
       preload="auto"
       aria-hidden="true"
-      className="hidden"
+      className="sr-only"
       data-support-call-audio={entry.peerId}
     />
   );
@@ -172,7 +201,7 @@ export function SupportCallRemoteMedia({ state, streams }: SupportCallRemoteMedi
   if (!state || !state.local) return null;
 
   const sinks = (
-    <div aria-hidden="true" className="hidden" data-support-call-audio-sinks>
+    <div aria-hidden="true" className="sr-only" data-support-call-audio-sinks>
       {Array.from(streamsByPeer.values()).map((entry) => (
         <RemoteAudioSink
           key={entry.peerId}
@@ -209,6 +238,7 @@ export interface SupportCallLiveVideoFeed {
   peerId: string;
   name: string;
   stream: MediaStream;
+  isLocal?: boolean;
 }
 
 /**
@@ -221,29 +251,44 @@ export function useLiveRemoteVideoFeeds(
   state: SupportCallSessionState | null,
   streams: readonly SupportCallRemoteStream[],
 ): SupportCallLiveVideoFeed[] {
-  const [, bumpVersion] = useState(0);
+  const [version, bumpVersion] = useState(0);
 
   useEffect(() => {
-    const bump = () => bumpVersion((version) => version + 1);
+    const bump = () => bumpVersion((current) => current + 1);
     const cleanups: (() => void)[] = [];
+    const boundTracks = new Set<MediaStreamTrack>();
+
+    const bindTrack = (track: MediaStreamTrack) => {
+      if (track.kind !== "video" || boundTracks.has(track)) return;
+      boundTracks.add(track);
+      track.addEventListener("mute", bump);
+      track.addEventListener("unmute", bump);
+      track.addEventListener("ended", bump);
+      cleanups.push(() => {
+        track.removeEventListener("mute", bump);
+        track.removeEventListener("unmute", bump);
+        track.removeEventListener("ended", bump);
+      });
+    };
+
     for (const entry of streams) {
       const stream = entry.stream;
-      const tracks = stream.getVideoTracks();
-      for (const track of tracks) {
-        track.addEventListener("mute", bump);
-        track.addEventListener("unmute", bump);
-        track.addEventListener("ended", bump);
-        cleanups.push(() => {
-          track.removeEventListener("mute", bump);
-          track.removeEventListener("unmute", bump);
-          track.removeEventListener("ended", bump);
-        });
+      for (const track of stream.getVideoTracks()) {
+        bindTrack(track);
       }
       if (typeof stream.addEventListener === "function") {
-        stream.addEventListener("addtrack", bump);
+        const onAddTrack = (event: Event) => {
+          const track = (event as MediaStreamTrackEvent).track;
+          if (track) bindTrack(track);
+          for (const videoTrack of stream.getVideoTracks()) {
+            bindTrack(videoTrack);
+          }
+          bump();
+        };
+        stream.addEventListener("addtrack", onAddTrack);
         stream.addEventListener("removetrack", bump);
         cleanups.push(() => {
-          stream.removeEventListener("addtrack", bump);
+          stream.removeEventListener("addtrack", onAddTrack);
           stream.removeEventListener("removetrack", bump);
         });
       }
@@ -253,33 +298,36 @@ export function useLiveRemoteVideoFeeds(
     };
   }, [streams]);
 
-  if (!state || !state.local) return [];
+  return useMemo(() => {
+    void version;
+    if (!state || !state.local) return [];
 
-  const byPeer = new Map(streams.map((entry) => [entry.peerId, entry]));
-  const names = new Map(
-    (state.call?.participants ?? []).map((participant) => [
-      participant.id,
-      participant.displayName?.trim() || "",
-    ]),
-  );
-  const feeds: SupportCallLiveVideoFeed[] = [];
-  for (const peer of state.mesh?.peers ?? []) {
-    if (peer.peerId === state.local.participantId || peer.connectionState !== "connected") {
-      continue;
+    const byPeer = new Map(streams.map((entry) => [entry.peerId, entry]));
+    const names = new Map(
+      (state.call?.participants ?? []).map((participant) => [
+        participant.id,
+        participant.displayName?.trim() || "",
+      ]),
+    );
+    const feeds: SupportCallLiveVideoFeed[] = [];
+    for (const peer of state.mesh?.peers ?? []) {
+      if (peer.peerId === state.local.participantId || peer.connectionState !== "connected") {
+        continue;
+      }
+      const entry = byPeer.get(peer.peerId);
+      if (!entry) continue;
+      const live = entry.stream
+        .getVideoTracks()
+        .some((track) => track.readyState !== "ended" && !track.muted);
+      if (!live) continue;
+      feeds.push({
+        peerId: peer.peerId,
+        name: names.get(peer.peerId) || "Participante remoto",
+        stream: entry.stream,
+      });
     }
-    const entry = byPeer.get(peer.peerId);
-    if (!entry) continue;
-    const live = entry.stream
-      .getVideoTracks()
-      .some((track) => track.readyState !== "ended" && !track.muted);
-    if (!live) continue;
-    feeds.push({
-      peerId: peer.peerId,
-      name: names.get(peer.peerId) || "Participante remoto",
-      stream: entry.stream,
-    });
-  }
-  return feeds;
+    return feeds;
+  }, [state, streams, version]);
 }
 
 function LiveVideoTile({ feed }: { feed: SupportCallLiveVideoFeed }) {
@@ -310,7 +358,10 @@ function LiveVideoTile({ feed }: { feed: SupportCallLiveVideoFeed }) {
   }, [feed.stream]);
 
   return (
-    <figure className="relative overflow-hidden rounded-lg border border-border bg-black">
+    <figure
+      className="relative overflow-hidden rounded-lg border border-border bg-black"
+      data-support-call-video-tile={feed.isLocal ? "local" : feed.peerId}
+    >
       <video
         ref={videoRef}
         autoPlay
@@ -318,7 +369,7 @@ function LiveVideoTile({ feed }: { feed: SupportCallLiveVideoFeed }) {
         muted
         preload="auto"
         aria-label={`Vídeo de ${feed.name}`}
-        className="aspect-video w-full object-contain"
+        className={`aspect-video w-full object-contain${feed.isLocal ? " scale-x-[-1]" : ""}`}
       />
       <figcaption className="pointer-events-none absolute bottom-1 left-1 max-w-[90%] truncate rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
         {feed.name}
@@ -343,10 +394,30 @@ export function SupportCallVideoOverlay({
   state: SupportCallSessionState | null;
   streams: readonly SupportCallRemoteStream[];
 }) {
-  const feeds = useLiveRemoteVideoFeeds(state, streams);
+  const remoteFeeds = useLiveRemoteVideoFeeds(state, streams);
+  const feeds = useMemo<SupportCallLiveVideoFeed[]>(() => {
+    const localStream =
+      state?.local &&
+      state.media.hasVideoTrack &&
+      !state.media.videoMuted &&
+      state.localVideoStream
+        ? state.localVideoStream
+        : null;
+    if (!localStream) return remoteFeeds;
+    return [
+      ...remoteFeeds,
+      {
+        peerId: "__local__",
+        name: "Você",
+        stream: localStream,
+        isLocal: true,
+      },
+    ];
+  }, [remoteFeeds, state?.local, state?.localVideoStream, state?.media.hasVideoTrack, state?.media.videoMuted]);
   const panelId = `support-call-video-${useId().replace(/:/g, "")}`;
   const callKey = `${state?.call?.id ?? ""}|${state?.local?.participantId ?? ""}`;
   const [openForKey, setOpenForKey] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const open = openForKey === callKey;
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -375,6 +446,7 @@ export function SupportCallVideoOverlay({
 
   if (feeds.length === 0) return null;
 
+  const hasRemoteVideoWhileCollapsed = !open && remoteFeeds.length > 0;
   const toggleLabel = open
     ? `Recolher vídeo da chamada (${feeds.length})`
     : `Abrir vídeo da chamada (${feeds.length})`;
@@ -396,11 +468,27 @@ export function SupportCallVideoOverlay({
           }
           setOpenForKey(callKey);
         }}
-        className="absolute right-2 top-2 z-20 inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface/95 px-2.5 text-[11px] font-medium text-foreground shadow-md backdrop-blur-sm transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+        className={`absolute right-2 top-2 z-20 inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium shadow-md backdrop-blur-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
+          hasRemoteVideoWhileCollapsed
+            ? "border-primary/50 bg-primary/15 text-primary hover:bg-primary/25"
+            : "border-border bg-surface/95 text-foreground hover:bg-surface-hover"
+        }`}
       >
+        {hasRemoteVideoWhileCollapsed && (
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary"
+          />
+        )}
         <Icon name="videocam" className="h-3.5 w-3.5" aria-hidden />
         Vídeo
-        <span className="rounded-full bg-surface-hover px-1.5 text-[10px] leading-4 text-muted">
+        <span
+          className={`rounded-full px-1.5 text-[10px] leading-4 ${
+            hasRemoteVideoWhileCollapsed
+              ? "bg-primary/20 text-primary"
+              : "bg-surface-hover text-muted"
+          }`}
+        >
           {feeds.length}
         </span>
       </button>
@@ -411,22 +499,53 @@ export function SupportCallVideoOverlay({
           role="region"
           aria-label="Vídeo da chamada"
           data-testid="support-call-video-overlay"
+          data-expanded={expanded ? "true" : "false"}
           tabIndex={-1}
-          className="absolute right-2 top-11 z-20 max-h-[70%] w-[min(19rem,calc(100%-1rem))] overflow-y-auto rounded-xl border border-border bg-surface/95 p-1.5 shadow-2xl outline-none backdrop-blur-md"
+          className={`absolute right-2 top-11 z-20 max-h-[75%] overflow-y-auto rounded-xl border border-border bg-surface/95 p-1.5 shadow-2xl outline-none backdrop-blur-md transition-[width] duration-150 ${
+            expanded ? "w-[min(36rem,calc(100%-1rem))]" : "w-[min(19rem,calc(100%-1rem))]"
+          }`}
         >
           <div className="flex items-center justify-between gap-2 px-1 py-0.5">
             <p className="text-[11px] font-semibold text-foreground">Vídeo da chamada</p>
-            <button
-              type="button"
-              onClick={closeOverlay}
-              aria-label="Fechar painel de vídeo"
-              title="Recolher vídeo"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-            >
-              <Icon name="close" className="h-3.5 w-3.5" aria-hidden />
-            </button>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                data-testid="support-call-video-expand"
+                onClick={() => setExpanded((current) => !current)}
+                aria-label={expanded ? "Reduzir painel de vídeo" : "Expandir painel de vídeo"}
+                title={expanded ? "Reduzir painel" : "Expandir painel"}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              >
+                {expanded ? (
+                  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+                    <path
+                      d="M6 2.5V6H2.5M10 13.5V10h3.5M6 6L2.5 2.5M10 10l3.5 3.5"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                ) : (
+                  <Icon name="open_in_full" className="h-3.5 w-3.5" aria-hidden />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={closeOverlay}
+                aria-label="Fechar painel de vídeo"
+                title="Recolher vídeo"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              >
+                <Icon name="close" className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </div>
           </div>
-          <div className="mt-1 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <div
+            className={`mt-1 grid gap-1.5 ${
+              feeds.length === 1 ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
+            }`}
+          >
             {feeds.map((feed) => (
               <LiveVideoTile key={feed.peerId} feed={feed} />
             ))}

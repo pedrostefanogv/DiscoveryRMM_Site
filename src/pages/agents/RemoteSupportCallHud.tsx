@@ -2,9 +2,16 @@ import { useEffect, useMemo, useState, type RefObject } from "react";
 import { Button, Icon } from "@/components/ui";
 import SupportCallHud from "@/modules/support-call-hud/SupportCallHud";
 import type { SupportCallHudFeed, SupportCallHudStatus } from "@/modules/support-call-hud/types";
-import { useSupportCallHandoffOffers } from "@/hooks/useSupportCallHandoff";
+import {
+  useSupportCallHandoffAnnouncer,
+  useSupportCallHandoffOffers,
+} from "@/hooks/useSupportCallHandoff";
 import { useSupportCallController, type SupportCallRemoteStream } from "@/hooks/useSupportCallController";
-import { supportCallHandoffOfferKey, type SupportCallHandoffAvailableMessage } from "@/modules/support-call/supportCallHandoff";
+import {
+  supportCallHandoffOfferKey,
+  type SupportCallHandoffAvailability,
+  type SupportCallHandoffAvailableMessage,
+} from "@/modules/support-call/supportCallHandoff";
 import { SupportCallRemoteMedia } from "@/pages/tickets/SupportCallRemoteMedia";
 import type { SupportCallMeshPeerSnapshot, SupportCallSessionState } from "@/modules/support-call";
 
@@ -97,6 +104,31 @@ export function RemoteSupportCallHud({ agentId, boundsRef }: RemoteSupportCallHu
   const localJoined = Boolean(local) && state?.phase === "active";
   const claiming = Boolean(offersApi.claimingKey);
   const joining = state?.busy === "join" || state?.connection === "joining";
+
+  // Enquanto esta janela estiver com a chamada ativa, anuncia disponibilidade
+  // para que o chat ("Retomar no chat") possa coordenar o release imediato
+  // via BroadcastChannel sem duplicar áudio até o próximo heartbeat.
+  const hudAvailability = useMemo<SupportCallHandoffAvailability | null>(() => {
+    if (!localJoined || !state?.local || !state.call || !agentId) return null;
+    const me = state.call.participants.find((participant) => participant.id === state.local?.participantId);
+    return {
+      agentId,
+      sessionId: state.sessionId,
+      callId: state.call.id,
+      participantId: state.local.participantId,
+      role: state.local.role === "Host" ? "Host" : "Guest",
+      displayName: me?.displayName?.trim() || null,
+    };
+  }, [agentId, localJoined, state]);
+
+  useSupportCallHandoffAnnouncer({
+    agentId: agentId || null,
+    availability: hudAvailability,
+    onRelease: () => {
+      session?.suspendLocalParticipation();
+      setTarget(null);
+    },
+  });
 
   useEffect(() => {
     // O alvo não pode ser esquecido enquanto o join ainda está resolvendo; só

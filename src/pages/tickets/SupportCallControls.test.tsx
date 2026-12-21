@@ -280,9 +280,15 @@ describe("SupportCallControlsView — faixa compacta", () => {
         videoDeviceId: null,
       },
     });
-    render(<SupportCallControlsView {...viewProps({ state })} />);
-    expect(screen.getByRole("button", { name: "Ativar microfone" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Ligar câmera" })).toBeTruthy();
+    const { rerender } = render(<SupportCallControlsView {...viewProps({ state })} />);
+    const muteBtn = screen.getByRole("button", { name: "Ativar microfone" });
+    const camBtn = screen.getByRole("button", { name: "Ligar câmera" });
+    expect(muteBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(camBtn.getAttribute("aria-pressed")).toBe("false");
+
+    rerender(<SupportCallControlsView {...viewProps({ state: hostState() })} />);
+    expect(screen.getByRole("button", { name: "Silenciar microfone" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "Desligar câmera" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("põe participantes, convite de apoio e confirmação de encerrar no popover", () => {
@@ -552,5 +558,87 @@ describe("erros de chamada sem código como texto principal", () => {
     const fallback = supportCallErrorPresentation({ code: "x_custom", message: "x_custom" });
     expect(fallback.message).not.toBe("x_custom");
     expect(fallback.message.length).toBeGreaterThan(10);
+  });
+});
+
+describe("SupportCallControlsView — melhorias de UX e reconexão", () => {
+  it("permite ao Host sair da chamada sem encerrar para todos e exibe duração e estados ativos", () => {
+    const props = viewProps({
+      state: hostState({
+        media: {
+          audioMuted: true,
+          videoMuted: false,
+          hasAudioTrack: true,
+          hasVideoTrack: true,
+          audioDeviceId: null,
+          videoDeviceId: null,
+        },
+      }),
+    });
+    render(<SupportCallControlsView {...props} />);
+    const muteBtn = screen.getByTestId("support-call-mute");
+    const camBtn = screen.getByTestId("support-call-camera");
+    expect(muteBtn.className).toContain("bg-danger/15");
+    expect(camBtn.className).toContain("bg-primary/15");
+
+    const duration = screen.getByTestId("support-call-duration");
+    expect(duration.getAttribute("aria-live")).toBe("off");
+    expect(duration.textContent).toMatch(/^\d+:\d{2}/);
+
+    const dialog = openDetails();
+    expect(within(dialog).getByRole("button", { name: "Encerrar chamada" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sair da chamada" }));
+    expect(props.onLeaveCall).toHaveBeenCalledTimes(1);
+    expect(props.onEndCall).not.toHaveBeenCalled();
+  });
+
+  it("mostra botão Reconectar quando a conexão está degraded ou failed", () => {
+    const onReconnect = vi.fn();
+    const { rerender } = render(
+      <SupportCallControlsView
+        {...viewProps({ state: hostState({ connection: "degraded" }), onReconnect })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("support-call-reconnect"));
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SupportCallControlsView
+        {...viewProps({ state: hostState({ connection: "failed" }), onReconnect })}
+      />,
+    );
+    expect(screen.getByTestId("support-call-reconnect")).toBeTruthy();
+
+    rerender(
+      <SupportCallControlsView
+        {...viewProps({ state: hostState({ connection: "connected" }), onReconnect })}
+      />,
+    );
+    expect(screen.queryByTestId("support-call-reconnect")).toBeNull();
+  });
+
+  it("botão direto de desligar na faixa sai imediatamente para Guest e abre confirmação para Host", () => {
+    const hostProps = viewProps();
+    const { rerender } = render(<SupportCallControlsView {...hostProps} />);
+    fireEvent.click(screen.getByTestId("support-call-hangup"));
+    const dialog = screen.getByRole("dialog", { name: "Detalhes da chamada" });
+    expect(within(dialog).getByRole("group", { name: "Confirmar encerramento da chamada" })).toBeTruthy();
+    expect(hostProps.onEndCall).not.toHaveBeenCalled();
+
+    const call = makeCall();
+    const guestProps = viewProps({
+      state: hostState({
+        me: call.participants[1],
+        local: {
+          participantId: GUEST,
+          role: "Guest",
+          generation: 1,
+          leaseExpiresAt: "2026-12-19T22:00:00Z",
+        },
+      }),
+    });
+    rerender(<SupportCallControlsView {...guestProps} />);
+    fireEvent.click(screen.getByTestId("support-call-hangup"));
+    expect(guestProps.onLeaveCall).toHaveBeenCalledTimes(1);
   });
 });

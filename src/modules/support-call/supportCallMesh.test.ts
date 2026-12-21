@@ -20,6 +20,8 @@ interface TestTrack {
 interface FakeSender {
   track: MediaStreamTrack | null;
   replaceTrack: ReturnType<typeof vi.fn>;
+  getParameters: ReturnType<typeof vi.fn>;
+  setParameters: ReturnType<typeof vi.fn>;
 }
 
 interface FakeTransceiver {
@@ -86,6 +88,8 @@ class FakePeerConnection {
       replaceTrack: vi.fn(async (track: MediaStreamTrack | null) => {
         sender.track = track;
       }),
+      getParameters: vi.fn(() => ({ encodings: [{}] })),
+      setParameters: vi.fn(async () => undefined),
     };
     const transceiver: FakeTransceiver = {
       kind,
@@ -126,7 +130,7 @@ class FakePeerConnection {
         if (transceiver.mid === null) transceiver.mid = String(index);
       }
     }
-    else if (type === "answer") this.signalingState = "stable";
+    else if (type === "answer" || type === "rollback") this.signalingState = "stable";
   });
 
   setRemoteDescription = vi.fn(async (description: RTCSessionDescriptionInit) => {
@@ -143,7 +147,7 @@ class FakePeerConnection {
         }
       }
     }
-    else if (type === "answer") this.signalingState = "stable";
+    else if (type === "answer" || type === "rollback") this.signalingState = "stable";
   });
 
   addIceCandidate = vi.fn(async (_candidate: RTCIceCandidateInit) => undefined);
@@ -182,6 +186,7 @@ interface HarnessOptions {
   manageLocalTracks?: boolean;
   maxRemotePeers?: number;
   onState?: (state: SupportCallMeshState) => void;
+  sendSignal?: (to: string, signal: SupportCallMeshSignal) => void;
   createMediaStream?: () => MediaStream;
 }
 
@@ -197,7 +202,10 @@ function createHarness(options: HarnessOptions = {}) {
       iceServers: [{ urls: ["turn:turn.example:3478"], username: "u", credential: "p" }],
       iceTransportPolicy: "all",
     },
-    sendSignal: (to, signal) => signals.push({ to, signal }),
+    sendSignal: (to, signal) => {
+      signals.push({ to, signal });
+      options.sendSignal?.(to, signal);
+    },
     onState: (state) => {
       states.push(state);
       options.onState?.(state);
@@ -598,6 +606,43 @@ describe("SupportCallMesh — streams, estado e cleanup", () => {
       iceRestart: true,
     });
   });
+
+  it("faz rollback de setLocalDescription se sendSignal falhar em negotiate", async () => {
+    const sendError = new Error("transport offline");
+    const { mesh, pcs } = createHarness({
+      selfId: "newcomer",
+      sendSignal: () => {
+        throw sendError;
+      },
+    });
+
+    await expect(mesh.join(["older"])).rejects.toThrow("transport offline");
+    expect(pcs[0].setLocalDescription).toHaveBeenLastCalledWith({ type: "rollback" });
+    expect(pcs[0].signalingState).toBe("stable");
+  });
+
+  it("applyLocalTrack atualiza a track antes de aguardar replaceTrack para peers concorrentes", async () => {
+    const { mesh, pcs } = createHarness({ selfId: "newcomer" });
+    const firstAudio = makeTrack("audio", "a-1");
+    await mesh.setLocalAudioTrack(firstAudio.media);
+    await mesh.join(["peer-a"]);
+
+    // Segura o replaceTrack do peer-a enquanto peer-b entra concorrentemente.
+    let releaseReplace!: () => void;
+    pcs[0].transceivers[0].sender.replaceTrack.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { releaseReplace = resolve; }),
+    );
+    const secondAudio = makeTrack("audio", "a-2");
+    const swapPromise = mesh.setLocalAudioTrack(secondAudio.media);
+    const joinSecond = mesh.join(["peer-b"]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    releaseReplace();
+    await Promise.all([swapPromise, joinSecond]);
+
+    expect(pcs[1].transceivers[0].sender.track).toBe(secondAudio.media);
+  });
 });
 
 describe("SupportCallMesh — validação de sinal", () => {
@@ -618,5 +663,66 @@ describe("SupportCallMesh — validação de sinal", () => {
     expect(parseSupportCallMeshSignal({ kind: "restart-request", generation: -1 })).toBeNull();
     expect(parseSupportCallMeshSignal("{\"kind\":\"unknown\"}")).toBeNull();
     expect(parseSupportCallMeshSignal([])).toBeNull();
+  });
+});
+
+describe("SupportCallMesh — otimizações WebRTC e ICE restart automático", () => {
+  it("passa bundlePolicy='max-bundle' e rtcpMuxPolicy='require' e aplica limites de bitrate/fps", async () => {
+    const { mesh, pcs } = createHarness({ selfId: "host" });
+    const audio = makeTrack("audio", "a-1");
+    const video = makeTrack("video", "v-1");
+    await mesh.setLocalAudioTrack(audio.media);
+    await mesh.setLocalVideoTrack(video.media);
+    await mesh.join(["peer-a"]);
+
+    expect(pcs[0].configuration.bundlePolicy).toBe("max-bundle");
+    expect(pcs[0].configuration.rtcpMuxPolicy).toBe("require");
+
+    const audioParams = pcs[0].transceivers[0].sender.setParameters.mock.calls.at(-1)?.[0];
+    expect(audioParams?.encodings?.[0]?.maxBitrate).toBe(40_000);
+
+    const singleVideoParams = pcs[0].transceivers[1].sender.setParameters.mock.calls.at(-1)?.[0];
+    expect(singleVideoParams?.encodings?.[0]?.maxBitrate).toBe(550_000);
+    expect(singleVideoParams?.encodings?.[0]?.maxFramerate).toBe(20);
+    expect(singleVideoParams?.degradationPreference).toBe("maintain-framerate");
+
+    // Ao adicionar um segundo peer, vídeo reduz para 300kbps / 15fps.
+    await mesh.join(["peer-b"]);
+    const multiVideoParams = pcs[1].transceivers[1].sender.setParameters.mock.calls.at(-1)?.[0];
+    expect(multiVideoParams?.encodings?.[0]?.maxBitrate).toBe(300_000);
+    expect(multiVideoParams?.encodings?.[0]?.maxFramerate).toBe(15);
+  });
+
+  it("dispara ICE restart automático ao entrar em failed e após 5.5s em disconnected", async () => {
+    vi.useFakeTimers();
+    try {
+      const { mesh, pcs, signals } = createHarness({ selfId: "host" });
+      await mesh.join(["peer-a"]);
+      const offer = signals.find((item) => item.signal.kind === "offer");
+      expect(offer).toBeTruthy();
+      await mesh.handleSignal("peer-a", { kind: "answer", generation: 1, sdp: "answer-1" });
+      signals.length = 0;
+
+      // disconnected dispara ICE restart após 5.5s
+      pcs[0].connectionState = "disconnected";
+      pcs[0].onconnectionstatechange?.();
+      expect(signals.filter((item) => item.signal.kind === "offer")).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(5_600);
+      expect(signals.some((item) => item.signal.kind === "offer" && item.signal.iceRestart)).toBe(true);
+
+      // Responde ao restart e avança além do cooldown; failed dispara imediatamente
+      const restartGen = signals.find((item) => item.signal.kind === "offer")!.signal.generation;
+      await mesh.handleSignal("peer-a", { kind: "answer", generation: restartGen, sdp: "answer-2" });
+      signals.length = 0;
+      await vi.advanceTimersByTimeAsync(6_500);
+
+      pcs[0].connectionState = "failed";
+      pcs[0].onconnectionstatechange?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(signals.some((item) => item.signal.kind === "offer" && item.signal.iceRestart)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

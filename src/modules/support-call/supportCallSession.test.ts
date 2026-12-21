@@ -473,7 +473,8 @@ describe("SupportCallSession — estado, polling e início", () => {
     expect(h.session.getSnapshot().local).toMatchObject({ participantId: SELF_ID, generation: 1 });
     expect(h.meshes[0].setLocalAudioTrack).toHaveBeenCalledWith(h.audio.media);
     const ready = wireMessages(h.transports[0]).find(({ message }) => message.type === "ready");
-    expect(ready?.message).toEqual({ v: 1, type: "ready", to: "*" });
+    expect(ready?.message).toMatchObject({ v: 1, type: "ready", to: "*" });
+    expect(ready?.message.type === "ready" && typeof ready.message.instanceId).toBe("string");
     expect(ready?.subject).toBe(OUTBOUND);
   });
 
@@ -779,5 +780,122 @@ describe("SupportCallSession — mídia local, lease e cleanup", () => {
     expect(h.session.getSnapshot().phase).toBe("ended");
     expect(h.api.leave).not.toHaveBeenCalled();
     expect(h.api.end).not.toHaveBeenCalled();
+  });
+
+  it("enableCamera e setAudioDevice param a track adquirida se a sessão for suspensa durante o await", async () => {
+    const h = createHarness();
+    await setupJoined(h);
+
+    const lateVideo = makeTrack("video", "late-video");
+    let resolveVideo!: (track: MediaStreamTrack) => void;
+    h.media.acquireVideo.mockImplementationOnce(
+      () => new Promise<MediaStreamTrack>((resolve) => { resolveVideo = resolve; }),
+    );
+    const camPromise = h.session.enableCamera();
+    h.session.suspendLocalParticipation();
+    resolveVideo(lateVideo.media);
+    await camPromise;
+
+    expect(lateVideo.state.stop).toHaveBeenCalledTimes(1);
+    expect(h.session.getSnapshot().media.hasVideoTrack).toBe(false);
+    expect(h.session.getSnapshot().local).toBeNull();
+  });
+
+  it("handlePeerReady com novo instanceId dentro da janela de 1.5s recria o peer; mesmo instanceId ignora", async () => {
+    const h = createHarness();
+    const { mesh, transport } = await setupJoined(h);
+
+    transport.emit(OTHER_ID, { v: 1, type: "ready", to: "*", instanceId: "inst-1" });
+    await settle();
+    expect(mesh.join).toHaveBeenCalledTimes(1);
+    expect(mesh.removePeer).not.toHaveBeenCalled();
+
+    // Mesmo instanceId: tratado como duplicata, não derruba o peer.
+    transport.emit(OTHER_ID, { v: 1, type: "ready", to: "*", instanceId: "inst-1" });
+    await settle();
+    expect(mesh.removePeer).not.toHaveBeenCalled();
+
+    // Novo instanceId (< 1.5s, ex.: handoff rápido): recria o peer imediatamente.
+    transport.emit(OTHER_ID, { v: 1, type: "ready", to: "*", instanceId: "inst-2" });
+    await settle();
+    expect(mesh.removePeer).toHaveBeenCalledWith(OTHER_ID);
+    expect(mesh.join).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshLeaseCredentials reassina o transporte se inboundSubject mudar", async () => {
+    const h = createHarness();
+    const { transport } = await setupJoined(h);
+    const nextInbound = "tenant.c.site.s.agent.a.supportcall.call-1-v2.*.out";
+    const nextJoin = makeJoin({
+      generation: 2,
+      signal: {
+        ...makeJoin().signal,
+        inboundSubject: nextInbound,
+        subscribeSubjects: [nextInbound],
+      },
+    });
+    h.api.join.mockResolvedValueOnce(nextJoin);
+
+    await transport.options.refreshCredentials();
+    expect(transport.subscribe).toHaveBeenCalledWith(nextInbound, expect.any(Function));
+  });
+
+  it("leaveCall e endCall preservam a chamada local em erro não-terminal e liberam em erro terminal", async () => {
+    const h = createHarness();
+    const { mesh } = await setupJoined(h);
+
+    // Erro de rede (não terminal) em leaveCall: mantém sessão ativa
+    h.api.leave.mockRejectedValueOnce(new Error("Falha de rede temporária"));
+    await expect(h.session.leaveCall()).rejects.toThrow("Falha de rede temporária");
+    expect(h.session.getSnapshot().local).not.toBeNull();
+    expect(mesh.close).not.toHaveBeenCalled();
+
+    // Erro not_host (não terminal) em endCall: mantém sessão ativa
+    h.api.end.mockRejectedValueOnce(new SupportCallApiError(403, "not_host", "Somente o anfitrião."));
+    await expect(h.session.endCall()).rejects.toThrow("Somente o anfitrião.");
+    expect(h.session.getSnapshot().local).not.toBeNull();
+    expect(mesh.close).not.toHaveBeenCalled();
+
+    // Erro terminal (call_ended) em leaveCall: libera sessão local
+    h.api.leave.mockRejectedValueOnce(new SupportCallApiError(409, "call_ended", "Chamada encerrada."));
+    await expect(h.session.leaveCall()).rejects.toThrow("Chamada encerrada.");
+    expect(h.session.getSnapshot().local).toBeNull();
+    expect(mesh.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("disableCamera respeita guarda de epoch/disposed se a sessão for liberada em voo", async () => {
+    const h = createHarness();
+    const { mesh } = await setupJoined(h);
+    await h.session.enableCamera();
+    expect(h.session.getSnapshot().media.hasVideoTrack).toBe(true);
+
+    let resolveReplace!: () => void;
+    mesh.setLocalVideoTrack.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveReplace = resolve; }),
+    );
+    const disablePromise = h.session.disableCamera();
+    h.session.suspendLocalParticipation();
+    resolveReplace();
+    await disablePromise;
+
+    expect(h.session.getSnapshot().local).toBeNull();
+    expect(h.session.getSnapshot().media.hasVideoTrack).toBe(false);
+  });
+
+  it("re-publica ready broadcast quando o transporte NATS reconecta", async () => {
+    const h = createHarness();
+    const { transport } = await setupJoined(h);
+
+    const readyBefore = wireMessages(transport).filter(
+      (entry) => entry.message.type === "ready" && entry.message.to === "*",
+    ).length;
+    transport.options.onStateChange?.("reconnecting");
+    transport.options.onStateChange?.("connected");
+    await settle();
+
+    const readyAfter = wireMessages(transport).filter(
+      (entry) => entry.message.type === "ready" && entry.message.to === "*",
+    ).length;
+    expect(readyAfter).toBe(readyBefore + 1);
   });
 });

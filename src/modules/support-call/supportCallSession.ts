@@ -82,6 +82,8 @@ export interface SupportCallSessionState {
   local: SupportCallLocalState | null;
   mesh: SupportCallMeshState | null;
   media: SupportCallMediaState;
+  /** Stream de pré-visualização da câmera local quando ativa. */
+  localVideoStream?: MediaStream | null;
   /** O usuário atual está habilitado a entrar numa chamada ativa que ainda não entrou. */
   canJoin: boolean;
   busy: SupportCallBusy;
@@ -154,6 +156,22 @@ const FATAL_LEASE_CODES: ReadonlySet<string> = new Set([
   "not_allowed",
   "session_not_active",
 ]);
+
+const TERMINAL_LEAVE_END_CODES: ReadonlySet<string> = new Set([
+  "call_ended",
+  "not_participant",
+  "call_not_found",
+  "session_not_active",
+]);
+
+function createLocalPreviewStream(track: MediaStreamTrack | null): MediaStream | null {
+  if (!track || typeof MediaStream === "undefined") return null;
+  try {
+    return new MediaStream([track]);
+  } catch {
+    return null;
+  }
+}
 
 function isLiveTrack(track: MediaStreamTrack | null): track is MediaStreamTrack {
   return track !== null && track.readyState !== "ended";
@@ -242,6 +260,7 @@ export class SupportCallSession {
   private outboundSubject: string | null = null;
   private audioTrack: MediaStreamTrack | null = null;
   private videoTrack: MediaStreamTrack | null = null;
+  private localVideoStream: MediaStream | null = null;
   private audioMuted = false;
   private videoMuted = false;
   private audioDeviceId: string | null = null;
@@ -251,7 +270,9 @@ export class SupportCallSession {
   private error: SupportCallFailure | null = null;
 
   private readonly peerReadyAt = new Map<string, number>();
+  private readonly peerReadyInstance = new Map<string, string>();
   private readonly peerSetup = new Map<string, Promise<void>>();
+  private meshInstanceId: string | null = null;
   private sessionEpoch = 0;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -377,12 +398,17 @@ export class SupportCallSession {
     try {
       const call = await this.api.leave(callId);
       this.setCallFromServer(call);
-    } catch (error) {
-      failure = error;
-      this.error = toFailure(error, "api");
-    } finally {
       this.autoJoinRequested = false;
       this.releaseJoinedSession({ stopMedia: true, emit: false });
+    } catch (error) {
+      failure = error;
+      const errFailure = toFailure(error, "api");
+      this.error = errFailure;
+      if (TERMINAL_LEAVE_END_CODES.has(errFailure.code)) {
+        this.autoJoinRequested = false;
+        this.releaseJoinedSession({ stopMedia: true, emit: false });
+      }
+    } finally {
       this.finishBusy("leave");
     }
     if (failure) throw failure;
@@ -399,12 +425,17 @@ export class SupportCallSession {
     try {
       const call = await this.api.end(callId);
       this.setCallFromServer(call);
-    } catch (error) {
-      failure = error;
-      this.error = toFailure(error, "api");
-    } finally {
       this.autoJoinRequested = false;
       this.releaseJoinedSession({ stopMedia: true, emit: false });
+    } catch (error) {
+      failure = error;
+      const errFailure = toFailure(error, "api");
+      this.error = errFailure;
+      if (TERMINAL_LEAVE_END_CODES.has(errFailure.code)) {
+        this.autoJoinRequested = false;
+        this.releaseJoinedSession({ stopMedia: true, emit: false });
+      }
+    } finally {
       this.finishBusy("end");
     }
     if (failure) throw failure;
@@ -525,23 +556,31 @@ export class SupportCallSession {
     if (!this.joinedCallId || !this.mesh) {
       throw new SupportCallSessionError("not_joined", "Entre na chamada antes de ligar a câmera.");
     }
+    const epoch = this.sessionEpoch;
     this.error = null;
     this.setBusy("video");
     let acquired: MediaStreamTrack | null = null;
     try {
       acquired = await this.media.acquireVideo(this.videoDeviceId);
+      if (this.disposed || epoch !== this.sessionEpoch || !this.mesh) {
+        stopTrack(acquired);
+        return;
+      }
       acquired.enabled = !this.videoMuted;
       await this.mesh.setLocalVideoTrack(acquired);
-      if (this.disposed) {
+      if (this.disposed || epoch !== this.sessionEpoch) {
         stopTrack(acquired);
         return;
       }
       this.videoTrack = acquired;
+      this.localVideoStream = createLocalPreviewStream(acquired);
       this.emit();
     } catch (error) {
       stopTrack(acquired);
-      this.error = toFailure(error, "media");
-      this.emit();
+      if (!this.disposed && epoch === this.sessionEpoch) {
+        this.error = toFailure(error, "media");
+        this.emit();
+      }
       throw error;
     } finally {
       this.finishBusy("video");
@@ -553,16 +592,24 @@ export class SupportCallSession {
     this.assertOpen();
     const track = this.videoTrack;
     if (!track) return;
+    const epoch = this.sessionEpoch;
     this.error = null;
     this.setBusy("video");
     try {
       if (this.mesh) await this.mesh.setLocalVideoTrack(null);
+      if (this.disposed || epoch !== this.sessionEpoch) {
+        stopTrack(track);
+        return;
+      }
       this.videoTrack = null;
+      this.localVideoStream = null;
       stopTrack(track);
       this.emit();
     } catch (error) {
-      this.error = toFailure(error, "media");
-      this.emit();
+      if (!this.disposed && epoch === this.sessionEpoch) {
+        this.error = toFailure(error, "media");
+        this.emit();
+      }
       throw error;
     } finally {
       this.finishBusy("video");
@@ -574,21 +621,32 @@ export class SupportCallSession {
     this.assertOpen();
     this.audioDeviceId = deviceId;
     if (!isLiveTrack(this.audioTrack)) return;
+    const epoch = this.sessionEpoch;
     this.error = null;
     this.setBusy("audio");
     let acquired: MediaStreamTrack | null = null;
     try {
       acquired = await this.media.acquireAudio(deviceId);
+      if (this.disposed || epoch !== this.sessionEpoch) {
+        stopTrack(acquired);
+        return;
+      }
       acquired.enabled = !this.audioMuted;
       if (this.mesh) await this.mesh.setLocalAudioTrack(acquired);
+      if (this.disposed || epoch !== this.sessionEpoch) {
+        stopTrack(acquired);
+        return;
+      }
       const previous = this.audioTrack;
       this.audioTrack = acquired;
       stopTrack(previous);
       this.emit();
     } catch (error) {
       stopTrack(acquired);
-      this.error = toFailure(error, "media");
-      this.emit();
+      if (!this.disposed && epoch === this.sessionEpoch) {
+        this.error = toFailure(error, "media");
+        this.emit();
+      }
       throw error;
     } finally {
       this.finishBusy("audio");
@@ -599,21 +657,33 @@ export class SupportCallSession {
     this.assertOpen();
     this.videoDeviceId = deviceId;
     if (!isLiveTrack(this.videoTrack)) return;
+    const epoch = this.sessionEpoch;
     this.error = null;
     this.setBusy("video");
     let acquired: MediaStreamTrack | null = null;
     try {
       acquired = await this.media.acquireVideo(deviceId);
+      if (this.disposed || epoch !== this.sessionEpoch) {
+        stopTrack(acquired);
+        return;
+      }
       acquired.enabled = !this.videoMuted;
       if (this.mesh) await this.mesh.setLocalVideoTrack(acquired);
+      if (this.disposed || epoch !== this.sessionEpoch) {
+        stopTrack(acquired);
+        return;
+      }
       const previous = this.videoTrack;
       this.videoTrack = acquired;
+      this.localVideoStream = createLocalPreviewStream(acquired);
       stopTrack(previous);
       this.emit();
     } catch (error) {
       stopTrack(acquired);
-      this.error = toFailure(error, "media");
-      this.emit();
+      if (!this.disposed && epoch === this.sessionEpoch) {
+        this.error = toFailure(error, "media");
+        this.emit();
+      }
       throw error;
     } finally {
       this.finishBusy("video");
@@ -753,6 +823,7 @@ export class SupportCallSession {
         audioDeviceId: this.audioDeviceId,
         videoDeviceId: this.videoDeviceId,
       },
+      localVideoStream: isLiveTrack(this.videoTrack) ? this.localVideoStream : null,
       canJoin,
       busy: this.busy,
       error: this.error,
@@ -879,6 +950,7 @@ export class SupportCallSession {
   }
 
   private async performJoin(callId: string): Promise<void> {
+    const epoch = this.sessionEpoch;
     this.error = null;
     this.busy = "join";
     this.emit();
@@ -887,13 +959,19 @@ export class SupportCallSession {
     // geração antiga não pode derrubar a sessão que está sendo retomada.
     const wasJoined = this.joinedCallId !== null;
     this.stopHeartbeat();
+    let activating = false;
     try {
-      await this.ensureAudioTrack();
+      await this.ensureAudioTrack(epoch);
+      if (this.disposed || epoch !== this.sessionEpoch) return;
       const join = await this.runJoinExclusive(() => this.api.join(callId));
-      if (this.disposed) return;
+      if (this.disposed || epoch !== this.sessionEpoch) return;
+      activating = true;
       await this.activateJoinedSession(join);
       this.autoJoinRequested = false;
     } catch (error) {
+      if (!activating && (this.disposed || epoch !== this.sessionEpoch)) {
+        return;
+      }
       this.autoJoinRequested = false;
       this.error = toFailure(error, "api");
       if (!this.joinedCallId) {
@@ -902,7 +980,7 @@ export class SupportCallSession {
       }
       throw error;
     } finally {
-      if (wasJoined && this.joinedCallId !== null && !this.heartbeatTimer) {
+      if (!this.disposed && wasJoined && this.joinedCallId !== null && !this.heartbeatTimer) {
         this.startHeartbeat(this.sessionEpoch);
       }
       if (this.busy === "join") this.busy = null;
@@ -910,14 +988,14 @@ export class SupportCallSession {
     }
   }
 
-  private async ensureAudioTrack(): Promise<MediaStreamTrack> {
+  private async ensureAudioTrack(expectedEpoch?: number): Promise<MediaStreamTrack> {
     if (isLiveTrack(this.audioTrack)) {
       this.audioTrack.enabled = !this.audioMuted;
       return this.audioTrack;
     }
     if (this.audioTrack) stopTrack(this.audioTrack);
     const track = await this.media.acquireAudio(this.audioDeviceId);
-    if (this.disposed) {
+    if (this.disposed || (expectedEpoch !== undefined && expectedEpoch !== this.sessionEpoch)) {
       stopTrack(track);
       throw new SupportCallSessionError("disposed", "A sessão de chamada foi encerrada.");
     }
@@ -949,7 +1027,12 @@ export class SupportCallSession {
     this.inboundSubject = join.signal.inboundSubject;
     this.outboundSubject = join.signal.outboundSubject;
     this.transportState = "connecting";
+    this.meshInstanceId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${join.generation}-${epoch}-${Math.random().toString(36).slice(2, 10)}`;
     this.peerReadyAt.clear();
+    this.peerReadyInstance.clear();
     this.peerSetup.clear();
     this.meshState = null;
     this.emit();
@@ -981,14 +1064,33 @@ export class SupportCallSession {
         throw new SupportCallSessionError("signaling_unavailable", "O join não trouxe os subjects de sinalização.");
       }
 
+      let initialReadyPublished = false;
       const transport = this.createTransport({
         url: this.natsUrl,
         initialCredentials: join.signal,
         refreshCredentials: () => this.refreshLeaseCredentials(epoch),
         onStateChange: (state) => {
           if (epoch !== this.sessionEpoch || this.disposed) return;
+          const previous = this.transportState;
           this.transportState = state;
           this.emit();
+          if (
+            initialReadyPublished &&
+            state === "connected" &&
+            previous !== "connected" &&
+            this.joinedCallId &&
+            this.mesh
+          ) {
+            void this.publishWire(
+              {
+                v: SUPPORT_CALL_WIRE_VERSION,
+                type: "ready",
+                to: "*",
+                ...(this.meshInstanceId ? { instanceId: this.meshInstanceId } : {}),
+              },
+              epoch,
+            );
+          }
         },
       });
       this.transport = transport;
@@ -1011,7 +1113,16 @@ export class SupportCallSession {
       this.meshState = mesh.getState();
       await this.syncMeshRoster(epoch);
       if (epoch !== this.sessionEpoch || this.disposed) return;
-      await this.publishWire({ v: SUPPORT_CALL_WIRE_VERSION, type: "ready", to: "*" }, epoch);
+      await this.publishWire(
+        {
+          v: SUPPORT_CALL_WIRE_VERSION,
+          type: "ready",
+          to: "*",
+          ...(this.meshInstanceId ? { instanceId: this.meshInstanceId } : {}),
+        },
+        epoch,
+      );
+      initialReadyPublished = true;
       this.startHeartbeat(epoch);
       this.polling = true;
       this.ensurePollTimer();
@@ -1036,6 +1147,7 @@ export class SupportCallSession {
       if (this.disposed || epoch !== this.sessionEpoch) {
         throw new SupportCallSessionError("disposed", "A sessão de chamada foi encerrada.");
       }
+      const previousInbound = this.inboundSubject;
       this.leaseGeneration = join.generation;
       this.leaseExpiresAt = join.leaseExpiresAt;
       this.leaseExpiresAtMs = Date.parse(join.leaseExpiresAt);
@@ -1043,6 +1155,15 @@ export class SupportCallSession {
       this.call = join.call;
       this.inboundSubject = join.signal.inboundSubject;
       this.outboundSubject = join.signal.outboundSubject;
+      if (this.transport && this.inboundSubject && this.inboundSubject !== previousInbound) {
+        await this.transport.subscribe(this.inboundSubject, (message) => {
+          if (epoch !== this.sessionEpoch || this.disposed) return;
+          this.enqueueIncomingMessage(message, epoch);
+        });
+        if (this.disposed || epoch !== this.sessionEpoch) {
+          throw new SupportCallSessionError("disposed", "A sessão de chamada foi encerrada.");
+        }
+      }
       this.emit();
       void this.syncMeshRosterIfJoined().catch((error: unknown) => {
         if (epoch === this.sessionEpoch && !this.disposed) {
@@ -1153,7 +1274,7 @@ export class SupportCallSession {
     if (!sender || sender.status !== "Active") return;
 
     if (wire.type === "ready") {
-      await this.handlePeerReady(sender, wire.to === "*", epoch);
+      await this.handlePeerReady(sender, wire.to === "*", epoch, wire.instanceId);
       return;
     }
 
@@ -1175,22 +1296,48 @@ export class SupportCallSession {
     await this.mesh.handleSignal(sender.id, signal);
   }
 
-  private async handlePeerReady(sender: SupportCallParticipantDto, broadcast: boolean, epoch: number): Promise<void> {
+  private async handlePeerReady(
+    sender: SupportCallParticipantDto,
+    broadcast: boolean,
+    epoch: number,
+    instanceId?: string,
+  ): Promise<void> {
     if (epoch !== this.sessionEpoch || !this.mesh || this.disposed) return;
     const key = normalizeId(sender.id);
     const now = Date.now();
-    const previous = this.peerReadyAt.get(key);
-    const duplicate = previous !== undefined && now - previous < this.readyDuplicateWindowMs;
+    const previousAt = this.peerReadyAt.get(key);
+    const previousInstance = this.peerReadyInstance.get(key);
+    const isNewInstance =
+      instanceId !== undefined &&
+      previousInstance !== undefined &&
+      instanceId !== previousInstance;
+    const duplicate =
+      !isNewInstance &&
+      previousAt !== undefined &&
+      (instanceId !== undefined && previousInstance === instanceId
+        ? true
+        : now - previousAt < this.readyDuplicateWindowMs);
     this.peerReadyAt.set(key, now);
+    if (instanceId !== undefined) {
+      this.peerReadyInstance.set(key, instanceId);
+    }
 
     if (broadcast) {
-      await this.publishWire({ v: SUPPORT_CALL_WIRE_VERSION, type: "ready", to: sender.id }, epoch);
+      await this.publishWire(
+        {
+          v: SUPPORT_CALL_WIRE_VERSION,
+          type: "ready",
+          to: sender.id,
+          ...(this.meshInstanceId ? { instanceId: this.meshInstanceId } : {}),
+        },
+        epoch,
+      );
       if (epoch !== this.sessionEpoch || !this.mesh || this.disposed) return;
     }
 
-    if (!duplicate && previous !== undefined && this.hasMeshPeer(sender.id)) {
-      // Um novo anúncio depois da janela de duplicação indica que a outra ponta
-      // recriou a mídia (rejoin/refresh de credencial). Refaz só este par.
+    if (!duplicate && previousAt !== undefined && this.hasMeshPeer(sender.id)) {
+      // Um novo anúncio com instância diferente ou depois da janela de duplicação
+      // indica que a outra ponta recriou a mídia (rejoin/handoff/refresh). Refaz só este par.
       this.mesh.removePeer(sender.id);
     }
 
@@ -1261,7 +1408,9 @@ export class SupportCallSession {
     for (const peer of meshStateNow.peers) {
       if (!activeKeys.has(normalizeId(peer.peerId))) {
         this.mesh.removePeer(peer.peerId);
-        this.peerReadyAt.delete(normalizeId(peer.peerId));
+        const peerKey = normalizeId(peer.peerId);
+        this.peerReadyAt.delete(peerKey);
+        this.peerReadyInstance.delete(peerKey);
       }
     }
 
@@ -1286,6 +1435,7 @@ export class SupportCallSession {
     stopTrack(this.videoTrack);
     this.audioTrack = null;
     this.videoTrack = null;
+    this.localVideoStream = null;
   }
 
   /** incrementa a época antes de fechar: callbacks atrasados da malha/rede antiga são ignorados. */
@@ -1324,7 +1474,9 @@ export class SupportCallSession {
     this.inboundSubject = null;
     this.outboundSubject = null;
     this.transportState = "disconnected";
+    this.meshInstanceId = null;
     this.peerReadyAt.clear();
+    this.peerReadyInstance.clear();
     this.peerSetup.clear();
     if (options.stopMedia) this.releaseMediaTracks();
 

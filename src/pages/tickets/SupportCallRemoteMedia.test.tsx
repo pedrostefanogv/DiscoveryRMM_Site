@@ -247,9 +247,15 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     expect(toggle.textContent).toContain("1");
     expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
 
-    fireEvent.click(toggle);
-    expect(screen.getByTestId("support-call-video-toggle")).toBe(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    // Track adicionada via addtrack também escuta mute/unmute/ended.
+    act(() => track.setMuted(true));
+    await waitFor(() => expect(screen.queryByTestId("support-call-video-toggle")).toBeNull());
+    act(() => track.setMuted(false));
+    const toggleAfterUnmute = await screen.findByTestId("support-call-video-toggle");
+
+    fireEvent.click(toggleAfterUnmute);
+    expect(screen.getByTestId("support-call-video-toggle")).toBe(toggleAfterUnmute);
+    expect(toggleAfterUnmute.getAttribute("aria-expanded")).toBe("true");
     const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
     expect(document.activeElement).toBe(overlay);
     const videos = overlay.querySelectorAll("video");
@@ -364,5 +370,55 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     expect(secondVideo.srcObject).toBe(media.stream);
     unmount();
     expect(secondVideo.srcObject).toBeNull();
+  });
+
+  it("usa sr-only nos sinks de áudio e tenta play novamente em AbortError", async () => {
+    const media = makeStream({ audio: true });
+    const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
+    playSpy
+      .mockRejectedValueOnce(new DOMException("Interrompido", "AbortError"))
+      .mockResolvedValueOnce(undefined);
+
+    const { container } = render(
+      <SupportCallRemoteMedia state={makeState()} streams={[entry(PEER_A, media.stream)]} />,
+    );
+    const audio = container.querySelector("audio")!;
+    expect(audio.className).toContain("sr-only");
+    expect(audio.className).not.toContain("hidden");
+
+    await waitFor(() => expect(playSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("renderiza self-preview espelhado ('Você') e alterna expansão do overlay de vídeo", () => {
+    const localMedia = makeStream({ video: true });
+    const remoteMedia = makeStream({ audio: true, video: true });
+    const state = makeState({
+      media: {
+        audioMuted: false,
+        videoMuted: false,
+        hasAudioTrack: true,
+        hasVideoTrack: true,
+        audioDeviceId: null,
+        videoDeviceId: null,
+      },
+      localVideoStream: localMedia.stream as unknown as MediaStream,
+    });
+    render(<SupportCallVideoOverlay state={state} streams={[entry(PEER_A, remoteMedia.stream)]} />);
+
+    const toggle = screen.getByTestId("support-call-video-toggle");
+    expect(toggle.textContent).toContain("2");
+    expect(toggle.className).toContain("bg-primary/15");
+
+    fireEvent.click(toggle);
+    const overlay = screen.getByTestId("support-call-video-overlay");
+    expect(overlay.dataset.expanded).toBe("false");
+    expect(within(overlay).getByText("Você")).toBeTruthy();
+    const selfVideo = within(overlay).getByLabelText("Vídeo de Você");
+    expect(selfVideo.className).toContain("scale-x-[-1]");
+
+    fireEvent.click(screen.getByTestId("support-call-video-expand"));
+    expect(overlay.dataset.expanded).toBe("true");
+    expect(overlay.className).toContain("w-[min(36rem,calc(100%-1rem))]");
   });
 });

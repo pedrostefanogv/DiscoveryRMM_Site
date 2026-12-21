@@ -2,7 +2,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { SupportChatParticipant } from "@/api/support-chat";
 import type { SupportCallDto, SupportCallParticipantDto } from "@/api/support-calls";
 import { Button, Icon } from "@/components/ui";
-import type { SupportCallSessionState } from "@/modules/support-call";
+import {
+  listSupportCallMediaDevices,
+  type SupportCallMediaDevice,
+  type SupportCallSessionState,
+} from "@/modules/support-call";
 import { SupportHeaderPopover } from "./SupportHeaderPopover";
 import { describeSupportCallIndicator } from "./SupportCallIndicator";
 
@@ -59,6 +63,18 @@ const BAR_CLASS =
   "flex min-h-12 min-w-0 items-center gap-2 rounded-xl border px-2 py-1";
 const ICON_BUTTON_CLASS =
   "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-40";
+const HANGUP_BUTTON_CLASS =
+  "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-danger/30 bg-danger/15 text-danger transition-colors hover:bg-danger/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/60 disabled:cursor-not-allowed disabled:opacity-40";
+
+function formatCallDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  const mm = String(minutes).padStart(2, "0");
+  const ss = String(seconds).padStart(2, "0");
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
 
 function participantName(participant: SupportCallParticipantDto): string {
   return participant.displayName?.trim() || PARTICIPANT_ROLE_LABEL[participant.role] || "Participante";
@@ -108,6 +124,19 @@ function CameraGlyph({ off }: { off: boolean }) {
       <rect x="1.8" y="4.2" width="8.2" height="7.6" rx="1.6" stroke="currentColor" strokeWidth="1.5" />
       <path d="M10 7.2l4-2.2v6l-4-2.2z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
       {off && <path d="M2 2l12 12" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />}
+    </svg>
+  );
+}
+
+function HangupGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" aria-hidden="true">
+      <path
+        d="M2.2 10.2c1.6-1.4 3.6-2.1 5.8-2.1s4.2.7 5.8 2.1c.3.3.3.8 0 1.1l-1.1 1.1c-.3.3-.8.3-1.1 0l-1.3-1.1c-.2-.2-.4-.3-.7-.3H6.4c-.3 0-.5.1-.7.3l-1.3 1.1c-.3.3-.8.3-1.1 0l-1.1-1.1c-.3-.3-.3-.8 0-1.1z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -225,6 +254,9 @@ export interface SupportCallControlsViewProps {
   onInviteGuest: (userId: string) => void;
   onToggleMicrophone: () => void;
   onToggleCamera: () => void;
+  onReconnect?: () => void;
+  onSelectAudioDevice?: (deviceId: string | null) => void;
+  onSelectVideoDevice?: (deviceId: string | null) => void;
   /** Só será ligado quando o backend passar a oferecer recusa pelo console. */
   onDeclineInvite?: (callId: string) => void;
 }
@@ -244,6 +276,9 @@ export function SupportCallControlsView({
   onInviteGuest,
   onToggleMicrophone,
   onToggleCamera,
+  onReconnect,
+  onSelectAudioDevice,
+  onSelectVideoDevice,
   onDeclineInvite,
 }: SupportCallControlsViewProps) {
   const call = state.call;
@@ -285,6 +320,8 @@ export function SupportCallControlsView({
   const [detailsOpenForKey, setDetailsOpenForKey] = useState<string | null>(null);
   const [inviteUserId, setInviteUserId] = useState("");
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [mediaDevices, setMediaDevices] = useState<SupportCallMediaDevice[]>([]);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const detailsOpen = detailsOpenForKey === detailsHostKey;
   const detailsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const detailsPanelId = `support-call-details-${useId().replace(/:/g, "")}`;
@@ -294,6 +331,39 @@ export function SupportCallControlsView({
     setInviteUserId("");
     setConfirmEnd(false);
   }, [detailsHostKey]);
+
+  const callStartIso = call?.startedAt ?? call?.acceptedAt ?? call?.createdAt ?? null;
+  const isJoinedActive = state.phase === "active" && local !== null;
+  useEffect(() => {
+    if (!isJoinedActive) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const parsed = callStartIso ? Date.parse(callStartIso) : Number.NaN;
+    const baseMs = Number.isFinite(parsed) ? parsed : Date.now();
+    const sync = () => {
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - baseMs) / 1000)));
+    };
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    return () => window.clearInterval(timer);
+  }, [isJoinedActive, callStartIso, call?.id]);
+
+  const canSelectDevices = Boolean(local && (onSelectAudioDevice || onSelectVideoDevice));
+  useEffect(() => {
+    if (!detailsOpen || !canSelectDevices) return;
+    let cancelled = false;
+    void listSupportCallMediaDevices()
+      .then((devices) => {
+        if (!cancelled) setMediaDevices(devices);
+      })
+      .catch(() => {
+        if (!cancelled) setMediaDevices([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detailsOpen, canSelectDevices]);
 
   const visibleCallParticipants = useMemo(
     () =>
@@ -432,19 +502,90 @@ export function SupportCallControlsView({
     </div>
   ) : null;
 
+  const audioDevices = useMemo(
+    () => mediaDevices.filter((device) => device.kind === "audioinput"),
+    [mediaDevices],
+  );
+  const videoDevices = useMemo(
+    () => mediaDevices.filter((device) => device.kind === "videoinput"),
+    [mediaDevices],
+  );
+
+  const devicesPanel =
+    canSelectDevices && (audioDevices.length > 0 || videoDevices.length > 0) ? (
+      <div className="space-y-2 rounded-lg border border-border bg-surface-light/60 p-2.5">
+        <p className="text-[11px] font-medium text-foreground">Dispositivos</p>
+        {onSelectAudioDevice && audioDevices.length > 0 && (
+          <label className="flex flex-col gap-1 text-[11px] text-muted">
+            Microfone
+            <select
+              aria-label="Selecionar microfone"
+              value={state.media.audioDeviceId ?? ""}
+              onChange={(event) => onSelectAudioDevice(event.target.value || null)}
+              disabled={busy}
+              className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            >
+              <option value="">Padrão do sistema</option>
+              {audioDevices.map((device, index) => (
+                <option key={device.deviceId || `mic-${index}`} value={device.deviceId}>
+                  {device.label || `Microfone ${index + 1}`}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {onSelectVideoDevice && videoDevices.length > 0 && (
+          <label className="flex flex-col gap-1 text-[11px] text-muted">
+            Câmera
+            <select
+              aria-label="Selecionar câmera"
+              value={state.media.videoDeviceId ?? ""}
+              onChange={(event) => onSelectVideoDevice(event.target.value || null)}
+              disabled={busy}
+              className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            >
+              <option value="">Padrão do sistema</option>
+              {videoDevices.map((device, index) => (
+                <option key={device.deviceId || `cam-${index}`} value={device.deviceId}>
+                  {device.label || `Câmera ${index + 1}`}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+    ) : null;
+
   const activeActions = state.phase === "active" ? (
     <div className="space-y-2">
-      {canEnd && !confirmEnd && (
-        <Button
-          size="sm"
-          variant="danger"
-          onClick={() => setConfirmEnd(true)}
-          disabled={busy}
-          className="!min-h-8 !min-w-0 px-2.5 py-1 text-xs"
-        >
-          Encerrar chamada
-        </Button>
-      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {canEnd && !confirmEnd && (
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => setConfirmEnd(true)}
+            disabled={busy}
+            className="!min-h-8 !min-w-0 px-2.5 py-1 text-xs"
+          >
+            Encerrar chamada
+          </Button>
+        )}
+        {local && (
+          <Button
+            size="sm"
+            variant={isHost ? "ghost" : "danger"}
+            onClick={() => {
+              setDetailsOpenForKey(null);
+              onLeaveCall();
+            }}
+            disabled={busy}
+            loading={state.busy === "leave"}
+            className="!min-h-8 !min-w-0 px-2.5 py-1 text-xs"
+          >
+            Sair da chamada
+          </Button>
+        )}
+      </div>
       {canEnd && confirmEnd && (
         <div
           role="group"
@@ -478,18 +619,6 @@ export function SupportCallControlsView({
             </Button>
           </span>
         </div>
-      )}
-      {!isHost && local && (
-        <Button
-          size="sm"
-          variant="danger"
-          onClick={onLeaveCall}
-          disabled={busy}
-          loading={state.busy === "leave"}
-          className="!min-h-8 !min-w-0 px-2.5 py-1 text-xs"
-        >
-          Sair da chamada
-        </Button>
       )}
       {!local && currentInvite && onDeclineInvite && (
         <Button
@@ -544,6 +673,7 @@ export function SupportCallControlsView({
         </button>
       </div>
       {participantsList || <p className="text-[11px] text-muted">Nenhum participante ativo na chamada.</p>}
+      {state.phase === "active" ? devicesPanel : null}
       {state.phase === "active" ? invitePanel : null}
       {state.phase === "active" ? activeActions : ringingActions}
     </div>
@@ -582,13 +712,28 @@ export function SupportCallControlsView({
   const ringingBar =
     state.phase === "ringing" ? (
       <div data-testid="support-call-bar" className={`${BAR_CLASS} border-primary/35 bg-primary/5`}>
-        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+        <span className="inline-flex h-8 w-8 shrink-0 animate-pulse items-center justify-center rounded-full bg-primary/15 text-primary">
           <Icon name="videocam" className="h-4 w-4" aria-hidden />
         </span>
         <p className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
           Chamando a pessoa atendida…
         </p>
-        {detailsTrigger}
+        <div className="flex shrink-0 items-center gap-1">
+          {isOwner && canManage && (
+            <button
+              type="button"
+              data-testid="support-call-cancel"
+              onClick={onEndCall}
+              disabled={busy}
+              aria-label="Cancelar chamada"
+              title="Cancelar chamada"
+              className={HANGUP_BUTTON_CLASS}
+            >
+              <HangupGlyph />
+            </button>
+          )}
+          {detailsTrigger}
+        </div>
       </div>
     ) : null;
 
@@ -597,26 +742,53 @@ export function SupportCallControlsView({
     const indicator = describeSupportCallIndicator(state);
     if (local) {
       const audioLabel = state.media.audioMuted ? "Ativar microfone" : "Silenciar microfone";
+      const cameraOn = state.media.hasVideoTrack && !state.media.videoMuted;
       const cameraLabel = state.media.hasVideoTrack
         ? state.media.videoMuted
           ? "Retomar câmera"
           : "Desligar câmera"
         : "Ligar câmera";
+      const needsReconnect =
+        (state.connection === "failed" || state.connection === "degraded") && Boolean(onReconnect);
       activeBar = (
         <div data-testid="support-call-bar" className={`${BAR_CLASS} border-border bg-surface-light/50`}>
           <Icon name="videocam" className="h-4 w-4 shrink-0 text-primary" aria-hidden />
           <p className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={indicator?.description}>
             Chamada · {indicator?.label ?? "Ativa"}
           </p>
-          <div className="flex shrink-0 items-center gap-0.5">
+          <span
+            aria-live="off"
+            data-testid="support-call-duration"
+            className="shrink-0 font-mono text-[11px] tabular-nums text-muted"
+          >
+            {formatCallDuration(elapsedSeconds)}
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            {needsReconnect && onReconnect && (
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="support-call-reconnect"
+                onClick={onReconnect}
+                disabled={busy}
+                className="!min-h-8 !min-w-0 px-2.5 py-1 text-xs"
+              >
+                Reconectar
+              </Button>
+            )}
             <button
               type="button"
               data-testid="support-call-mute"
               onClick={onToggleMicrophone}
               disabled={busy || !state.media.hasAudioTrack}
+              aria-pressed={state.media.audioMuted}
               aria-label={audioLabel}
               title={!state.media.hasAudioTrack ? "Microfone indisponível" : audioLabel}
-              className={ICON_BUTTON_CLASS}
+              className={
+                state.media.audioMuted
+                  ? `${ICON_BUTTON_CLASS} border border-danger/30 bg-danger/15 !text-danger hover:bg-danger/25`
+                  : ICON_BUTTON_CLASS
+              }
             >
               <MicrophoneGlyph muted={state.media.audioMuted} />
             </button>
@@ -625,11 +797,34 @@ export function SupportCallControlsView({
               data-testid="support-call-camera"
               onClick={onToggleCamera}
               disabled={busy}
+              aria-pressed={cameraOn}
               aria-label={cameraLabel}
               title={cameraLabel}
-              className={ICON_BUTTON_CLASS}
+              className={
+                cameraOn
+                  ? `${ICON_BUTTON_CLASS} border border-primary/30 bg-primary/15 !text-primary hover:bg-primary/25`
+                  : ICON_BUTTON_CLASS
+              }
             >
-              <CameraGlyph off={!state.media.hasVideoTrack || state.media.videoMuted} />
+              <CameraGlyph off={!cameraOn} />
+            </button>
+            <button
+              type="button"
+              data-testid="support-call-hangup"
+              onClick={() => {
+                if (isHost) {
+                  setConfirmEnd(true);
+                  setDetailsOpenForKey(detailsHostKey);
+                } else {
+                  onLeaveCall();
+                }
+              }}
+              disabled={busy}
+              aria-label={isHost ? "Encerrar ou sair da chamada" : "Sair da chamada"}
+              title={isHost ? "Encerrar ou sair da chamada" : "Sair da chamada"}
+              className={HANGUP_BUTTON_CLASS}
+            >
+              <HangupGlyph />
             </button>
             {detailsTrigger}
           </div>

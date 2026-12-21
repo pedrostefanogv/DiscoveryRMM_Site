@@ -33,7 +33,10 @@ import {
   useSupportCallController,
   useSupportCallPendingInvites,
 } from "@/hooks/useSupportCallController";
-import { useSupportCallHandoffAnnouncer } from "@/hooks/useSupportCallHandoff";
+import {
+  useSupportCallHandoffAnnouncer,
+  useSupportCallHandoffOffers,
+} from "@/hooks/useSupportCallHandoff";
 import type { SupportCallHandoffAvailability } from "@/modules/support-call/supportCallHandoff";
 import { useTicketMacros } from "@/hooks/useSupportProductivity";
 import type { SupportChatClient } from "@/hooks/supportChatClient";
@@ -55,6 +58,7 @@ import { SupportChatTeamMenu } from "./SupportChatTeamMenu";
 import {
   SupportCallControlsView,
   SupportCallHeaderAction,
+  SupportCallPendingInvitesList,
   supportCallErrorPresentation,
   type SupportCallViewError,
 } from "./SupportCallControls";
@@ -239,8 +243,14 @@ export default function SupportChatPanel({
   >([]);
   const pendingUploadsRef = useRef(pendingUploads);
   pendingUploadsRef.current = pendingUploads;
+  const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
   useEffect(() => {
+    const controllers = uploadControllersRef.current;
     return () => {
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
       for (const item of pendingUploadsRef.current) {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
       }
@@ -253,10 +263,15 @@ export default function SupportChatPanel({
   // unmount (antes, abrir outra imagem ou fechar a janela com o lightbox aberto
   // deixava o blob vivo).
   const lightboxUrlRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
+  const [isNearBottom, setIsNearBottom] = useState(true);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const dragDepthRef = useRef(0);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
   const [typingAuthor, setTypingAuthor] = useState<string | null>(null);
@@ -282,7 +297,13 @@ export default function SupportChatPanel({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setActionsMenuOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setActionsMenuOpen(false);
+        actionsMenuRef.current
+          ?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')
+          ?.focus();
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -397,6 +418,8 @@ export default function SupportChatPanel({
   }, [waitingDecision]);
 
   const sessionId = session?.id;
+  const activeSessionIdRef = useRef(sessionId);
+  activeSessionIdRef.current = sessionId;
   // A consulta da sessão corrente devolve null quando a conversa termina, mas a
   // última sessão visível ainda diz "Active". Normalizar aqui é o que desabilita
   // o compositor e esconde o "Encerrar" numa conversa já encerrada — antes o
@@ -509,6 +532,12 @@ export default function SupportChatPanel({
       setHandedOffCallId(activeCallId);
     },
   });
+  // Quando a chamada foi cedida para a janela remota, escuta o anúncio dela
+  // para coordenar o release imediato ao clicar em "Retomar no chat".
+  const remoteCallOffers = useSupportCallHandoffOffers({
+    agentId: handoffAgentId,
+    enabled: Boolean(handedOffCallId),
+  });
   useEffect(() => {
     if (!handedOffCallId) return;
     const snapshot = callController.state;
@@ -572,6 +601,7 @@ export default function SupportChatPanel({
     setTypingAuthor(null);
     setHasUnreadBelow(false);
     isNearBottomRef.current = true;
+    setIsNearBottom(true);
     return () => {
       if (typingTimerRef.current !== null) {
         window.clearTimeout(typingTimerRef.current);
@@ -621,11 +651,15 @@ export default function SupportChatPanel({
 
   // Unmount (janela do chat fechada): revoga o blob do lightbox que ainda
   // estiver aberto.
-  useEffect(() => () => {
-    if (lightboxUrlRef.current) {
-      URL.revokeObjectURL(lightboxUrlRef.current);
-      lightboxUrlRef.current = null;
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (lightboxUrlRef.current) {
+        URL.revokeObjectURL(lightboxUrlRef.current);
+        lightboxUrlRef.current = null;
+      }
+    };
   }, []);
 
   const disabledReason = client.startBlockedReason ?? null;
@@ -725,6 +759,18 @@ export default function SupportChatPanel({
 
   function handleCallEnd() {
     runCallAction((session) => session.endCall());
+  }
+
+  function handleCallReconnect() {
+    runCallAction((session) => session.reconnect());
+  }
+
+  function handleSelectCallAudioDevice(deviceId: string | null) {
+    runCallAction((session) => session.setAudioDevice(deviceId));
+  }
+
+  function handleSelectCallVideoDevice(deviceId: string | null) {
+    runCallAction((session) => session.setVideoDevice(deviceId));
   }
 
   function handleInviteCallGuest(userId: string) {
@@ -910,46 +956,71 @@ export default function SupportChatPanel({
   }
 
   async function handleFiles(files: FileList | null) {
-    if (!files || !files.length || !sessionId) return;
+    const targetSessionId = sessionId;
+    if (!files || !files.length || !targetSessionId) return;
 
     for (const file of Array.from(files)) {
-      const key = file.name + ":" + file.size + ":" + Date.now();
+      const key = file.name + ":" + file.size + ":" + Date.now() + ":" + Math.random().toString(36).slice(2, 7);
       const previewUrl = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
+      const controller = new AbortController();
+      uploadControllersRef.current.set(key, controller);
       setPendingUploads((prev) => [...prev, { key, fileName: file.name, previewUrl }]);
 
+      const isCancelledOrStale = () =>
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        activeSessionIdRef.current !== targetSessionId;
+
       try {
-        const prepared = await client.prepareUpload(sessionId, {
+        const prepared = await client.prepareUpload(targetSessionId, {
           fileName: file.name,
           contentType: file.type || "application/octet-stream",
           sizeBytes: file.size,
         });
+        if (isCancelledOrStale()) continue;
 
         const upload = await fetch(prepared.uploadUrl, {
           method: prepared.httpMethod || "PUT",
           headers: { "Content-Type": file.type || "application/octet-stream" },
           body: file,
+          signal: controller.signal,
         });
+        if (isCancelledOrStale()) continue;
         if (!upload.ok) throw new Error("upload HTTP " + upload.status);
 
-        const attachment = await client.completeUpload(sessionId, {
+        const attachment = await client.completeUpload(targetSessionId, {
           attachmentId: prepared.attachmentId,
           objectKey: prepared.objectKey,
           fileName: file.name,
           contentType: file.type || "application/octet-stream",
           sizeBytes: file.size,
         });
+        if (isCancelledOrStale()) continue;
 
         setPendingUploads((prev) =>
           prev.map((item) => (item.key === key ? { ...item, attachmentId: attachment.id } : item)),
         );
       } catch (error) {
-        setPendingUploads((prev) => {
-          const item = prev.find((entry) => entry.key === key);
-          if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
-          return prev.filter((entry) => entry.key !== key);
-        });
-        console.error("[ticket-chat] falha no upload", error);
-        toast.error(describeError(error, "Não foi possível anexar " + file.name));
+        const isAbort =
+          controller.signal.aborted ||
+          (error instanceof Error && error.name === "AbortError");
+        if (mountedRef.current) {
+          setPendingUploads((prev) => {
+            const item = prev.find((entry) => entry.key === key);
+            if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+            return prev.filter((entry) => entry.key !== key);
+          });
+        } else if (previewUrl) {
+          URL.revokeObjectURL(previewUrl);
+        }
+        if (!isAbort && mountedRef.current && activeSessionIdRef.current === targetSessionId) {
+          console.error("[ticket-chat] falha no upload", error);
+          toast.error(describeError(error, "Não foi possível anexar " + file.name));
+        }
+      } finally {
+        if (uploadControllersRef.current.get(key) === controller) {
+          uploadControllersRef.current.delete(key);
+        }
       }
     }
   }
@@ -962,15 +1033,17 @@ export default function SupportChatPanel({
    * o que renderizar e sobrava só o nome do arquivo no centro da tela escura.
    */
   async function openAttachment(attachment: TicketChatAttachment) {
+    if (!sessionId) return;
     try {
       // timeoutMs: 0 — ver TicketChatHistory.openAttachment: o timeout padrao de
       // 60s abortava anexos grandes e o catch mascarava a causa.
       const response = await apiFetchResponse(
-        client.attachmentUrl(sessionId!, attachment.id),
+        client.attachmentUrl(sessionId, attachment.id),
         { timeoutMs: 0 },
       );
       if (!response.ok) throw new Error("HTTP " + response.status);
       const blob = await response.blob();
+      if (!mountedRef.current) return;
 
       if (!isImageAttachment(attachment.contentType, attachment.fileName)) {
         triggerBlobDownload(blob, attachment.fileName);
@@ -982,7 +1055,7 @@ export default function SupportChatPanel({
       lightboxUrlRef.current = url;
       setLightbox({ url, fileName: attachment.fileName, blob });
     } catch {
-      toast.error("Não foi possível abrir o anexo.");
+      if (mountedRef.current) toast.error("Não foi possível abrir o anexo.");
     }
   }
 
@@ -997,6 +1070,15 @@ export default function SupportChatPanel({
   const notice = statusMessage(sessionForUi);
   const canSend = sessionForUi?.status === "Active" && canManage;
   const canStart = canManage && !disabledReason && (!sessionForUi || sessionForUi.status === "Ended" || sessionForUi.status === "Declined" || sessionForUi.status === "Expired");
+  const hasActiveCall =
+    callController.state?.phase === "active" || callController.state?.phase === "ringing";
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [draft]);
 
   // Auto-start: a janela aberta pela listagem/detalhe do agent chega com
   // ?start=1 — inicia a conversa uma única vez, sem exigir um clique extra.
@@ -1026,9 +1108,7 @@ export default function SupportChatPanel({
   }, [autoStart, canManage, current.isLoading, session, disabledReason]);
 
   const callError = callActionError ?? callController.state?.error ?? null;
-  const handedOffError = callController.state?.error
-    ? supportCallErrorPresentation(callController.state.error)
-    : null;
+  const handedOffError = callError ? supportCallErrorPresentation(callError) : null;
 
   return (
     // Coluna flex de altura cheia: cabeçalho/estado no topo, conversa rolando no
@@ -1111,7 +1191,7 @@ export default function SupportChatPanel({
                 onClick={() => setEndConfirmOpen(true)}
                 disabled={end.isPending}
               >
-                <Icon name="close" className="h-3.5 w-3.5" /> Encerrar
+                <Icon name="close" className="h-3.5 w-3.5" /> {hasActiveCall ? "Encerrar chat" : "Encerrar"}
               </Button>
             )}
             <div ref={actionsMenuRef} className="relative">
@@ -1234,6 +1314,19 @@ export default function SupportChatPanel({
           onDeclineInvite={handleDeclineCallInvite}
           onToggleMicrophone={handleToggleCallMicrophone}
           onToggleCamera={handleToggleCallCamera}
+          onReconnect={handleCallReconnect}
+          onSelectAudioDevice={handleSelectCallAudioDevice}
+          onSelectVideoDevice={handleSelectCallVideoDevice}
+        />
+      )}
+
+      {callController.state && handedOffCallId && (
+        <SupportCallPendingInvitesList
+          invites={callInvites.filter((invite) => invite.id !== handedOffCallId)}
+          available={callController.state.capabilities?.callAvailable === true && canManage}
+          onJoinCall={handleCallJoin}
+          onDeclineInvite={handleDeclineCallInvite}
+          busy={callController.state.busy !== null}
         />
       )}
 
@@ -1254,15 +1347,25 @@ export default function SupportChatPanel({
             <Button
               size="sm"
               variant="secondary"
-              disabled={callController.state.busy !== null}
+              disabled={callController.state.busy !== null || remoteCallOffers.claimingKey !== null}
               onClick={() => {
                 const callId = handedOffCallId;
                 const target = callController.session;
                 if (!callId || !target) return;
-                void target
-                  .joinCall(callId)
-                  .then(() => setHandedOffCallId(null))
-                  .catch((error) => setCallActionError(toSupportCallViewError(error)));
+                setCallActionError(null);
+                void (async () => {
+                  const remoteOffer = remoteCallOffers.offers.find(
+                    (offer) =>
+                      offer.callId === callId &&
+                      (!sessionId || offer.sessionId === sessionId),
+                  );
+                  if (remoteOffer) {
+                    await remoteCallOffers.claim(remoteOffer);
+                    remoteCallOffers.clearError();
+                  }
+                  await target.joinCall(callId);
+                  setHandedOffCallId(null);
+                })().catch((error) => setCallActionError(toSupportCallViewError(error)));
               }}
               className="!min-h-10 !min-w-0 px-3 py-1 text-xs"
             >
@@ -1320,18 +1423,61 @@ export default function SupportChatPanel({
 
       {/* Conversa ativa */}
       {sessionForUi && (
-        <div className="relative flex min-h-0 flex-1 flex-col rounded-xl border border-border">
-          <div
-            ref={messagesContainerRef}
-            onScroll={() => {
-              const el = messagesContainerRef.current;
-              if (!el) return;
-              const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-              isNearBottomRef.current = near;
-              if (near) setHasUnreadBelow(false);
-            }}
-            className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
-          >
+        <div
+          className={`relative flex min-h-0 flex-1 flex-col rounded-xl border border-border transition-colors ${
+            isDraggingFiles && canSend ? "border-primary/70 ring-2 ring-primary/25" : ""
+          }`}
+          onDragEnter={(event) => {
+            if (!canSend || !event.dataTransfer?.types?.includes("Files")) return;
+            event.preventDefault();
+            dragDepthRef.current += 1;
+            setIsDraggingFiles(true);
+          }}
+          onDragOver={(event) => {
+            if (!canSend || !event.dataTransfer?.types?.includes("Files")) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+          }}
+          onDragLeave={(event) => {
+            if (!canSend) return;
+            event.preventDefault();
+            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+            if (dragDepthRef.current === 0) setIsDraggingFiles(false);
+          }}
+          onDrop={(event) => {
+            if (!canSend) return;
+            event.preventDefault();
+            dragDepthRef.current = 0;
+            setIsDraggingFiles(false);
+            if (event.dataTransfer?.files?.length) {
+              void handleFiles(event.dataTransfer.files);
+            }
+          }}
+        >
+          {isDraggingFiles && canSend && (
+            <div
+              data-testid="support-chat-dropzone"
+              className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-xl bg-primary/10 backdrop-blur-[1px]"
+            >
+              <div className="flex items-center gap-2 rounded-xl border border-primary/40 bg-surface/95 px-4 py-2.5 text-xs font-medium text-primary shadow-lg">
+                <Icon name="attach_file" className="h-4 w-4" aria-hidden />
+                Solte o arquivo para anexar à conversa
+              </div>
+            </div>
+          )}
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              ref={messagesContainerRef}
+              onScroll={() => {
+                const el = messagesContainerRef.current;
+                if (!el) return;
+                const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+                isNearBottomRef.current = near;
+                setIsNearBottom(near);
+                if (near) setHasUnreadBelow(false);
+              }}
+              className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+            >
             {hasMoreOlder && messages.length >= 200 && (
               <div className="flex justify-center">
                 <Button
@@ -1436,21 +1582,29 @@ export default function SupportChatPanel({
                 </div>
               );
             })}
-            <div ref={bottomRef} />
-          </div>
+              <div ref={bottomRef} />
+            </div>
 
-          {hasUnreadBelow && (
-            <button
-              type="button"
-              onClick={() => {
-                bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-                setHasUnreadBelow(false);
-              }}
-              className="mx-auto mb-2 rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-xs font-medium text-primary shadow-sm hover:bg-primary/25"
-            >
-              Novas mensagens ↓
-            </button>
-          )}
+            {(hasUnreadBelow || (!isNearBottom && messages.length > 0)) && (
+              <button
+                type="button"
+                data-testid="support-chat-scroll-bottom"
+                onClick={() => {
+                  bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+                  isNearBottomRef.current = true;
+                  setIsNearBottom(true);
+                  setHasUnreadBelow(false);
+                }}
+                className={`absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border px-3 py-1 text-xs font-medium shadow-md backdrop-blur-sm transition-colors ${
+                  hasUnreadBelow
+                    ? "border-primary/40 bg-primary/15 text-primary hover:bg-primary/25"
+                    : "border-border bg-surface/95 text-foreground hover:bg-surface-hover"
+                }`}
+              >
+                {hasUnreadBelow ? "Novas mensagens ↓" : "Ir para o fim ↓"}
+              </button>
+            )}
+          </div>
 
           {typingAuthor && (
             <div className="px-4 pb-1 text-xs italic text-muted">
@@ -1486,6 +1640,11 @@ export default function SupportChatPanel({
                       type="button"
                       aria-label={`Remover ${item.fileName}`}
                       onClick={() => {
+                        const controller = uploadControllersRef.current.get(item.key);
+                        if (controller) {
+                          controller.abort();
+                          uploadControllersRef.current.delete(item.key);
+                        }
                         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
                         setPendingUploads((prev) => prev.filter((p) => p.key !== item.key));
                       }}
@@ -1548,7 +1707,8 @@ export default function SupportChatPanel({
                 </div>
               )}
               <textarea
-                className="block min-h-[52px] w-full resize-none border-0 bg-transparent py-1 text-sm text-foreground outline-none placeholder:text-muted disabled:cursor-not-allowed disabled:opacity-60"
+                ref={textareaRef}
+                className="block max-h-[140px] min-h-[52px] w-full resize-none overflow-y-auto border-0 bg-transparent py-1 text-sm text-foreground outline-none placeholder:text-muted disabled:cursor-not-allowed disabled:opacity-60"
                 rows={2}
                 placeholder={canSend ? "Escreva para o usuário… (/ para macros, Enter envia)" : "A conversa não está ativa."}
                 value={draft}
@@ -1663,7 +1823,12 @@ export default function SupportChatPanel({
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={!canSend || send.isPending || hasUploadingAttachments}
+                  disabled={
+                    !canSend ||
+                    send.isPending ||
+                    hasUploadingAttachments ||
+                    (!draft.trim() && pendingUploads.length === 0)
+                  }
                   title={hasUploadingAttachments ? "Aguarde o upload dos anexos…" : "Enviar (Enter)"}
                   aria-label="Enviar mensagem"
                   className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-white transition-all hover:bg-primary/90 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-45"
@@ -1808,7 +1973,7 @@ function MessageAttachmentPreview({
   const urlRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!isImage) return undefined;
+    if (!isImage || !sessionId) return undefined;
 
     let disposed = false;
 
@@ -1818,15 +1983,16 @@ function MessageAttachmentPreview({
         // inteira para gerar o object URL; o timeout padrao de 60s abortava no
         // meio em anexo grande e o catch abaixo mascarava a causa.
         const response = await apiFetchResponse(
-          client.attachmentUrl(sessionId!, attachment.id),
+          client.attachmentUrl(sessionId, attachment.id),
           { timeoutMs: 0 },
         );
-        if (!response.ok) return;
+        if (!response.ok || disposed) return;
 
         const blob = await response.blob();
+        if (disposed) return;
         const url = URL.createObjectURL(blob);
         urlRef.current = url;
-        if (!disposed) setPreviewUrl(url);
+        setPreviewUrl(url);
       } catch {
         // Sem miniatura o chip continua clicável — nunca quebra a conversa.
       }
