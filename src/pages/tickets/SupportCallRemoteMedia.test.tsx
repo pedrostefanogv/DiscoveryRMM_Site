@@ -242,22 +242,21 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     const track = new FakeTrack("video", "video-a");
     act(() => first.stream.addVideo(track));
     const toggle = await screen.findByTestId("support-call-video-toggle");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(toggle.textContent).toContain("Vídeo");
     expect(toggle.textContent).toContain("1");
-    expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Vídeo da chamada" })).toBeTruthy();
 
     // Track adicionada via addtrack também escuta mute/unmute/ended.
+    // Auto-abre na primeira câmera remota; ao mutar, esconde tudo e ao desmutar reabre sem roubar foco.
+    expect(screen.getByRole("region", { name: "Vídeo da chamada" })).toBeTruthy();
     act(() => track.setMuted(true));
     await waitFor(() => expect(screen.queryByTestId("support-call-video-toggle")).toBeNull());
     act(() => track.setMuted(false));
     const toggleAfterUnmute = await screen.findByTestId("support-call-video-toggle");
 
-    fireEvent.click(toggleAfterUnmute);
-    expect(screen.getByTestId("support-call-video-toggle")).toBe(toggleAfterUnmute);
-    expect(toggleAfterUnmute.getAttribute("aria-expanded")).toBe("true");
     const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
-    expect(document.activeElement).toBe(overlay);
+    expect(toggleAfterUnmute.getAttribute("aria-expanded")).toBe("true");
     const videos = overlay.querySelectorAll("video");
     expect(videos).toHaveLength(1);
     expect(videos[0].muted).toBe(true);
@@ -267,12 +266,21 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     expect(within(overlay).queryByText("Câmera desligada")).toBeNull();
   });
 
-  it("mantém o gatilho montado, foca o painel ao abrir e devolve o foco ao recolher", () => {
+  it("mantém o gatilho montado, foca o painel ao abrir manualmente e devolve o foco ao recolher", () => {
     const media = makeStream({ audio: true, video: true });
     render(<SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />);
     const trigger = screen.getByTestId("support-call-video-toggle");
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    // Auto-open na 1ª câmera remota não rouba o foco.
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).not.toBe(screen.getByRole("region", { name: "Vídeo da chamada" }));
 
+    // Recolher manualmente fecha e devolve o foco ao gatilho.
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("region", { name: "Vídeo da chamada" })).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+
+    // Abrir manualmente foca o painel.
     fireEvent.click(trigger);
     const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
     expect(trigger.isConnected).toBe(true);
@@ -292,6 +300,8 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     const media = makeStream({ audio: true, video: true });
     render(<SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />);
     const trigger = screen.getByTestId("support-call-video-toggle");
+    // Recolhe do auto-open e abre manualmente para verificar foco + Escape.
+    fireEvent.click(trigger);
     fireEvent.click(trigger);
     expect(screen.getByRole("region", { name: "Vídeo da chamada" })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("region", { name: "Vídeo da chamada" }));
@@ -305,7 +315,6 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
   it("mudo/ended esconde o overlay e o botão; desmutar restaura o que estava aberto", async () => {
     const media = makeStream({ audio: true, video: true });
     render(<SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />);
-    fireEvent.click(screen.getByTestId("support-call-video-toggle"));
     const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
     const video = overlay.querySelector("video")!;
 
@@ -326,7 +335,6 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     const { rerender, container } = render(
       <SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />,
     );
-    fireEvent.click(screen.getByTestId("support-call-video-toggle"));
     expect(screen.getByRole("region", { name: "Vídeo da chamada" })).toBeTruthy();
 
     const disconnected = makeState();
@@ -352,7 +360,6 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     const { unmount } = render(
       <SupportCallVideoOverlay state={makeState()} streams={[entry(PEER_A, media.stream)]} />,
     );
-    fireEvent.click(screen.getByTestId("support-call-video-toggle"));
     const overlay = screen.getByRole("region", { name: "Vídeo da chamada" });
     const video = overlay.querySelector("video")!;
     const trigger = screen.getByTestId("support-call-video-toggle");
@@ -390,7 +397,7 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("renderiza self-preview espelhado ('Você') e alterna expansão do overlay de vídeo", () => {
+  it("renderiza layout PiP com self-preview espelhado ('Você') e alterna expansão do overlay de vídeo", () => {
     const localMedia = makeStream({ video: true });
     const remoteMedia = makeStream({ audio: true, video: true });
     const state = makeState({
@@ -404,20 +411,30 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
       },
       localVideoStream: localMedia.stream as unknown as MediaStream,
     });
-    render(<SupportCallVideoOverlay state={state} streams={[entry(PEER_A, remoteMedia.stream)]} />);
+    const { rerender } = render(
+      <SupportCallVideoOverlay state={state} streams={[entry(PEER_A, remoteMedia.stream)]} />,
+    );
 
     const toggle = screen.getByTestId("support-call-video-toggle");
     expect(toggle.textContent).toContain("2");
-    expect(toggle.className).toContain("bg-primary/15");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
-    fireEvent.click(toggle);
     const overlay = screen.getByTestId("support-call-video-overlay");
     expect(overlay.dataset.expanded).toBe("false");
+    expect(within(overlay).getByTestId("support-call-video-pip")).toBeTruthy();
     expect(within(overlay).getByText("Você")).toBeTruthy();
     const selfVideo = within(overlay).getByLabelText("Vídeo de Você");
     expect(selfVideo.className).toContain("scale-x-[-1]");
 
     fireEvent.click(screen.getByTestId("support-call-video-expand"));
+    expect(overlay.dataset.expanded).toBe("true");
+
+    // Recolher manualmente não reabre automaticamente ao re-renderizar com câmera remota ativa.
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("support-call-video-overlay")).toBeNull();
+    expect(toggle.className).toContain("bg-primary/15");
+    rerender(<SupportCallVideoOverlay state={{ ...state }} streams={[entry(PEER_A, remoteMedia.stream)]} />);
+    expect(screen.queryByTestId("support-call-video-overlay")).toBeNull();
     expect(overlay.dataset.expanded).toBe("true");
     expect(overlay.className).toContain("w-[min(36rem,calc(100%-1rem))]");
   });

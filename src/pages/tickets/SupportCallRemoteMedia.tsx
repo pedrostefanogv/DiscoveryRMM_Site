@@ -419,16 +419,30 @@ export function SupportCallVideoOverlay({
   const [openForKey, setOpenForKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const open = openForKey === callKey;
+  const [autoOpenedForKey, setAutoOpenedForKey] = useState<string | null>(null);
+  const focusOnOpenRef = useRef(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
 
+  // Abre automaticamente o vídeo na primeira câmera remota recebida nesta chamada,
+  // sem roubar o foco do compositor. Se o técnico recolher manualmente, não reabre.
+  const hasCallIdentity = Boolean(state?.call?.id || state?.local?.participantId);
+  useEffect(() => {
+    if (!hasCallIdentity || remoteFeeds.length === 0 || autoOpenedForKey === callKey) return;
+    setAutoOpenedForKey(callKey);
+    focusOnOpenRef.current = false;
+    setOpenForKey(callKey);
+  }, [hasCallIdentity, callKey, remoteFeeds.length, autoOpenedForKey]);
+
   const closeOverlay = useCallback(() => {
+    focusOnOpenRef.current = false;
     setOpenForKey(null);
     triggerRef.current?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !focusOnOpenRef.current) return;
+    focusOnOpenRef.current = false;
     panelRef.current?.focus({ preventScroll: true });
   }, [open]);
 
@@ -466,6 +480,7 @@ export function SupportCallVideoOverlay({
             closeOverlay();
             return;
           }
+          focusOnOpenRef.current = true;
           setOpenForKey(callKey);
         }}
         className={`absolute right-2 top-2 z-20 inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium shadow-md backdrop-blur-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
@@ -541,15 +556,24 @@ export function SupportCallVideoOverlay({
               </button>
             </div>
           </div>
-          <div
-            className={`mt-1 grid gap-1.5 ${
-              feeds.length === 1 ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
-            }`}
-          >
-            {feeds.map((feed) => (
-              <LiveVideoTile key={feed.peerId} feed={feed} />
-            ))}
-          </div>
+          {remoteFeeds.length === 1 && feeds.length === 2 ? (
+            <div className="relative mt-1" data-testid="support-call-video-pip">
+              <LiveVideoTile key={remoteFeeds[0].peerId} feed={remoteFeeds[0]} />
+              <div className="absolute bottom-2 right-2 z-10 w-24 overflow-hidden rounded-lg shadow-lg ring-1 ring-white/25">
+                <LiveVideoTile key={feeds[1].peerId} feed={feeds[1]} />
+              </div>
+            </div>
+          ) : (
+            <div
+              className={`mt-1 grid gap-1.5 ${
+                feeds.length === 1 ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
+              }`}
+            >
+              {feeds.map((feed) => (
+                <LiveVideoTile key={feed.peerId} feed={feed} />
+              ))}
+            </div>
+          )}
         </section>
       )}
     </>
