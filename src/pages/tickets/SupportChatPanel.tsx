@@ -70,6 +70,13 @@ import {
   isLiveSupportChatStatus,
   shouldAdoptSupportChatSession,
 } from "./supportChatSessionVisibility";
+import { SupportChatInactiveState } from "./SupportChatInactiveState";
+import {
+  supportChatEndedHint,
+  supportChatInactiveReason,
+  supportChatMessageCountLabel,
+} from "./supportChatStatus";
+export { statusMessage } from "./supportChatStatus";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Painel do chat de suporte (console web).
@@ -186,38 +193,6 @@ function toSupportCallViewError(error: unknown): SupportCallViewError {
       (typeof candidate?.message === "string" && candidate.message.trim()) ||
       "Não foi possível concluir a ação da chamada.",
   };
-}
-
-export function statusMessage(session: TicketChatSession | null | undefined): string | null {
-  if (!session) return null;
-  switch (session.status) {
-    case "Declined":
-      return session.declinedReason === "busy"
-        ? "A máquina já está em outro chat de suporte."
-        : session.declinedReason === "timeout"
-          ? "O convite expirou sem resposta na máquina."
-          : session.declinedReason === "replaced"
-            ? "O convite foi substituído por uma conversa mais recente na mesma máquina."
-            : session.declinedReason === "no_ui"
-              ? "O agent não tinha interface na máquina para mostrar o convite."
-              : session.declinedReason === "user_dismissed"
-                ? "O aviso do convite ficou sem resposta na máquina do usuário."
-                : session.declinedReason === "user_denied" || !session.declinedReason
-                ? "O usuário recusou o chat (escolheu \"Agora não\" na máquina)."
-                : "O usuário recusou o chat.";
-    case "Expired":
-      return "O convite expirou sem resposta na máquina. Inicie uma nova conversa.";
-    case "Ended":
-      return session.endReason === "inactivity"
-        ? "Conversa encerrada por inatividade."
-        : session.endReason === "ticket_closed"
-          ? "Conversa encerrada porque o chamado foi fechado."
-          : session.endedBy === "user"
-            ? "Conversa encerrada pelo usuário."
-            : "Conversa encerrada.";
-    default:
-      return null;
-  }
 }
 
 export default function SupportChatPanel({
@@ -1068,7 +1043,14 @@ export default function SupportChatPanel({
     setLightbox(null);
   }
 
-  const notice = statusMessage(sessionForUi);
+  const isActiveConversation = sessionForUi?.status === "Active";
+  // Bloco de estado sem conversa ativa: motivo curto (o selo já diz o status)
+  // + texto de apoio. Sem sessão, o bloqueio (se houver) é o motivo.
+  const inactiveReason = sessionForUi
+    ? supportChatInactiveReason(sessionForUi) ?? disabledReason ?? null
+    : disabledReason ?? "Nenhuma conversa ativa no momento.";
+  const inactiveHint =
+    sessionForUi?.status === "Ended" ? supportChatEndedHint(client.endedNotice) : null;
   const canSend = sessionForUi?.status === "Active" && canManage;
   const canStart = canManage && !disabledReason && (!sessionForUi || sessionForUi.status === "Ended" || sessionForUi.status === "Declined" || sessionForUi.status === "Expired");
   const hasActiveCall =
@@ -1111,179 +1093,235 @@ export default function SupportChatPanel({
   const callError = callActionError ?? callController.state?.error ?? null;
   const handedOffError = callError ? supportCallErrorPresentation(callError) : null;
 
+  // O menu "..." é o mesmo no header ativo e no cartão de estado inativo.
+  const actionsMenu = (
+    <div ref={actionsMenuRef} className="relative">
+      <Button
+        size="sm"
+        variant="ghost"
+        className="!min-h-0 !min-w-0 px-2 py-1"
+        aria-haspopup="menu"
+        aria-expanded={actionsMenuOpen}
+        aria-label="Mais ações do chat"
+        title="Mais ações"
+        onClick={() => setActionsMenuOpen((prev) => !prev)}
+      >
+        <Icon name="more_vert" className="h-4 w-4" />
+      </Button>
+      {actionsMenuOpen && (
+        <div
+          role="menu"
+          className="absolute right-0 z-30 mt-1.5 w-56 rounded-xl border border-border bg-surface p-1.5 shadow-xl"
+        >
+          {sessionForUi?.status === "Active" && canManage && isOwner && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setActionsMenuOpen(false);
+                setTransferModalOpen(true);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+            >
+              <Icon name="swap_horiz" className="h-4 w-4 text-muted" />
+              Transferir atendimento
+            </button>
+          )}
+          {sessionForUi && !sessionForUi.ticketId && client.linkTicket && canManage && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setActionsMenuOpen(false);
+                setLinkTicketModalOpen(true);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+            >
+              <Icon name="confirmation_number" className="h-4 w-4 text-muted" />
+              Converter em chamado
+            </button>
+          )}
+          {sessionForUi && messages.length > 0 && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActionsMenuOpen(false);
+                  exportChatTranscript(sessionForUi, messages, "md");
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+              >
+                <Icon name="download" className="h-4 w-4 text-muted" />
+                Exportar transcrição (.md)
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActionsMenuOpen(false);
+                  exportChatTranscript(sessionForUi, messages, "txt");
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+              >
+                <Icon name="download" className="h-4 w-4 text-muted" />
+                Exportar transcrição (.txt)
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setSoundMuted((prev) => !prev);
+              setActionsMenuOpen(false);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
+          >
+            <Icon
+              name={soundMuted ? "notifications" : "notifications_off"}
+              className="h-4 w-4 text-muted"
+            />
+            {soundMuted ? "Ativar som de notificação" : "Silenciar som de notificação"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     // Coluna flex de altura cheia: cabeçalho/estado no topo, conversa rolando no
     // meio e o compositor ANCORADO no rodapé (antes ele rolava junto com as
     // mensagens e ficava cortado).
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      {/* Cabeçalho compacto em uma única linha: status/equipe à esquerda; WebRTC e ações finais à direita. */}
-      <div
-        className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
-        data-testid="support-chat-header"
-      >
+      {isActiveConversation ? (
+        // Cabeçalho compacto da conversa ativa: status/equipe à esquerda; WebRTC e ações finais à direita.
         <div
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
-          role="group"
-          aria-label="Ações primárias da conversa"
-          data-testid="support-chat-primary-actions"
+          className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+          data-testid="support-chat-header"
         >
-          <span
-            className={
-              "rounded-full border px-2.5 py-0.5 text-xs font-medium " +
-              (STATUS_CLASS[sessionForUi?.status ?? ""] ?? "border-border bg-surface-light text-muted")
-            }
+          <div
+            className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
+            role="group"
+            aria-label="Ações primárias da conversa"
+            data-testid="support-chat-primary-actions"
           >
-            {sessionForUi ? STATUS_LABEL[sessionForUi.status] ?? sessionForUi.status : "Sem conversa"}
-          </span>
-          {sessionForUi?.messageCount ? (
-            <span className="text-xs text-muted">{sessionForUi.messageCount} mensagem(ns)</span>
-          ) : null}
-          {(sessionForUi?.clientUserId || sessionForUi?.clientUserAuthMethod || sessionForUi?.agentId) && (
-            <RequesterIdentityBadge
-              requesterClientUserId={sessionForUi?.clientUserId}
-              requesterAuthMethod={sessionForUi?.clientUserAuthMethod}
-              agentId={sessionForUi?.agentId}
-              requesterName={sessionForUi?.clientUserName}
-              showName={Boolean(sessionForUi?.clientUserName)}
-            />
-          )}
-          {sessionForUi && (
-            <SupportChatTeamMenu
-              sessionId={sessionForUi.id}
-              participants={participants}
-              currentUserId={currentUserId}
-              canManageParticipants={canManageParticipants}
-              loading={participantsQuery.isLoading}
-              error={participantsQuery.isError}
-              onInvite={() => setInviteModalOpen(true)}
-              onRemove={setParticipantToRemove}
-            />
-          )}
-          {sessionForUi?.status === "Pending" && canManage && isOwner && (
-            <Button size="sm" variant="ghost" onClick={handleRetry} disabled={retry.isPending}>
-              <Icon name="refresh" className="h-4 w-4" /> Reenviar convite
-            </Button>
-          )}
-          {canStart && (
-            <Button size="sm" onClick={handleStart} disabled={start.isPending}>
-              {sessionForUi ? "Iniciar nova conversa" : "Iniciar chat"}
-            </Button>
-          )}
-        </div>
-        <div
-          className="ml-auto flex shrink-0 items-center gap-2"
-          role="group"
-          aria-label="Ações finais da conversa"
-          data-testid="support-chat-secondary-actions"
-        >
-          {sessionForUi?.status === "Active" && (
-            <SupportCallIndicator state={callController.state} />
-          )}
-          {sessionForUi?.status === "Active" && canManage && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="!min-h-0 !min-w-0 rounded-lg border border-danger/30 bg-danger/5 px-2.5 py-1 text-xs font-medium text-danger hover:border-danger/50 hover:bg-danger/10 hover:text-danger"
-              onClick={() => setEndConfirmOpen(true)}
-              disabled={end.isPending}
+            <span
+              className={
+                "rounded-full border px-2.5 py-0.5 text-xs font-medium " +
+                (STATUS_CLASS[sessionForUi?.status ?? ""] ?? "border-border bg-surface-light text-muted")
+              }
             >
-              <Icon name="close" className="h-3.5 w-3.5" /> {hasActiveCall ? "Encerrar chat" : "Encerrar"}
-            </Button>
-          )}
-          <div ref={actionsMenuRef} className="relative">
-            <Button
-              size="sm"
-              variant="ghost"
-              className="!min-h-0 !min-w-0 px-2 py-1"
-              aria-haspopup="menu"
-              aria-expanded={actionsMenuOpen}
-              aria-label="Mais ações do chat"
-              title="Mais ações"
-              onClick={() => setActionsMenuOpen((prev) => !prev)}
-            >
-              <Icon name="more_vert" className="h-4 w-4" />
-            </Button>
-            {actionsMenuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 z-30 mt-1.5 w-56 rounded-xl border border-border bg-surface p-1.5 shadow-xl"
-              >
-                {sessionForUi?.status === "Active" && canManage && isOwner && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      setTransferModalOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                  >
-                    <Icon name="swap_horiz" className="h-4 w-4 text-muted" />
-                    Transferir atendimento
-                  </button>
-                )}
-                {sessionForUi && !sessionForUi.ticketId && client.linkTicket && canManage && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      setLinkTicketModalOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                  >
-                    <Icon name="confirmation_number" className="h-4 w-4 text-muted" />
-                    Converter em chamado
-                  </button>
-                )}
-                {sessionForUi && messages.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActionsMenuOpen(false);
-                        exportChatTranscript(sessionForUi, messages, "md");
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                    >
-                      <Icon name="download" className="h-4 w-4 text-muted" />
-                      Exportar transcrição (.md)
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActionsMenuOpen(false);
-                        exportChatTranscript(sessionForUi, messages, "txt");
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                    >
-                      <Icon name="download" className="h-4 w-4 text-muted" />
-                      Exportar transcrição (.txt)
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setSoundMuted((prev) => !prev);
-                    setActionsMenuOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground hover:bg-surface-hover"
-                >
-                  <Icon
-                    name={soundMuted ? "notifications" : "notifications_off"}
-                    className="h-4 w-4 text-muted"
-                  />
-                  {soundMuted ? "Ativar som de notificação" : "Silenciar som de notificação"}
-                </button>
-              </div>
+              {sessionForUi ? STATUS_LABEL[sessionForUi.status] ?? sessionForUi.status : "Sem conversa"}
+            </span>
+            {sessionForUi?.messageCount ? (
+              <span className="text-xs text-muted">{supportChatMessageCountLabel(sessionForUi.messageCount)}</span>
+            ) : null}
+            {(sessionForUi?.clientUserId || sessionForUi?.clientUserAuthMethod || sessionForUi?.agentId) && (
+              <RequesterIdentityBadge
+                requesterClientUserId={sessionForUi?.clientUserId}
+                requesterAuthMethod={sessionForUi?.clientUserAuthMethod}
+                agentId={sessionForUi?.agentId}
+                requesterName={sessionForUi?.clientUserName}
+                showName={Boolean(sessionForUi?.clientUserName)}
+              />
+            )}
+            {sessionForUi && (
+              <SupportChatTeamMenu
+                sessionId={sessionForUi.id}
+                participants={participants}
+                currentUserId={currentUserId}
+                canManageParticipants={canManageParticipants}
+                loading={participantsQuery.isLoading}
+                error={participantsQuery.isError}
+                onInvite={() => setInviteModalOpen(true)}
+                onRemove={setParticipantToRemove}
+              />
             )}
           </div>
+          <div
+            className="ml-auto flex shrink-0 items-center gap-2"
+            role="group"
+            aria-label="Ações finais da conversa"
+            data-testid="support-chat-secondary-actions"
+          >
+            {sessionForUi?.status === "Active" && (
+              <SupportCallIndicator state={callController.state} />
+            )}
+            {sessionForUi?.status === "Active" && canManage && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="!min-h-0 !min-w-0 rounded-lg border border-danger/30 bg-danger/5 px-2.5 py-1 text-xs font-medium text-danger hover:border-danger/50 hover:bg-danger/10 hover:text-danger"
+                onClick={() => setEndConfirmOpen(true)}
+                disabled={end.isPending}
+              >
+                <Icon name="close" className="h-3.5 w-3.5" /> {hasActiveCall ? "Encerrar chat" : "Encerrar"}
+              </Button>
+            )}
+            {actionsMenu}
+          </div>
         </div>
-      </div>
+      ) : (
+        <SupportChatInactiveState
+          statusLabel={sessionForUi ? STATUS_LABEL[sessionForUi.status] ?? sessionForUi.status : "Sem conversa"}
+          statusClassName={STATUS_CLASS[sessionForUi?.status ?? ""] ?? "border-border bg-surface-light text-muted"}
+          messageCount={sessionForUi?.messageCount ?? 0}
+          reason={inactiveReason}
+          hint={inactiveHint}
+          meta={
+            sessionForUi ? (
+              <>
+                {(sessionForUi?.clientUserId || sessionForUi?.clientUserAuthMethod || sessionForUi?.agentId) && (
+                  <RequesterIdentityBadge
+                    requesterClientUserId={sessionForUi?.clientUserId}
+                    requesterAuthMethod={sessionForUi?.clientUserAuthMethod}
+                    agentId={sessionForUi?.agentId}
+                    requesterName={sessionForUi?.clientUserName}
+                    showName={Boolean(sessionForUi?.clientUserName)}
+                  />
+                )}
+                <SupportChatTeamMenu
+                  sessionId={sessionForUi.id}
+                  participants={participants}
+                  currentUserId={currentUserId}
+                  canManageParticipants={canManageParticipants}
+                  loading={participantsQuery.isLoading}
+                  error={participantsQuery.isError}
+                  onInvite={() => setInviteModalOpen(true)}
+                  onRemove={setParticipantToRemove}
+                />
+              </>
+            ) : null
+          }
+          actions={
+            <>
+              {sessionForUi?.status === "Pending" && canManage && isOwner && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="min-w-0 flex-1 justify-center sm:flex-none"
+                  onClick={handleRetry}
+                  disabled={retry.isPending}
+                >
+                  <Icon name="refresh" className="h-4 w-4" /> Reenviar convite
+                </Button>
+              )}
+              {canStart && (
+                <Button
+                  size="sm"
+                  className="min-w-0 flex-1 justify-center sm:flex-none"
+                  onClick={handleStart}
+                  disabled={start.isPending}
+                >
+                  {sessionForUi ? "Iniciar nova conversa" : "Iniciar chat"}
+                </Button>
+              )}
+            </>
+          }
+          menu={actionsMenu}
+        />
+      )}
 
       {callController.state && (
         <SupportCallRemoteMedia
@@ -1407,16 +1445,8 @@ export default function SupportChatPanel({
         />
       )}
 
-      {disabledReason && !sessionForUi && <p className="text-sm text-muted">{disabledReason}</p>}
 
-      {sessionEnded && (
-        <p className="rounded-lg border border-border bg-surface-light px-3 py-2 text-xs text-muted">
-          {client.endedNotice}
-        </p>
-      )}
-      {notice && <p className="text-sm text-muted">{notice}</p>}
-
-      {/* Conversa ativa */}
+      {/* Conversa e histórico (também visível nos estados terminais). */}
       {sessionForUi && (
         <div
           className={`relative flex min-h-0 flex-1 flex-col rounded-xl border border-border transition-colors ${
@@ -1488,11 +1518,9 @@ export default function SupportChatPanel({
             {messagesQuery.isLoading && <p className="text-sm text-muted">Carregando mensagens…</p>}
             {!messagesQuery.isLoading && messages.length === 0 && (
               <p className="text-sm text-muted">
-                {sessionForUi.status === "Active"
+                {isActiveConversation
                   ? "Nenhuma mensagem ainda. Envie a primeira."
-                  : sessionForUi.status === "Pending"
-                    ? "Aguardando a confirmação na máquina do usuário."
-                    : "Nenhuma mensagem nesta conversa."}
+                  : "Nenhuma mensagem nesta conversa."}
               </p>
             )}
 

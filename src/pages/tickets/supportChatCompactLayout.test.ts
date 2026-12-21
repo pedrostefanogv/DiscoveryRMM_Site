@@ -27,7 +27,7 @@ describe("chat de suporte — layout compacto de chamada e equipe", () => {
     expect(panel).not.toMatch(/<SupportCallControls\s/);
   });
 
-  it("unifica status, equipe, WebRTC e ações em uma linha e move Ligar para o compositor", () => {
+  it("mantém status, equipe, WebRTC e ações no header ativo e move CTAs para o cartão inativo", () => {
     const panel = source("SupportChatPanel.tsx");
     expect(panel).not.toContain("Iniciado por");
     expect(panel).not.toContain('data-testid="support-chat-status-line"');
@@ -44,14 +44,38 @@ describe("chat de suporte — layout compacto de chamada e equipe", () => {
     const composer = panel.slice(composerStart);
     expect(primary).toContain("messageCount");
     expect(primary).toContain("<SupportChatTeamMenu");
-    expect(primary).toContain("Reenviar convite");
-    expect(primary).toContain("Iniciar nova conversa");
+    expect(primary).not.toContain("Reenviar convite");
+    expect(primary).not.toContain("Iniciar nova conversa");
     expect(primary).not.toContain("SupportCallHeaderAction");
     expect(primary).not.toContain("Encerrar");
     expect(secondary).toContain("<SupportCallIndicator state={callController.state} />");
     expect(secondary).toContain("Encerrar");
-    expect(secondary).toContain("Mais ações do chat");
-    expect(secondary.indexOf("Encerrar")).toBeLessThan(secondary.indexOf("Mais ações do chat"));
+    expect(secondary).toContain("{actionsMenu}");
+    expect(secondary.indexOf("Encerrar")).toBeLessThan(secondary.indexOf("{actionsMenu}"));
+
+    const menuStart = panel.indexOf("const actionsMenu = (");
+    const menuEnd = panel.indexOf("  return (", menuStart);
+    expect(menuStart).toBeGreaterThan(0);
+    expect(menuEnd).toBeGreaterThan(menuStart);
+    const menu = panel.slice(menuStart, menuEnd);
+    expect(menu).toContain('aria-label="Mais ações do chat"');
+    expect(menu).toContain("Transferir atendimento");
+    expect(menu).toContain("Exportar transcrição (.md)");
+    expect(menu).toContain("Exportar transcrição (.txt)");
+    expect(menu).toContain("Silenciar som de notificação");
+
+    const inactiveStart = panel.indexOf("<SupportChatInactiveState");
+    expect(inactiveStart).toBeGreaterThan(0);
+    expect(inactiveStart).toBeLessThan(callStart);
+    const inactive = panel.slice(inactiveStart, callStart);
+    expect(inactive).toContain("statusLabel=");
+    expect(inactive).toContain("messageCount={sessionForUi?.messageCount ?? 0}");
+    expect(inactive).toContain("reason={inactiveReason}");
+    expect(inactive).toContain("hint={inactiveHint}");
+    expect(inactive).toContain("Reenviar convite");
+    expect(inactive).toContain("Iniciar nova conversa");
+    expect(inactive).toContain("menu={actionsMenu}");
+
     expect(composer).toContain("<SupportCallHeaderAction");
     expect(composer).toContain("compact");
     expect(composer.indexOf("<SupportCallHeaderAction")).toBeLessThan(composer.indexOf('aria-label="Enviar mensagem"'));

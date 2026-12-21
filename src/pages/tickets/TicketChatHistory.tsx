@@ -16,7 +16,7 @@ import { useTicketChatRealtime } from "@/hooks/useTicketChatRealtime";
 import { isImageAttachment, triggerBlobDownload } from "@/utils/chatAttachment";
 import { exportChatTranscript } from "@/utils/chatTranscriptExport";
 import { openTicketChatWindow, PopupBlockedError } from "./ticketChatLauncher";
-import { statusMessage } from "./SupportChatPanel";
+import { statusMessage, supportChatMessageCountLabel } from "./supportChatStatus";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Aba "Chat" do chamado — LISTA + HISTÓRICO (somente leitura).
@@ -307,7 +307,7 @@ export default function TicketChatHistory({ ticketId, agentId, clientId, siteId,
                   </span>
                   <span className="text-xs text-muted">
                     {session.startedByName ? session.startedByName + " · " : ""}
-                    {session.messageCount} mensagem(ns)
+                    {supportChatMessageCountLabel(session.messageCount)}
                   </span>
                 </button>
               );
