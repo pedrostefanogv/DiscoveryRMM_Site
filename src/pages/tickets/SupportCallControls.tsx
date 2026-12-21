@@ -147,15 +147,18 @@ export interface SupportCallHeaderActionProps {
   isOwner: boolean;
   canManage: boolean;
   onStartCall: () => void;
+  /** Variante só-ícone para a barra do compositor (ao lado de Enviar). */
+  compact?: boolean;
 }
 
-/** Botão Ligar do cabeçalho. Some quando o gate efetivo ou o papel não permite. */
+/** Botão Ligar. Some quando o gate efetivo ou o papel não permite. */
 export function SupportCallHeaderAction({
   state,
   conversationActive,
   isOwner,
   canManage,
   onStartCall,
+  compact = false,
 }: SupportCallHeaderActionProps) {
   const canOfferStart =
     state !== null &&
@@ -165,6 +168,23 @@ export function SupportCallHeaderAction({
     state.capabilities?.callAvailable === true &&
     (state.phase === "idle" || state.phase === "ended");
   if (!canOfferStart || !state) return null;
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        onClick={onStartCall}
+        disabled={state.busy !== null}
+        aria-label="Ligar para a pessoa atendida"
+        aria-busy={state.busy === "start" || undefined}
+        title="Iniciar chamada de voz/vídeo. O microfone só será pedido ao ligar."
+        data-testid="support-call-start-compact"
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-success/40 bg-success/10 text-success transition-all hover:bg-success/20 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/50 disabled:cursor-not-allowed disabled:opacity-45"
+      >
+        <Icon name={state.busy === "start" ? "progress_activity" : "videocam"} className={"h-4 w-4" + (state.busy === "start" ? " animate-spin" : "")} aria-hidden />
+      </button>
+    );
+  }
 
   return (
     <Button

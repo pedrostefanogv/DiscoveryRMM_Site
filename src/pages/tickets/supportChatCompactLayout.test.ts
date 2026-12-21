@@ -27,43 +27,34 @@ describe("chat de suporte — layout compacto de chamada e equipe", () => {
     expect(panel).not.toMatch(/<SupportCallControls\s/);
   });
 
-  it("task-22: status/mensagens à esquerda e badge WebRTC textual à direita", () => {
+  it("unifica status, equipe, WebRTC e ações em uma linha e move Ligar para o compositor", () => {
     const panel = source("SupportChatPanel.tsx");
     expect(panel).not.toContain("Iniciado por");
-    const statusStart = panel.indexOf('data-testid="support-chat-status-line"');
-    const actionsStart = panel.indexOf('data-testid="support-chat-actions-line"');
-    expect(statusStart).toBeGreaterThan(0);
-    expect(actionsStart).toBeGreaterThan(statusStart);
-    const statusLine = panel.slice(statusStart, actionsStart);
-    expect(statusLine).toContain('data-testid="support-chat-status-left"');
-    expect(statusLine).toContain("messageCount");
-    expect(statusLine).toContain('data-testid="support-chat-status-right"');
-    expect(statusLine).toContain("<SupportCallIndicator state={callController.state} />");
-    expect(statusLine.indexOf("<SupportCallIndicator state={callController.state} />")).toBeGreaterThan(
-      statusLine.indexOf('data-testid="support-chat-status-right"'),
-    );
-    expect(statusLine).not.toContain("SupportCallHeaderAction");
-    expect(statusLine).not.toContain("SupportChatTeamMenu");
-  });
-
-  it("task-22: Ligar/Equipe e primárias à esquerda; Encerrar antes do menu à direita", () => {
-    const panel = source("SupportChatPanel.tsx");
+    expect(panel).not.toContain('data-testid="support-chat-status-line"');
+    expect(panel).not.toContain('data-testid="support-chat-actions-line"');
     const primaryStart = panel.indexOf('data-testid="support-chat-primary-actions"');
     const secondaryStart = panel.indexOf('data-testid="support-chat-secondary-actions"');
     const callStart = panel.indexOf("{callController.state && (");
+    const composerStart = panel.indexOf("ref={composerBoxRef}");
     expect(primaryStart).toBeGreaterThan(0);
     expect(secondaryStart).toBeGreaterThan(primaryStart);
     expect(callStart).toBeGreaterThan(secondaryStart);
     const primary = panel.slice(primaryStart, secondaryStart);
     const secondary = panel.slice(secondaryStart, callStart);
-    expect(primary).toContain("<SupportCallHeaderAction");
+    const composer = panel.slice(composerStart);
+    expect(primary).toContain("messageCount");
     expect(primary).toContain("<SupportChatTeamMenu");
     expect(primary).toContain("Reenviar convite");
     expect(primary).toContain("Iniciar nova conversa");
+    expect(primary).not.toContain("SupportCallHeaderAction");
     expect(primary).not.toContain("Encerrar");
+    expect(secondary).toContain("<SupportCallIndicator state={callController.state} />");
     expect(secondary).toContain("Encerrar");
     expect(secondary).toContain("Mais ações do chat");
     expect(secondary.indexOf("Encerrar")).toBeLessThan(secondary.indexOf("Mais ações do chat"));
+    expect(composer).toContain("<SupportCallHeaderAction");
+    expect(composer).toContain("compact");
+    expect(composer.indexOf("<SupportCallHeaderAction")).toBeLessThan(composer.indexOf('aria-label="Enviar mensagem"'));
   });
 
   it("task-22: indicador não esconde o texto em viewport estreita (<sm)", () => {

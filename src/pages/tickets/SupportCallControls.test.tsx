@@ -227,6 +227,16 @@ describe("SupportCallHeaderAction", () => {
     const button = screen.getByRole("button", { name: "Ligar para a pessoa atendida" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
+
+  it("renderiza variante compact só-ícone para o compositor", () => {
+    const onStartCall = vi.fn();
+    render(<SupportCallHeaderAction {...headerProps({ onStartCall, compact: true })} />);
+    const button = screen.getByTestId("support-call-start-compact");
+    expect(button.getAttribute("aria-label")).toBe("Ligar para a pessoa atendida");
+    expect(button.textContent?.trim()).toBe("");
+    fireEvent.click(button);
+    expect(onStartCall).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("SupportCallControlsView — faixa compacta", () => {
