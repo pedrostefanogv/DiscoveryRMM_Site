@@ -103,4 +103,25 @@ describe('EntityHeaderActions', () => {
     expect(screen.queryByRole('button', { name: 'Mais ações' })).toBeNull();
     expect(screen.getByRole('button', { name: /Atualizar/ })).toBeTruthy();
   });
+
+  it('isola ações inline do desktop em wrapper hidden sm:contents sem conflitar com inline-flex do Button', () => {
+    render(
+      <EntityHeaderActions
+        isActive={true}
+        range="24h"
+        onRangeChange={vi.fn()}
+        onRefresh={vi.fn()}
+        isRefreshing={false}
+        menuTitle="Ações do cliente"
+        actions={[
+          { id: 'notify', label: 'Notificar', icon: 'notifications', onClick: vi.fn() },
+          { id: 'edit', label: 'Editar', icon: 'edit', onClick: vi.fn() },
+        ]}
+      />,
+    );
+
+    const desktopNotify = screen.getByRole('button', { name: 'Notificar' });
+    expect(desktopNotify.className).not.toContain('hidden');
+    expect(desktopNotify.parentElement?.className).toBe('hidden sm:contents');
+  });
 });

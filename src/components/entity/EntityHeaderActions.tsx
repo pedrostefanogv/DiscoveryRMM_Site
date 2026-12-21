@@ -102,9 +102,9 @@ export function EntityHeaderActions({
           variant="secondary"
           onClick={onRefresh}
           disabled={isRefreshing}
-          className="min-h-11 flex-1 justify-center sm:min-h-0 sm:flex-none"
+          className="flex-1 justify-center whitespace-nowrap sm:flex-none"
         >
-          <Icon name="refresh" className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} /> Atualizar
+          <Icon name="refresh" className={`h-4 w-4 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`} /> Atualizar
         </Button>
 
         {actions.length > 0 && (
@@ -115,31 +115,32 @@ export function EntityHeaderActions({
             aria-label="Mais ações"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface-light px-3.5 py-1.5 text-xs font-semibold text-foreground transition-all duration-200 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:hidden"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface-light px-3.5 py-1.5 text-xs font-semibold text-foreground transition-all duration-200 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:hidden"
           >
-            <Icon name="more_vert" className="h-4 w-4" /> Ações
+            <Icon name="more_vert" className="h-4 w-4 shrink-0" /> Ações
           </button>
         )}
 
-        {/* Ações secundárias inline no desktop */}
-        {actions.map((action) => {
-          const isDanger = action.variant === 'danger';
-          return (
-            <Button
-              key={action.id}
-              size="sm"
-              variant={isDanger ? 'danger' : 'ghost'}
-              onClick={action.onClick}
-              disabled={action.disabled}
-              title={action.title}
-              aria-label={action.iconOnlyDesktop ? action.label : undefined}
-              className="hidden sm:inline-flex"
-            >
-              <Icon name={action.icon} className="h-4 w-4" />
-              {!action.iconOnlyDesktop && action.label}
-            </Button>
-          );
-        })}
+        {/* Ações secundárias inline no desktop — wrapper evita conflito hidden vs inline-flex do Button */}
+        <div className="hidden sm:contents">
+          {actions.map((action) => {
+            const isDanger = action.variant === 'danger';
+            return (
+              <Button
+                key={action.id}
+                size="sm"
+                variant={isDanger ? 'danger' : 'ghost'}
+                onClick={action.onClick}
+                disabled={action.disabled}
+                title={action.title}
+                aria-label={action.iconOnlyDesktop ? action.label : undefined}
+              >
+                <Icon name={action.icon} className="h-4 w-4 shrink-0" />
+                {!action.iconOnlyDesktop && action.label}
+              </Button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Folha de ações no mobile */}
