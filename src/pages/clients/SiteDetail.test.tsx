@@ -235,6 +235,26 @@ describe('SiteDetail — abas de recursos', () => {
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['automationTasks'] });
   });
+
+  it('menu compacto de ações no mobile abre, exibe itens e fecha com Escape', () => {
+    renderPage('');
+
+    const trigger = screen.getByRole('button', { name: 'Mais ações' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(trigger);
+
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const menu = screen.getByRole('menu', { name: 'Ações do site' });
+    expect(within(menu).getByRole('menuitem', { name: /Notificar/ })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: /Conhecimento/ })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: /Editar/ })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: /Excluir site/ })).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Ações do site' })).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
 });
 
 describe('SiteDetail — ações em massa na aba Agentes', () => {

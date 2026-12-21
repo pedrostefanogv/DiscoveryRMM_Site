@@ -100,14 +100,35 @@ describe('NotificationBell — card de notificações', () => {
     expect(markAsReadMock).toHaveBeenCalledWith('n1');
   });
 
-  it('usa posicionamento fixo responsivo no mobile para não estourar à esquerda', () => {
+  it('usa posicionamento fixo responsivo no mobile via portal com backdrop e fundo opaco', () => {
     renderBell();
     openBell();
 
-    const heading = screen.getByText('Notificações');
-    const dropdown = heading.closest('.fixed');
-    expect(dropdown).toBeTruthy();
-    expect(dropdown?.className).toContain('inset-x-3');
-    expect(dropdown?.className).toContain('sm:absolute');
+    const dialog = screen.getByRole('dialog', { name: 'Notificações' });
+    expect(dialog.className).toContain('fixed');
+    expect(dialog.className).toContain('inset-x-3');
+    expect(dialog.className).toContain('bg-surface');
+    expect(dialog.className).not.toContain('bg-surface/90');
+    expect(dialog.parentElement).toBe(document.body);
+
+    const backdrop = dialog.previousElementSibling as HTMLElement;
+    expect(backdrop).toBeTruthy();
+    fireEvent.click(backdrop);
+    expect(screen.queryByRole('dialog', { name: 'Notificações' })).toBeNull();
+  });
+
+  it('exibe botão de excluir visível no mobile e desabilita ações em lote vazias', () => {
+    renderBell();
+    openBell();
+
+    const deleteBtn = screen.getByRole('button', { name: 'Excluir notificação' });
+    expect(deleteBtn.className).toContain('opacity-100');
+    expect(deleteBtn.className).toContain('sm:opacity-0');
+
+    const markAllBtn = screen.getByRole('button', { name: 'Marcar todas como lidas' }) as HTMLButtonElement;
+    expect(markAllBtn.disabled).toBe(true);
+
+    const dismissReadBtn = screen.getByRole('button', { name: 'Dispensar notificações lidas' }) as HTMLButtonElement;
+    expect(dismissReadBtn.disabled).toBe(false);
   });
 });

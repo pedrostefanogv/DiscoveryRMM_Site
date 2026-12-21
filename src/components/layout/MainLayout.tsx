@@ -273,11 +273,7 @@ export function MainLayout() {
           isDesktop ? (collapsed ? 'lg:ml-16' : 'lg:ml-60') : ''
         }`}
       >
-        <Header
-          onMenuClick={() => setMobileOpen(true)}
-          mobileMenuOpen={mobileOpen}
-          menuButtonRef={menuButtonRef}
-        />
+        <Header />
         <PwaBanner />
         <main className="flex-1 overflow-x-hidden overflow-y-auto px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 lg:px-8 lg:pb-8 lg:pt-6">
           <Outlet />
@@ -285,6 +281,7 @@ export function MainLayout() {
         <MobileBottomNav
           onOpenMenu={() => setMobileOpen(true)}
           mobileMenuOpen={mobileOpen}
+          menuButtonRef={menuButtonRef}
         />
       </div>
     </div>

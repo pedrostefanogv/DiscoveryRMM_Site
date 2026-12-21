@@ -275,6 +275,26 @@ describe('ClientDetail — abas de recursos', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['automationTasks'] });
   });
+
+  it('menu compacto de ações no mobile abre, exibe itens e fecha com Escape', () => {
+    renderPage('');
+
+    const trigger = screen.getByRole('button', { name: 'Mais ações' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(trigger);
+
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const menu = screen.getByRole('menu', { name: 'Ações do cliente' });
+    expect(within(menu).getByRole('menuitem', { name: /Notificar/ })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: /Conhecimento/ })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: /Editar/ })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: /Excluir cliente/ })).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Ações do cliente' })).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
 });
 
 describe('ClientDetail — ações em massa na aba Agentes', () => {

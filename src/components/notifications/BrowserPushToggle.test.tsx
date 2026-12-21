@@ -26,7 +26,7 @@ describe("BrowserPushToggle", () => {
 
     render(<BrowserPushToggle />);
 
-    expect(screen.getByText(/nao suporta notificacoes do sistema/i)).toBeTruthy();
+    expect(screen.getByText(/não suporta notificações do sistema/i)).toBeTruthy();
   });
 
   it("oferece ativar quando ha suporte e a permissao esta pendente", () => {
@@ -43,8 +43,9 @@ describe("BrowserPushToggle", () => {
     render(<BrowserPushToggle />);
 
     expect(screen.getByText("Ativo")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Enviar notificacao de teste" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Desativar notificacoes do navegador" })).toBeTruthy();
+    expect(screen.getByText(/2 dispositivos inscritos/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Enviar notificação de teste" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Desativar notificações do navegador" })).toBeTruthy();
   });
 
   it("explica o bloqueio quando a permissao foi negada", () => {
@@ -52,6 +53,6 @@ describe("BrowserPushToggle", () => {
 
     render(<BrowserPushToggle />);
 
-    expect(screen.getByText(/Permissao bloqueada/i)).toBeTruthy();
+    expect(screen.getByText(/Permissão bloqueada/i)).toBeTruthy();
   });
 });

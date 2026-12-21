@@ -14,7 +14,7 @@ import { useNowTick } from '@/hooks/useNowTick';
 import { useSoftwareInventorySnapshot } from '@/hooks/useSoftwareInventory';
 import { useSendScopeNotification } from '@/hooks/useAgentAlerts';
 import { useAuthorization } from '@/auth/authorization';
-import { Icon, Button, Card, CardHeader, Badge, Loading, ErrorDisplay, StatCard, PageHeader, ConfirmDialog, EmptyState } from '@/components/ui';
+import { Icon, Button, Card, CardHeader, Loading, ErrorDisplay, StatCard, PageHeader, ConfirmDialog, EmptyState } from '@/components/ui';
 import { NotesPanel } from '@/components/notes/NotesPanel';
 import { ScopedFilesTab } from '@/components/files/ScopedFilesTab';
 import { ClientFormModal } from '@/components/entity/ClientFormModal';
@@ -27,7 +27,8 @@ import { CreateDeployTokenModal } from '@/components/entity/CreateDeployTokenMod
 import { RecentTicketsCard } from '@/components/entity/RecentTicketsCard';
 import { RecentLogsCard } from '@/components/entity/RecentLogsCard';
 import { DashboardSummaryCard } from '@/components/entity/DashboardSummaryCard';
-import { WindowSelector, normalizeDashboardWindow } from '@/components/entity/WindowSelector';
+import { EntityHeaderActions, type EntityHeaderActionItem } from '@/components/entity/EntityHeaderActions';
+import { normalizeDashboardWindow } from '@/components/entity/WindowSelector';
 import NotificationComposerModal, { type NotificationPayload } from '@/components/notifications/NotificationComposerModal';
 import { isAgentOnlineNow } from '@/utils/agentStatus';
 import { TransferBeforeDeleteModal } from '@/components/agents/TransferBeforeDeleteModal';
@@ -336,56 +337,64 @@ export default function ClientDetail() {
           </>
         }
       >
-        <Badge color={c.isActive ? 'success' : 'slate'}>{c.isActive ? 'Ativo' : 'Inativo'}</Badge>
-        <WindowSelector value={range} onChange={handleWindowChange} />
-        <Button size="sm" variant="secondary" onClick={handleRefreshAll} disabled={isRefreshing}>
-          <Icon name="refresh" className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} /> Atualizar
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setNotifyOpen(true)}
-          disabled={totalAgents === 0 || !canNotifyAgents}
-          title={
-            !canNotifyAgents
-              ? 'Sem permissão para executar ações nos agentes'
-              : totalAgents === 0
-                ? 'Nenhum agente neste cliente'
-                : 'Enviar notificação para todos os agentes'
-          }
-        >
-          <Icon name="notifications" className="h-4 w-4" /> Notificar
-        </Button>
-        {canManageMaintenance && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setMaintenanceModalMode('enable')}
-            disabled={totalAgents === 0}
-            title={totalAgents === 0 ? 'Nenhum agente neste cliente' : 'Colocar todos os agentes do cliente em modo de manutenção'}
-          >
-            <Icon name="build" className="h-4 w-4" /> Manutenção
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => navigate(`/knowledge?clientId=${c.id}`)}
-        >
-          <Icon name="menu_book" className="h-4 w-4" /> Conhecimento
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => setEditClientOpen(true)}>
-          <Icon name="edit" className="h-4 w-4" /> Editar
-        </Button>
-        <Button
-          variant="danger"
-          size="sm"
-          onClick={handleDelete}
-          aria-label="Excluir cliente"
-          title="Excluir cliente"
-        >
-          <Icon name="delete" className="h-4 w-4" />
-        </Button>
+        <EntityHeaderActions
+          isActive={c.isActive}
+          range={range}
+          onRangeChange={handleWindowChange}
+          onRefresh={handleRefreshAll}
+          isRefreshing={isRefreshing}
+          menuTitle="Ações do cliente"
+          actions={[
+            {
+              id: 'notify',
+              label: 'Notificar',
+              icon: 'notifications',
+              onClick: () => setNotifyOpen(true),
+              disabled: totalAgents === 0 || !canNotifyAgents,
+              title: !canNotifyAgents
+                ? 'Sem permissão para executar ações nos agentes'
+                : totalAgents === 0
+                  ? 'Nenhum agente neste cliente'
+                  : 'Enviar notificação para todos os agentes',
+            },
+            ...(canManageMaintenance
+              ? [
+                  {
+                    id: 'maintenance',
+                    label: 'Manutenção',
+                    icon: 'build' as const,
+                    onClick: () => setMaintenanceModalMode('enable'),
+                    disabled: totalAgents === 0,
+                    title:
+                      totalAgents === 0
+                        ? 'Nenhum agente neste cliente'
+                        : 'Colocar todos os agentes do cliente em modo de manutenção',
+                  },
+                ]
+              : []),
+            {
+              id: 'knowledge',
+              label: 'Conhecimento',
+              icon: 'menu_book',
+              onClick: () => navigate(`/knowledge?clientId=${c.id}`),
+            },
+            {
+              id: 'edit',
+              label: 'Editar',
+              icon: 'edit',
+              onClick: () => setEditClientOpen(true),
+            },
+            {
+              id: 'delete',
+              label: 'Excluir cliente',
+              icon: 'delete',
+              onClick: handleDelete,
+              variant: 'danger',
+              iconOnlyDesktop: true,
+              title: 'Excluir cliente',
+            },
+          ] satisfies EntityHeaderActionItem[]}
+        />
       </PageHeader>
 
       {/* Stat Cards */}

@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from "@/components/ui";
 
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
+import { useTheme } from '@/theme/ThemeContext';
 import { useMyProfile } from '@/hooks/useIdentity';
 import { useSearch } from '@/hooks/useSearch';
 import { RealtimeConnectionStatus } from '@/components/RealtimeConnectionStatus';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
 import { SearchPalette } from '@/components/search/SearchPalette';
 import { SessionCountdown } from '@/components/auth/SessionCountdown';
-import { ThemeToggle } from '@/components/auth/ThemeToggle';
 
 function computeInitials(source: string | undefined | null): string {
   if (!source) return 'U';
@@ -65,15 +65,10 @@ function UserAvatar({ email, initials, className }: { email?: string; initials: 
   return <span className={className}>{initials}</span>;
 }
 
-interface HeaderProps {
-  onMenuClick: () => void;
-  mobileMenuOpen?: boolean;
-  menuButtonRef?: RefObject<HTMLButtonElement | null>;
-}
-
-export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: HeaderProps) {
+export function Header() {
   const navigate = useNavigate();
   const { logout, session, isAuthenticated } = useAuth();
+  const { mode, toggleMode } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
@@ -142,7 +137,7 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
     };
   }, [searchOpen, mobileSearchOpen]);
 
-  // Click outside para o menu do usuário
+  // Click outside e Escape para o menu do usuário
   useEffect(() => {
     if (!menuOpen) return;
 
@@ -151,10 +146,15 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
       if (menuRef.current.contains(event.target as Node)) return;
       setMenuOpen(false);
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
 
     document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [menuOpen]);
 
@@ -162,18 +162,6 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
     <header className="sticky top-0 z-20 border-b border-border bg-header/90 px-4 backdrop-blur-xl sm:px-6">
       <div className="flex h-16 items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <button
-            ref={menuButtonRef}
-            type="button"
-            onClick={onMenuClick}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-surface-light text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground sm:h-9 sm:w-9 lg:hidden"
-            aria-label="Abrir menu lateral"
-            aria-expanded={mobileMenuOpen}
-            aria-controls="main-sidebar"
-          >
-            <Icon name="menu" className="h-4 w-4" />
-          </button>
-
           <button
             type="button"
             onClick={() => {
@@ -230,7 +218,6 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
           </div>
           <RealtimeConnectionStatus />
           <NotificationBell />
-          <ThemeToggle />
           <div className="relative" ref={menuRef}>
             <button
               type="button"
@@ -270,6 +257,24 @@ export function Header({ onMenuClick, mobileMenuOpen = false, menuButtonRef }: H
                   className="flex w-full items-center gap-2 rounded-md px-3 py-3 text-left text-sm text-foreground transition-colors hover:bg-surface-hover sm:py-2"
                 >
                   <Icon name="person" className="h-4 w-4" /> Meu perfil
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    toggleMode();
+                    setMenuOpen(false);
+                  }}
+                  aria-label={mode === 'dark' ? 'Mudar para tema claro' : 'Mudar para tema escuro'}
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-3 py-3 text-left text-sm text-foreground transition-colors hover:bg-surface-hover sm:py-2"
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon name={mode === 'dark' ? 'light_mode' : 'dark_mode'} className="h-4 w-4" />
+                    {mode === 'dark' ? 'Tema claro' : 'Tema escuro'}
+                  </span>
+                  <span className="rounded bg-surface-light px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                    {mode === 'dark' ? 'Escuro' : 'Claro'}
+                  </span>
                 </button>
                 <button
                   type="button"

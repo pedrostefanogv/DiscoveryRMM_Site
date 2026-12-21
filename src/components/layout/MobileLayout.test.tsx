@@ -3,14 +3,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const { hasAnyPermissionMock } = vi.hoisted(() => ({
+const { hasAnyPermissionMock, toggleModeMock } = vi.hoisted(() => ({
   hasAnyPermissionMock: vi.fn((_perms?: string[]) => true),
+  toggleModeMock: vi.fn(),
 }));
 
 vi.mock('@/theme/ThemeContext', () => ({
   useTheme: () => ({
     mode: 'dark',
-    toggleMode: vi.fn(),
+    toggleMode: toggleModeMock,
     branding: {
       applicationName: 'Discovery RMM',
       companyName: 'Discovery',
@@ -90,12 +91,14 @@ describe('Layout mobile — Sidebar, Header e AuthLayout', () => {
     expect(closeBtn.className).toContain('w-11');
   });
 
-  it('Header no mobile oferece botão de busca que expande o campo global', () => {
+  it('Header no mobile remove botão de menu duplicado e oferece botão de busca que expande o campo global', () => {
     render(
       <MemoryRouter>
-        <Header onMenuClick={vi.fn()} />
+        <Header />
       </MemoryRouter>,
     );
+
+    expect(screen.queryByRole('button', { name: 'Abrir menu lateral' })).toBeNull();
 
     const searchToggle = screen.getByRole('button', { name: 'Abrir busca global' });
     expect(searchToggle.className).toContain('sm:hidden');
@@ -105,6 +108,26 @@ describe('Layout mobile — Sidebar, Header e AuthLayout', () => {
 
     expect(screen.getByLabelText('Buscar agentes, clientes, chamados')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Fechar busca global' })).toBeTruthy();
+  });
+
+  it('Header move o alternador de tema para dentro do menu do usuário', () => {
+    toggleModeMock.mockReset();
+    render(
+      <MemoryRouter>
+        <Header />
+      </MemoryRouter>,
+    );
+
+    // Fora do menu do usuário, não deve existir o botão de tema no topo
+    expect(screen.queryByRole('button', { name: /Mudar para tema/i })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Conta de Operador Teste' }));
+    const themeItem = screen.getByRole('menuitem', { name: 'Mudar para tema claro' });
+    expect(themeItem).toBeTruthy();
+
+    fireEvent.click(themeItem);
+    expect(toggleModeMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('AuthLayout oculta os 4 cards informativos no mobile (hidden lg:grid)', () => {
@@ -198,17 +221,19 @@ describe('Layout mobile — Sidebar, Header e AuthLayout', () => {
     expect(screen.getByText('Operações')).toBeTruthy();
     u4();
 
-    // 5. Filtragem por permissão em /agents (sem clients/sensors/patches)
+    // 5. Filtragem por permissão em /agents (sem clients/sensors/patches) e encaminhamento de ref no Menu
+    const menuRef = { current: null as HTMLButtonElement | null };
     hasAnyPermissionMock.mockImplementation((perms?: string[]) =>
       Boolean(perms?.includes('agents.view')),
     );
     render(
       <MemoryRouter initialEntries={['/agents']}>
-        <MobileBottomNav onOpenMenu={onOpenMenu} mobileMenuOpen={false} />
+        <MobileBottomNav onOpenMenu={onOpenMenu} mobileMenuOpen={false} menuButtonRef={menuRef} />
       </MemoryRouter>,
     );
     expect(screen.getByText('Agentes')).toBeTruthy();
     expect(screen.queryByText('Clientes')).toBeNull();
+    expect(menuRef.current).toBe(screen.getByRole('button', { name: 'Menu' }));
     hasAnyPermissionMock.mockImplementation(() => true);
   });
 

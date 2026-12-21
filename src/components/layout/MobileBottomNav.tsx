@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Icon, type MaterialSymbolName } from '@/components/ui';
 import { useAuthorization } from '@/auth/authorization';
@@ -6,6 +7,7 @@ import { AGENT_DETAIL_TAB_SLUGS } from '@/pages/agents/agentDetailUtils';
 interface MobileBottomNavProps {
   onOpenMenu: () => void;
   mobileMenuOpen: boolean;
+  menuButtonRef?: RefObject<HTMLButtonElement | null>;
 }
 
 interface BottomNavItem {
@@ -232,7 +234,7 @@ function isRouteItemActive(pathname: string, item: BottomNavItem): boolean {
   return pathname === targetPath || pathname.startsWith(`${targetPath}/`);
 }
 
-export function MobileBottomNav({ onOpenMenu, mobileMenuOpen }: MobileBottomNavProps) {
+export function MobileBottomNav({ onOpenMenu, mobileMenuOpen, menuButtonRef }: MobileBottomNavProps) {
   const { pathname } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { hasAnyPermission } = useAuthorization();
@@ -299,6 +301,7 @@ export function MobileBottomNav({ onOpenMenu, mobileMenuOpen }: MobileBottomNavP
         })}
         <li className="min-w-0 flex-1">
           <button
+            ref={menuButtonRef}
             type="button"
             onClick={onOpenMenu}
             aria-expanded={mobileMenuOpen}

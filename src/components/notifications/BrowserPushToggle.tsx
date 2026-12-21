@@ -9,9 +9,9 @@ import {
 } from "@/services/webPush";
 
 /**
- * Controle de notificacoes do navegador (Web Push) por dispositivo.
- * Sem Service Worker + permissao + inscricao no servidor, o console so avisa
- * o usuario enquanto a pagina esta aberta.
+ * Controle de notificações do navegador (Web Push) por dispositivo.
+ * Sem Service Worker + permissão + inscrição no servidor, o console só avisa
+ * o usuário enquanto a página está aberta.
  */
 export function BrowserPushToggle() {
   const { status, busy, error, subscriptionCount } = useWebPushState();
@@ -21,28 +21,28 @@ export function BrowserPushToggle() {
     const snapshot = getWebPushSnapshot();
 
     if (snapshot.status === "subscribed") {
-      toast.success("Notificacoes do navegador ativadas.");
+      toast.success("Notificações do navegador ativadas.");
       return;
     }
     if (snapshot.status === "denied") {
-      toast.error("Permissao de notificacao bloqueada no navegador.");
+      toast.error("Permissão de notificação bloqueada no navegador.");
       return;
     }
     if (snapshot.status === "server-disabled") {
-      toast.error("Web Push nao esta habilitado no servidor.");
+      toast.error("Web Push não está habilitado no servidor.");
       return;
     }
     if (snapshot.status === "unsupported") {
-      toast.error("Este navegador nao suporta notificacoes do sistema.");
+      toast.error("Este navegador não suporta notificações do sistema.");
       return;
     }
 
-    toast.error(snapshot.error ?? "Nao foi possivel ativar as notificacoes.");
+    toast.error(snapshot.error ?? "Não foi possível ativar as notificações.");
   };
 
   const handleDisable = async () => {
     await disableWebPush();
-    toast.success("Notificacoes do navegador desativadas.");
+    toast.success("Notificações do navegador desativadas.");
   };
 
   const handleTest = async () => {
@@ -58,44 +58,56 @@ export function BrowserPushToggle() {
         return;
       }
 
-      toast.success("Teste enviado para " + result.delivered + " dispositivo(s).");
+      const label =
+        result.delivered === 1 ? "1 dispositivo" : `${result.delivered} dispositivos`;
+      toast.success(`Teste enviado para ${label}.`);
     } catch {
-      toast.error("Falha ao enviar a notificacao de teste.");
+      toast.error("Falha ao enviar a notificação de teste.");
     }
   };
 
   if (status === "unsupported") {
     return (
-      <p className="text-xs text-muted">
-        Este navegador nao suporta notificacoes do sistema.
-      </p>
+      <div className="flex items-start gap-2.5 rounded-xl border border-border bg-surface-light px-3 py-2.5 text-xs text-muted">
+        <Icon name="notifications_off" className="mt-0.5 h-4 w-4 shrink-0" />
+        <p>Este navegador não suporta notificações do sistema.</p>
+      </div>
     );
   }
 
   if (status === "server-disabled") {
     return (
-      <p className="text-xs text-muted">
-        Notificacoes do navegador indisponiveis: Web Push nao configurado no servidor.
-      </p>
+      <div className="flex items-start gap-2.5 rounded-xl border border-border bg-surface-light px-3 py-2.5 text-xs text-muted">
+        <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0" />
+        <p>Notificações do navegador indisponíveis: Web Push não configurado no servidor.</p>
+      </div>
     );
   }
 
   if (status === "denied") {
     return (
-      <p className="text-xs text-muted">
-        Permissao bloqueada. Libere as notificacoes deste site nas configuracoes do navegador.
-      </p>
+      <div className="flex items-start gap-2.5 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-xs text-foreground">
+        <Icon name="block" className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+        <p>
+          Permissão bloqueada. Libere as notificações deste site nas configurações do navegador.
+        </p>
+      </div>
     );
   }
 
   if (status === "loading") {
-    return <p className="text-xs text-muted">Verificando notificacoes do navegador...</p>;
+    return (
+      <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-light px-3 py-2.5 text-xs text-muted">
+        <Icon name="progress_activity" className="h-4 w-4 shrink-0 animate-spin" />
+        <p>Verificando notificações do navegador...</p>
+      </div>
+    );
   }
 
   if (status === "error") {
     return (
-      <div className="flex items-center justify-between gap-3">
-        <p className="min-w-0 text-xs text-danger">{error}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2.5">
+        <p className="min-w-0 flex-1 text-xs text-danger">{error}</p>
         <Button size="sm" variant="ghost" onClick={() => void handleEnable()}>
           Tentar novamente
         </Button>
@@ -104,38 +116,53 @@ export function BrowserPushToggle() {
   }
 
   if (status === "subscribed") {
+    const deviceLabel =
+      subscriptionCount === 1
+        ? "1 dispositivo inscrito"
+        : `${subscriptionCount} dispositivos inscritos`;
+
     return (
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <Icon name="notifications_active" className="h-4 w-4 text-primary" />
-            Notificacoes do navegador
-            <Badge color="primary">Ativo</Badge>
-          </p>
-          <p className="mt-1 text-xs text-muted">
-            {subscriptionCount} dispositivo(s) inscrito(s). Voce recebe avisos mesmo com o console fechado.
-          </p>
+      <div className="rounded-xl border border-border bg-surface-light p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-success/15 text-success">
+              <Icon name="notifications_active" className="h-4 w-4" />
+            </span>
+            <p className="truncate text-sm font-medium text-foreground">
+              Notificações do navegador
+            </p>
+          </div>
+          <Badge color="success" className="shrink-0">
+            Ativo
+          </Badge>
         </div>
-        <div className="flex shrink-0 gap-1">
+
+        <p className="mt-1.5 text-xs leading-relaxed text-muted">
+          {deviceLabel} · Avisos mesmo com o console fechado.
+        </p>
+
+        <div className="mt-2.5 flex items-center gap-2">
           <Button
             size="sm"
-            variant="ghost"
+            variant="secondary"
             disabled={busy}
             onClick={() => void handleTest()}
-            aria-label="Enviar notificacao de teste"
-            title="Enviar notificacao de teste"
+            aria-label="Enviar notificação de teste"
+            title="Enviar notificação de teste"
+            className="flex-1 justify-center sm:flex-none"
           >
-            <Icon name="send" className="h-4 w-4" />
+            <Icon name="send" className="h-3.5 w-3.5" /> Testar
           </Button>
           <Button
             size="sm"
             variant="ghost"
             disabled={busy}
             onClick={() => void handleDisable()}
-            aria-label="Desativar notificacoes do navegador"
-            title="Desativar notificacoes do navegador"
+            aria-label="Desativar notificações do navegador"
+            title="Desativar notificações do navegador"
+            className="flex-1 justify-center sm:flex-none"
           >
-            <Icon name="notifications_off" className="h-4 w-4" />
+            <Icon name="notifications_off" className="h-3.5 w-3.5" /> Desativar
           </Button>
         </div>
       </div>
@@ -143,17 +170,26 @@ export function BrowserPushToggle() {
   }
 
   return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="min-w-0">
-        <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <Icon name="notifications_off" className="h-4 w-4 text-muted" />
-          Notificacoes do navegador
-        </p>
-        <p className="mt-1 text-xs text-muted">
-          Ative para receber avisos do console mesmo com a aba ou o navegador fechados.
-        </p>
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-light p-3">
+      <div className="flex min-w-0 items-start gap-2.5">
+        <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface text-muted">
+          <Icon name="notifications_off" className="h-4 w-4" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-foreground">
+            Notificações do navegador
+          </p>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted">
+            Receba avisos mesmo com a aba ou o navegador fechados.
+          </p>
+        </div>
       </div>
-      <Button size="sm" disabled={busy} onClick={() => void handleEnable()}>
+      <Button
+        size="sm"
+        disabled={busy}
+        onClick={() => void handleEnable()}
+        className="shrink-0"
+      >
         {busy ? <Icon name="progress_activity" className="h-4 w-4 animate-spin" /> : null}
         Ativar
       </Button>
