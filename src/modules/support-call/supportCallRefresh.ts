@@ -66,7 +66,7 @@ function broadcastRefresh(hint: SupportCallRefreshHint): boolean {
 
 /**
  * Pede aos controladores de chamada desta janela (e das outras janelas do mesmo
- * navegador) que façam `session.refresh()` agora. Sem API de servidor: quem
+ * navegador) que façam `session.refreshAfterCurrent()` agora. Sem API de servidor: quem
  * recebe filtra pelo sessionId do payload.
  */
 export function requestSupportCallRefresh(hint: SupportCallRefreshHint = {}): void {

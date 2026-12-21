@@ -54,6 +54,7 @@ function fakeSession(sessionId: string) {
     stopPolling: vi.fn(),
     dispose: vi.fn(async () => undefined),
     refresh: vi.fn(async () => snapshot),
+    refreshAfterCurrent: vi.fn(async () => snapshot),
     replaceSnapshot(next: SupportCallSessionState) {
       snapshot = next;
       for (const listener of listeners) listener();
@@ -219,7 +220,7 @@ describe("useSupportCallController", () => {
     expect(createSession).not.toHaveBeenCalled();
   });
 
-  it("recebe o aviso de chamada e faz refresh imediato só da sessão correspondente", async () => {
+  it("recebe o aviso e força refreshAfterCurrent só da sessão correspondente", async () => {
     vi.stubGlobal("BroadcastChannel", undefined);
     try {
       const sessions: ReturnType<typeof fakeSession>[] = [];
@@ -238,19 +239,21 @@ describe("useSupportCallController", () => {
       );
       await waitFor(() => expect(result.current.session).not.toBeNull());
       const active = sessions.find((session) => (session as unknown as SupportCallSession) === result.current.session)!;
-      expect(active.refresh).toBeDefined();
+      expect(active.refreshAfterCurrent).toBeDefined();
 
       requestSupportCallRefresh({ sessionId: "outra-sessao", callId: "call-x" });
-      expect(active.refresh).not.toHaveBeenCalled();
+      expect(active.refreshAfterCurrent).not.toHaveBeenCalled();
 
       requestSupportCallRefresh({ sessionId: "session-1", callId: "call-1", reason: "support_call_requested" });
-      await waitFor(() => expect(active.refresh).toHaveBeenCalledTimes(1));
-      expect(active.refresh).toHaveBeenCalledWith();
+      await waitFor(() => expect(active.refreshAfterCurrent).toHaveBeenCalledTimes(1));
+      expect(active.refreshAfterCurrent).toHaveBeenCalledWith();
+      // O aviso não usa o refresh coalescido: precisa de leitura nova depois do in-flight.
+      expect(active.refresh).not.toHaveBeenCalled();
 
       unmount();
       requestSupportCallRefresh({ sessionId: "session-1", callId: "call-2" });
       await Promise.resolve();
-      expect(active.refresh).toHaveBeenCalledTimes(1);
+      expect(active.refreshAfterCurrent).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }

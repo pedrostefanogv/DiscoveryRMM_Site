@@ -100,7 +100,9 @@ export function useSupportCallController({
     if (!session) return;
     return subscribeSupportCallRefresh((hint) => {
       if (hint.sessionId && hint.sessionId !== sessionId) return;
-      void session.refresh().catch(() => undefined);
+      // O aviso pode chegar com um poll antigo ainda em voo: esperar e ler de
+      // novo evita reutilizar uma resposta anterior ao /start.
+      void session.refreshAfterCurrent().catch(() => undefined);
     });
   }, [session, sessionId]);
 

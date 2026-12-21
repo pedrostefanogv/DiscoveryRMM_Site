@@ -72,13 +72,30 @@ export function NotificationBell() {
   // na janela separada do chat, via BroadcastChannel) para refazerem o GET
   // current agora, sem esperar o poll de 3s. O payload vira destino de chat
   // pelo parser existente — o clique no card abre o chat da sessão.
+  //
+  // A primeira carga é só a linha de base: o histórico (inclusive não lido) NÃO
+  // é um evento novo e não deve disparar refresh. Só itens que aparecem depois
+  // do seed — normalmente pela assinatura em tempo real — acordam o controller.
   const refreshedCallKeysRef = useRef(new Set<string>());
+  const notificationsSeededRef = useRef(false);
   useEffect(() => {
     const currentKeys = new Set<string>();
     for (const item of notifications) {
+      if (item.eventType === "support_call_requested") {
+        currentKeys.add(`${item.id}|${item.payloadJson ?? ""}`);
+      }
+    }
+    if (!notificationsSeededRef.current) {
+      // Espera a primeira consulta sair do loading para semear a lista inteira.
+      if (isLoading) return;
+      notificationsSeededRef.current = true;
+      refreshedCallKeysRef.current = currentKeys;
+      return;
+    }
+
+    for (const item of notifications) {
       if (item.eventType !== "support_call_requested") continue;
       const key = `${item.id}|${item.payloadJson ?? ""}`;
-      currentKeys.add(key);
       if (refreshedCallKeysRef.current.has(key)) continue;
       refreshedCallKeysRef.current.add(key);
       const target = parseNavigationTarget(item.payloadJson);
@@ -91,7 +108,7 @@ export function NotificationBell() {
     for (const key of Array.from(refreshedCallKeysRef.current)) {
       if (!currentKeys.has(key)) refreshedCallKeysRef.current.delete(key);
     }
-  }, [notifications]);
+  }, [isLoading, notifications]);
 
   const updateDesktopAnchor = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();

@@ -43,7 +43,7 @@ const {
     deleteNotificationMock: vi.fn(),
     notificationMock,
     supportCallNotificationMock,
-    notificationState: { current: [notificationMock] },
+    notificationState: { current: [notificationMock], loading: false },
     requestSupportCallRefreshMock: vi.fn(),
     openAgentSupportChatWindowMock: vi.fn(),
   };
@@ -53,7 +53,7 @@ vi.mock('@/hooks/useNotifications', () => ({
   useNotifications: () => ({
     notifications: notificationState.current,
     unreadCount: 0,
-    isLoading: false,
+    isLoading: notificationState.loading,
     isFetching: false,
     markAsRead: markAsReadMock,
     markAllAsRead: vi.fn(),
@@ -90,6 +90,7 @@ function openBell() {
 describe('NotificationBell — card de notificações', () => {
   beforeEach(() => {
     notificationState.current = [notificationMock];
+    notificationState.loading = false;
     markAsReadMock.mockReset().mockResolvedValue(undefined);
     deleteNotificationMock.mockReset().mockResolvedValue(undefined);
     requestSupportCallRefreshMock.mockReset();
@@ -144,9 +145,16 @@ describe('NotificationBell — card de notificações', () => {
     expect(markAsReadMock).toHaveBeenCalledWith('n1');
   });
 
-  it('acelera o controller e abre o chat da sessão ao receber support_call_requested', async () => {
-    notificationState.current = [supportCallNotificationMock];
-    renderBell();
+  it('acelera o controller e abre o chat da sessão ao receber support_call_requested nova', async () => {
+    const view = renderBell();
+    expect(requestSupportCallRefreshMock).not.toHaveBeenCalled();
+
+    notificationState.current = [supportCallNotificationMock, notificationMock];
+    view.rerender(
+      <MemoryRouter>
+        <NotificationBell />
+      </MemoryRouter>,
+    );
 
     await waitFor(() =>
       expect(requestSupportCallRefreshMock).toHaveBeenCalledWith({
@@ -169,6 +177,23 @@ describe('NotificationBell — card de notificações', () => {
     );
     await waitFor(() => expect(markAsReadMock).toHaveBeenCalledWith('call-notice-1'));
     expect(requestSupportCallRefreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('não acorda o controller pelo histórico de support_call_requested no primeiro carregamento', async () => {
+    notificationState.loading = true;
+    notificationState.current = [];
+    const view = renderBell();
+    expect(requestSupportCallRefreshMock).not.toHaveBeenCalled();
+
+    notificationState.loading = false;
+    notificationState.current = [supportCallNotificationMock];
+    view.rerender(
+      <MemoryRouter>
+        <NotificationBell />
+      </MemoryRouter>,
+    );
+    await Promise.resolve();
+    expect(requestSupportCallRefreshMock).not.toHaveBeenCalled();
   });
 
   it('usa posicionamento fixo responsivo no mobile via portal com backdrop e fundo opaco', () => {

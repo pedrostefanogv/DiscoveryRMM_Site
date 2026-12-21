@@ -335,7 +335,11 @@ export class SupportCallSession {
     }
   }
 
-  /** Busca a chamada corrente e a roster. Coalescido se já houver refresh em voo. */
+  /**
+   * Busca a chamada corrente e a roster. Coalescido se já houver refresh em voo
+   * (ótimo para polls repetidos); para um aviso que exige leitura nova depois
+   * desse in-flight, use `refreshAfterCurrent()`.
+   */
   refresh(): Promise<SupportCallSessionState> {
     if (this.disposed) {
       return Promise.reject(new SupportCallSessionError("disposed", "A sessão de chamada foi encerrada."));
@@ -348,6 +352,27 @@ export class SupportCallSession {
     };
     void run.then(clearRefresh, clearRefresh);
     return run;
+  }
+
+  /**
+   * Força uma leitura NOVA depois do refresh atualmente em voo.
+   *
+   * O refresh comum devolve o in-flight existente — se ele começou antes do
+   * support_call_requested, a resposta antiga não mostra a chamada. Aqui
+   * esperamos esse in-flight (mesmo se falhar) e disparamos um novo
+   * performRefresh. Vários pedidos durante o mesmo in-flight caem no mesmo
+   * refresh seguinte pela coalescência de refresh(). Atrás de um segundo
+   * in-flight (o próximo poll), o pedido também espera e lê de novo — sem timer
+   * nem loop: cada aviso gera, no máximo, uma leitura adicional.
+   */
+  refreshAfterCurrent(): Promise<SupportCallSessionState> {
+    if (this.disposed) {
+      return Promise.reject(new SupportCallSessionError("disposed", "A sessão de chamada foi encerrada."));
+    }
+    const pending = this.refreshInFlight;
+    if (!pending) return this.refresh();
+    // O in-flight pode ter falhado; a leitura nova ainda é útil e decide o estado.
+    return pending.catch(() => undefined).then(() => this.refresh());
   }
 
   /** Inicia uma chamada de voz (o microfone é pedido neste gesto) e arma o join automático no aceite. */

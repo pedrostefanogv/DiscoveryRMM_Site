@@ -5,6 +5,7 @@ import {
   type SupportCallJoinDto,
   type SupportCallLeaseDto,
   type SupportCallParticipantDto,
+  type SupportCallStateDto,
 } from "@/api/support-calls";
 import type { SupportCallMeshOptions, SupportCallMeshState } from "./meshTypes";
 import {
@@ -321,6 +322,16 @@ function createHarness(options: HarnessOptions = {}) {
   return { session, api, media, audio, video, meshes, transports };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 async function settle(): Promise<void> {
   for (let index = 0; index < 8; index += 1) await Promise.resolve();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -376,6 +387,81 @@ describe("SupportCallSession — estado, polling e início", () => {
     h.session.subscribe(listener);
     expect(h.session.getSnapshot()).toBe(state);
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("refreshAfterCurrent espera o in-flight antigo e traz a leitura nova com a chamada", async () => {
+    const h = createHarness();
+    const oldPoll = deferred<SupportCallStateDto>();
+    const active = makeCall();
+    h.api.current
+      .mockReturnValueOnce(oldPoll.promise)
+      .mockResolvedValueOnce({ hasCall: true, call: active });
+
+    const stale = h.session.refresh();
+    const after = h.session.refreshAfterCurrent();
+    expect(h.api.current).toHaveBeenCalledTimes(1);
+
+    // O poll começou ANTES do /start: responde sem chamada.
+    oldPoll.resolve({ hasCall: false });
+    expect((await stale).phase).toBe("idle");
+    expect(h.api.current).toHaveBeenCalledTimes(1);
+
+    const fresh = await after;
+    expect(h.api.current).toHaveBeenCalledTimes(2);
+    expect(fresh.phase).toBe("active");
+    expect(fresh.call?.id).toBe(CALL_ID);
+    expect(h.session.getSnapshot().phase).toBe("active");
+  });
+
+  it("vários refreshAfterCurrent no mesmo in-flight fazem uma única leitura adicional", async () => {
+    const h = createHarness();
+    const oldPoll = deferred<SupportCallStateDto>();
+    h.api.current
+      .mockReturnValueOnce(oldPoll.promise)
+      .mockResolvedValueOnce({ hasCall: true, call: makeCall() });
+
+    const stale = h.session.refresh();
+    const after = [
+      h.session.refreshAfterCurrent(),
+      h.session.refreshAfterCurrent(),
+      h.session.refreshAfterCurrent(),
+    ];
+    oldPoll.resolve({ hasCall: false });
+    await stale;
+    const states = await Promise.all(after);
+
+    expect(h.api.current).toHaveBeenCalledTimes(2);
+    expect(states.every((state) => state.phase === "active")).toBe(true);
+  });
+
+  it("refreshAfterCurrent ainda faz a leitura nova quando o in-flight falha", async () => {
+    const h = createHarness();
+    const oldPoll = deferred<SupportCallStateDto>();
+    h.api.current
+      .mockReturnValueOnce(oldPoll.promise)
+      .mockResolvedValueOnce({ hasCall: true, call: makeCall() });
+
+    const stale = h.session.refresh();
+    const after = h.session.refreshAfterCurrent();
+    oldPoll.reject(new Error("falha antiga"));
+    await expect(stale).rejects.toThrow("falha antiga");
+    const fresh = await after;
+
+    expect(h.api.current).toHaveBeenCalledTimes(2);
+    expect(fresh.phase).toBe("active");
+  });
+
+  it("refresh comum continua coalescendo no mesmo in-flight (sem leitura extra)", async () => {
+    const h = createHarness();
+    const pending = deferred<SupportCallStateDto>();
+    h.api.current.mockReturnValueOnce(pending.promise);
+    const first = h.session.refresh();
+    const second = h.session.refresh();
+    expect(second).toBe(first);
+    expect(h.api.current).toHaveBeenCalledTimes(1);
+    pending.resolve({ hasCall: false });
+    await Promise.all([first, second]);
+    expect(h.api.current).toHaveBeenCalledTimes(1);
   });
 
   it("propaga capabilities do GET current inclusive sem chamada e tolera API antiga", async () => {
