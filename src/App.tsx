@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react';
 import { RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
 import { ApiError } from '@/api';
+import { PortalApiError } from '@/portal/api/portalClient';
 import { ThemeProvider, useTheme } from '@/theme/ThemeContext';
 import { router } from '@/router';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -10,7 +12,7 @@ import { PwaUpdatePrompt } from '@/components/PwaUpdatePrompt';
 import { BrowserPushManager } from '@/components/notifications/BrowserPushManager';
 import { BrandingRealtimeSync } from '@/components/BrandingRealtimeSync';
 
-const queryClient = new QueryClient({
+const consoleQueryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 60_000,        // 1 min — dados considerados frescos
@@ -31,6 +33,28 @@ const queryClient = new QueryClient({
     // Mutations não são idempotentes (ex.: comandos restart/shutdown a agentes):
     // retry automático pode duplicar a operação quando a rede falha após o
     // servidor já ter processado a requisição.
+    mutations: {
+      retry: false,
+    },
+  },
+});
+
+const portalQueryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 60_000,
+      gcTime: 10 * 60_000,
+      retry: (failureCount, error) => {
+        if (error instanceof PortalApiError) {
+          const retryable = error.status >= 500 || error.status === 408 || error.status === 429;
+          return retryable && failureCount < 2;
+        }
+        return failureCount < 2;
+      },
+      retryDelay: (attemptIndex) => Math.min(1_000 * 2 ** attemptIndex, 8_000),
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: true,
+    },
     mutations: {
       retry: false,
     },
@@ -74,10 +98,38 @@ function AppToaster() {
   );
 }
 
+function isPortalPath(pathname: string): boolean {
+  return pathname === '/portal' || pathname.startsWith('/portal/');
+}
+
 export default function App() {
+  const [pathname, setPathname] = useState<string>(() => router.state.location.pathname);
+
+  useEffect(() => {
+    setPathname(router.state.location.pathname);
+    return router.subscribe((state) => {
+      setPathname(state.location.pathname);
+    });
+  }, []);
+
+  const isPortal = isPortalPath(pathname);
+
+  if (isPortal) {
+    return (
+      <ErrorBoundary>
+        <QueryClientProvider client={portalQueryClient}>
+          <ThemeProvider>
+            <RouterProvider router={router} />
+            <AppToaster />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider client={consoleQueryClient}>
         <ThemeProvider>
           <AuthProvider>
             <RouterProvider router={router} />

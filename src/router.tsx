@@ -1,12 +1,18 @@
-import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
+import { createBrowserRouter, Navigate, Outlet, useLocation, useNavigate, type RouteObject } from 'react-router-dom';
 import { MainLayout } from '@/components/layout/MainLayout';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Loading } from '@/components/ui';
 import { ErrorPage } from '@/components/ErrorPage';
 import { PageErrorBoundary } from '@/components/PageErrorBoundary';
 import { CatchAllRoute } from '@/components/CatchAllRoute';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { PermissionGate, PublicOnlyAuth, RequireAuth } from '@/auth/AuthGuards';
+import { PortalAuthProvider } from '@/portal/auth/PortalAuthContext';
+import { PublicOnlyPortalAuth, RequirePortalAuth } from '@/portal/auth/PortalAuthGuards';
+import { PortalLayout } from '@/portal/layout/PortalLayout';
+import { portalAuthApi } from '@/portal/api/portalAuth';
+import { PortalApiError } from '@/portal/api/portalClient';
+import { loadPortalAuthSession } from '@/portal/auth/portalStorage';
 
 // Lazy load all pages for code splitting
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
@@ -97,6 +103,90 @@ const PublicDownloadPage = lazy(() => import('@/pages/public/PublicDownloadPage'
 const PublicShareDownloadPage = lazy(() => import('@/pages/public/PublicShareDownloadPage'));
 const PublicClientUploadPage = lazy(() => import('@/pages/public/PublicClientUploadPage'));
 
+const PortalLoginPage = lazy(() => import('@/portal/pages/PortalLoginPage'));
+const PortalAuthCallbackPage = lazy(() => import('@/portal/pages/PortalAuthCallbackPage'));
+const PortalTicketsPage = lazy(() => import('@/portal/pages/PortalTicketsPage'));
+const PortalNewTicketPage = lazy(() => import('@/portal/pages/PortalNewTicketPage'));
+const PortalTicketDetailPage = lazy(() => import('@/portal/pages/PortalTicketDetailPage'));
+const PortalApprovalsPage = lazy(() => import('@/portal/pages/PortalApprovalsPage'));
+
+function isLocalConsoleHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+}
+
+function PortalRouteShell() {
+  return (
+    <PortalAuthProvider>
+      <Outlet />
+    </PortalAuthProvider>
+  );
+}
+
+export function PortalHostGate({ children }: { children: React.ReactNode }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const shouldProbeHost =
+    location.pathname === '/' &&
+    Boolean(hostname) &&
+    !isLocalConsoleHost(hostname) &&
+    typeof fetch === 'function';
+
+  const [checking, setChecking] = useState<boolean>(() => {
+    if (!shouldProbeHost) return false;
+    try {
+      const cached = window.sessionStorage.getItem(`discovery.portal.host:${hostname}`);
+      return cached !== 'console';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    if (!shouldProbeHost) return;
+    let cancelled = false;
+
+    void portalAuthApi
+      .discover({}, { timeoutMs: 4_000 })
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.portalEnabled) {
+          const portalSession = loadPortalAuthSession();
+          const target = portalSession.accessToken ? '/portal/tickets' : '/portal/login';
+          navigate(target, { replace: true });
+          return;
+        }
+        try {
+          window.sessionStorage.setItem(`discovery.portal.host:${hostname}`, 'console');
+        } catch {
+          // ignore
+        }
+        setChecking(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof PortalApiError && err.status === 404) {
+          try {
+            window.sessionStorage.setItem(`discovery.portal.host:${hostname}`, 'console');
+          } catch {
+            // ignore
+          }
+        }
+        setChecking(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hostname, navigate, shouldProbeHost]);
+
+  if (checking) {
+    return <Loading message="Verificando portal..." />;
+  }
+
+  return <>{children}</>;
+}
+
 const KNOWLEDGE_VIEW_PERMISSIONS = [
   'KnowledgeBase.View',
   'KnowledgeBase.*',
@@ -154,6 +244,64 @@ function applyPageErrorBoundary(routeList: RouteObject[]): RouteObject[] {
 
 export const routes: RouteObject[] = [
   {
+    path: '/portal',
+    element: <PortalRouteShell />,
+    errorElement: <ErrorPage />,
+    children: applyPageErrorBoundary([
+      {
+        index: true,
+        element: <Navigate to="/portal/tickets" replace />,
+      },
+      {
+        path: 'auth/callback',
+        element: <AuthLazyPage><PortalAuthCallbackPage /></AuthLazyPage>,
+      },
+      {
+        element: <PublicOnlyPortalAuth />,
+        children: [
+          {
+            path: 'login',
+            element: <AuthLazyPage><PortalLoginPage /></AuthLazyPage>,
+          },
+          {
+            path: ':slug/login',
+            element: <AuthLazyPage><PortalLoginPage /></AuthLazyPage>,
+          },
+        ],
+      },
+      {
+        element: <RequirePortalAuth />,
+        children: [
+          {
+            element: <PortalLayout />,
+            children: [
+              {
+                path: 'tickets',
+                element: <LazyPage><PortalTicketsPage /></LazyPage>,
+              },
+              {
+                path: 'tickets/new',
+                element: <LazyPage><PortalNewTicketPage /></LazyPage>,
+              },
+              {
+                path: 'tickets/:id',
+                element: <LazyPage><PortalTicketDetailPage /></LazyPage>,
+              },
+              {
+                path: 'approvals',
+                element: <LazyPage><PortalApprovalsPage /></LazyPage>,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        path: '*',
+        element: <Navigate to="/portal/tickets" replace />,
+      },
+    ]),
+  },
+  {
     path: '/download',
     errorElement: <ErrorPage />,
     children: applyPageErrorBoundary([
@@ -205,7 +353,11 @@ export const routes: RouteObject[] = [
   },
   {
     path: '/',
-    element: <RequireAuth />,
+    element: (
+      <PortalHostGate>
+        <RequireAuth />
+      </PortalHostGate>
+    ),
     errorElement: <ErrorPage />,
     children: applyPageErrorBoundary([
       {

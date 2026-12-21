@@ -29,6 +29,8 @@ export interface TicketChatMessage {
   clientMessageId?: string;
   authorKind: TicketChatAuthorKind | string;
   authorUserId?: string | null;
+  authorClientUserId?: string | null;
+  authorAuthMethod?: string | null;
   authorName?: string | null;
   body: string;
   createdAt: string;
@@ -40,6 +42,10 @@ export interface TicketChatSession {
   /** Nulo em conversa AVULSA (sem chamado), aberta pela lista/detalhe do agent. */
   ticketId: string | null;
   agentId?: string | null;
+  clientUserId?: string | null;
+  clientUserName?: string | null;
+  clientUserAuthMethod?: string | null;
+  initiatedByKind?: "support" | "client_user" | string | null;
   status: TicketChatSessionStatus | string;
   startedByUserId?: string | null;
   startedByName?: string | null;

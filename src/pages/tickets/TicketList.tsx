@@ -54,6 +54,7 @@ import { selectableTemplates } from '@/utils/ticketTemplateSelection';
 import { buildCreateTicketPayload } from '@/utils/ticketCreatePayload';
 import { TicketSchemaFieldInput } from '@/components/tickets/TicketSchemaFieldInput';
 import { TicketStateBadge, stateColorVars } from '@/components/tickets/TicketStateBadge';
+import { RequesterIdentityBadge } from '@/components/tickets/RequesterIdentityBadge';
 import { TicketAnswerSemanticSearchPanel } from '@/components/tickets/TicketAnswerSemanticSearchPanel';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
@@ -856,7 +857,17 @@ export default function TicketList() {
         <div className="flex items-center gap-3">
           <Icon name="confirmation_number" className="h-4 w-4 shrink-0 text-primary" />
           <div className="min-w-0">
-            <p className="truncate font-medium text-foreground">{ticket.title}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="truncate font-medium text-foreground">{ticket.title}</p>
+              {(ticket.requesterClientUserId || ticket.requesterAuthMethod || (ticket.agentId && !ticket.requesterUserId)) && (
+                <RequesterIdentityBadge
+                  requesterClientUserId={ticket.requesterClientUserId}
+                  requesterUserId={ticket.requesterUserId}
+                  requesterAuthMethod={ticket.requesterAuthMethod}
+                  agentId={ticket.agentId}
+                />
+              )}
+            </div>
             <p className="truncate text-xs text-muted">{ticket.category ?? 'Sem categoria'}</p>
           </div>
         </div>
@@ -977,9 +988,11 @@ export default function TicketList() {
     const isPreviewTarget = hoverPreviewTicketId === ticket.id;
     const previewTicket = isPreviewTarget && hoverPreviewTicket ? hoverPreviewTicket : ticket;
     const assigneeLabel = resolveUserDisplayName(iamUsersById, previewTicket.assignedToUserId);
-    const requesterLabel = previewTicket.requesterUserId
-      ? resolveUserDisplayName(iamUsersById, previewTicket.requesterUserId)
-      : 'Não informado';
+    const requesterLabel = previewTicket.requesterClientUserName
+      ? previewTicket.requesterClientUserName
+      : previewTicket.requesterUserId
+        ? resolveUserDisplayName(iamUsersById, previewTicket.requesterUserId)
+        : 'Não informado';
     const watcherItems = isPreviewTarget ? (hoverPreviewWatchersQuery.data ?? []) : [];
     const watcherNames = watcherItems.map((watcher) => resolveUserDisplayName(iamUsersById, watcher.userId));
     const watcherSummary = !isPreviewTarget || hoverPreviewWatchersQuery.isLoading
@@ -1046,7 +1059,19 @@ export default function TicketList() {
           <TicketHoverInfo
             icon={<Icon name="account_circle" className="h-3.5 w-3.5" />}
             label="Solicitante"
-            value={requesterLabel}
+            value={
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <span className="truncate">{requesterLabel}</span>
+                {(previewTicket.requesterClientUserId || previewTicket.requesterAuthMethod || (previewTicket.agentId && !previewTicket.requesterUserId)) && (
+                  <RequesterIdentityBadge
+                    requesterClientUserId={previewTicket.requesterClientUserId}
+                    requesterUserId={previewTicket.requesterUserId}
+                    requesterAuthMethod={previewTicket.requesterAuthMethod}
+                    agentId={previewTicket.agentId}
+                  />
+                )}
+              </span>
+            }
           />
           <TicketHoverInfo
             icon={<Icon name="desktop_windows" className="h-3.5 w-3.5" />}

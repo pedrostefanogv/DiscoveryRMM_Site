@@ -63,6 +63,7 @@ import {
   type SupportCallViewError,
 } from "./SupportCallControls";
 import { SupportCallIndicator } from "./SupportCallIndicator";
+import { RequesterIdentityBadge } from "@/components/tickets/RequesterIdentityBadge";
 import { SupportCallRemoteMedia, SupportCallVideoOverlay } from "./SupportCallRemoteMedia";
 import { PopupBlockedError } from "./ticketChatLauncher";
 import {
@@ -1137,6 +1138,15 @@ export default function SupportChatPanel({
           {sessionForUi?.messageCount ? (
             <span className="text-xs text-muted">{sessionForUi.messageCount} mensagem(ns)</span>
           ) : null}
+          {(sessionForUi?.clientUserId || sessionForUi?.clientUserAuthMethod || sessionForUi?.agentId) && (
+            <RequesterIdentityBadge
+              requesterClientUserId={sessionForUi?.clientUserId}
+              requesterAuthMethod={sessionForUi?.clientUserAuthMethod}
+              agentId={sessionForUi?.agentId}
+              requesterName={sessionForUi?.clientUserName}
+              showName={Boolean(sessionForUi?.clientUserName)}
+            />
+          )}
           {sessionForUi && (
             <SupportChatTeamMenu
               sessionId={sessionForUi.id}
@@ -1557,10 +1567,18 @@ export default function SupportChatPanel({
                       </div>
                     )}
                     {(!groupedWithNext || isOptimistic) && (
-                      <span className="mt-1 text-[11px] text-muted">
-                        {(message.authorName || (isOwnMessage(message) ? "Suporte" : "Usuário")) +
-                          (message.createdAt ? " · " + formatDateTime(message.createdAt) : "") +
-                          (isOptimistic ? " · enviando…" : "")}
+                      <span className="mt-1 inline-flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+                        <span>
+                          {(message.authorName || (isOwnMessage(message) ? "Suporte" : "Usuário")) +
+                            (message.createdAt ? " · " + formatDateTime(message.createdAt) : "") +
+                            (isOptimistic ? " · enviando…" : "")}
+                        </span>
+                        {(message.authorClientUserId || message.authorAuthMethod) && (
+                          <RequesterIdentityBadge
+                            requesterClientUserId={message.authorClientUserId}
+                            requesterAuthMethod={message.authorAuthMethod}
+                          />
+                        )}
                       </span>
                     )}
                   </div>

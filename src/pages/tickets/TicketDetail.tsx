@@ -47,6 +47,7 @@ import { TicketRelationsSection } from '@/components/tickets/TicketRelationsSect
 import { TicketWorklogsSection } from '@/components/tickets/TicketWorklogsSection';
 import { TicketSubtasksSection } from '@/components/tickets/TicketSubtasksSection';
 import { TicketApprovalsSection } from '@/components/tickets/TicketApprovalsSection';
+import { RequesterIdentityBadge } from '@/components/tickets/RequesterIdentityBadge';
 import { RequesterPickerModal } from '@/components/tickets/RequesterPickerModal';
 import { AgentPickerModal } from '@/components/tickets/AgentPickerModal';
 import { DepartmentPickerModal } from '@/components/tickets/DepartmentPickerModal';
@@ -483,6 +484,10 @@ export default function TicketDetail() {
             assignedToUserId={t.assignedToUserId}
             departmentId={t.departmentId}
             requesterUserId={t.requesterUserId ?? null}
+            requesterClientUserId={t.requesterClientUserId ?? null}
+            requesterClientUserName={t.requesterClientUserName ?? null}
+            requesterClientUserEmail={t.requesterClientUserEmail ?? null}
+            requesterAuthMethod={t.requesterAuthMethod ?? null}
             agentId={t.agentId}
             clientId={t.clientId}
             siteId={t.siteId}
@@ -1559,6 +1564,10 @@ function TicketSummaryPanel({
   assignedToUserId,
   departmentId,
   requesterUserId,
+  requesterClientUserId,
+  requesterClientUserName,
+  requesterClientUserEmail,
+  requesterAuthMethod,
   agentId,
   clientId,
   siteId,
@@ -1577,6 +1586,10 @@ function TicketSummaryPanel({
   assignedToUserId: string | null;
   departmentId: string | null;
   requesterUserId: string | null;
+  requesterClientUserId?: string | null;
+  requesterClientUserName?: string | null;
+  requesterClientUserEmail?: string | null;
+  requesterAuthMethod?: string | null;
   agentId: string | null;
   clientId: string;
   siteId: string | null;
@@ -1708,9 +1721,13 @@ function TicketSummaryPanel({
   );
   const departmentName =
     (departmentsQuery.data ?? []).find((department) => department.id === departmentId)?.name ?? null;
-  const requesterDisplayName = requesterUserId
-    ? resolveUserDisplayName(iamUsersById, requesterUserId)
-    : null;
+  const requesterDisplayName = requesterClientUserName
+    ? requesterClientUserEmail
+      ? `${requesterClientUserName} (${requesterClientUserEmail})`
+      : requesterClientUserName
+    : requesterUserId
+      ? resolveUserDisplayName(iamUsersById, requesterUserId)
+      : null;
 
   const changeRequester = (userId: string | null) => {
     updateRequester.mutate(
@@ -2062,7 +2079,17 @@ function TicketSummaryPanel({
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="break-words">{requesterDisplayName ?? 'Não informado'}</p>
-                {!requesterUserId && (
+                {(requesterClientUserId || requesterAuthMethod || (agentId && !requesterUserId)) && (
+                  <div className="mt-1">
+                    <RequesterIdentityBadge
+                      requesterClientUserId={requesterClientUserId}
+                      requesterUserId={requesterUserId}
+                      requesterAuthMethod={requesterAuthMethod}
+                      agentId={agentId}
+                    />
+                  </div>
+                )}
+                {!requesterUserId && !requesterClientUserId && (
                   <p className="mt-1 text-xs text-muted">
                     Vincule o solicitante para restringir a avaliação.
                   </p>
@@ -2489,6 +2516,8 @@ function MergeTicketsModal({
 type CommentItem = {
   id: string;
   author: string;
+  authorClientUserId?: string | null;
+  authorAuthMethod?: string | null;
   content: string;
   isInternal: boolean;
   createdAt: string;
@@ -2772,6 +2801,12 @@ function CommentsPanel({
                 </div>
                 <div className="mt-1 flex items-center gap-2 text-xs text-muted">
                   <span className="text-sm font-medium text-foreground">{c.author}</span>
+                  {(c.authorClientUserId || c.authorAuthMethod) && (
+                    <RequesterIdentityBadge
+                      requesterClientUserId={c.authorClientUserId}
+                      requesterAuthMethod={c.authorAuthMethod}
+                    />
+                  )}
                   <span className="text-xs text-muted">{formatDateTime(c.createdAt)}</span>
                   {c.isInternal && <Badge color="warning"><Icon name="lock" className="mr-1 h-3 w-3" />Interno</Badge>}
                   {deleted && (

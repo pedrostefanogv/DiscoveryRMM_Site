@@ -34,6 +34,7 @@ import { isAgentOnlineNow } from '@/utils/agentStatus';
 import { TransferBeforeDeleteModal } from '@/components/agents/TransferBeforeDeleteModal';
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import { ScopePoliciesTab } from '@/components/automation/ScopePoliciesTab';
+import { ClientSsoSettingsTab } from './ClientSsoSettingsTab';
 import { ensureArray } from '@/utils/ensureArray';
 import { AlertScopeType } from '@/api';
 import type { Site, Agent, Ticket, LogEntry } from '@/api';
@@ -51,9 +52,9 @@ function scrollToSection(id: string) {
  * empurrava as abas para baixo da dobra. ?tab=sites/chamados/logs/agentes
  * continua funcionando como deep link.
  */
-type ClientTab = 'info' | 'sites' | 'chamados' | 'logs' | 'agentes' | 'policies' | 'arquivos';
+type ClientTab = 'info' | 'sites' | 'chamados' | 'logs' | 'agentes' | 'policies' | 'arquivos' | 'sso';
 
-const CLIENT_TAB_IDS: ClientTab[] = ['info', 'sites', 'chamados', 'logs', 'agentes', 'policies', 'arquivos'];
+const CLIENT_TAB_IDS: ClientTab[] = ['info', 'sites', 'chamados', 'logs', 'agentes', 'policies', 'arquivos', 'sso'];
 
 
 export default function ClientDetail() {
@@ -96,6 +97,19 @@ export default function ClientDetail() {
   // Enviar notificação é uma ação de execução no endpoint (Agents.Execute).
   const canNotifyAgents = hasAnyPermission(['Agents.Execute', 'Agents.Edit', 'agents.*', 'admin.*']);
   const canEditClient = hasAnyPermission(['Clients.Edit', 'clients.*', 'admin.*']);
+  const canViewSso = hasAnyPermission([
+    'ClientPortalSso.View',
+    'ClientPortalSso.Edit',
+    'Clients.View',
+    'clients.*',
+    'admin.*',
+  ]);
+  const canEditSso = hasAnyPermission([
+    'ClientPortalSso.Edit',
+    'Clients.Edit',
+    'clients.*',
+    'admin.*',
+  ]);
   const clientDashboard = useDashboardSummary({ clientId: id! }, range, { enabled: !!id });
 
   // Subscribe to client-scoped NATS dashboard events for targeted refetch.
@@ -137,8 +151,11 @@ export default function ClientDetail() {
       { id: 'agentes', label: 'Agentes', icon: 'desktop_windows', badge: agentsArray.length },
       { id: 'policies', label: 'Políticas', icon: 'verified_user' },
       { id: 'arquivos', label: 'Arquivos', icon: 'folder' },
+      ...(canViewSso
+        ? [{ id: 'sso', label: 'SSO & Portal', icon: 'verified_user' } satisfies DetailTab<ClientTab>]
+        : []),
     ],
-    [sitesArray.length, ticketsArray.length, logsArray.length, agentsArray.length],
+    [sitesArray.length, ticketsArray.length, logsArray.length, agentsArray.length, canViewSso],
   );
 
   const clientName = client.data?.name ?? '';
@@ -636,6 +653,15 @@ export default function ClientDetail() {
           <Card>
             <ScopedFilesTab scope={1} clientId={c.id} entityName={c.name} />
           </Card>
+        )}
+
+        {activeTab === 'sso' && canViewSso && (
+          <ClientSsoSettingsTab
+            key={`client:${c.id}:sso`}
+            clientId={c.id}
+            clientName={c.name}
+            canEdit={canEditSso}
+          />
         )}
       </div>
 

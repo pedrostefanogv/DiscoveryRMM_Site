@@ -1,6 +1,8 @@
 export * from "./types";
 export { api, ApiError, configureApiClient } from "./client";
 export { clientsApi } from "./clients";
+export { clientSsoApi } from "./client-sso";
+export type { ListClientPortalUsersParams } from "./client-sso";
 export { sitesApi } from "./sites";
 export { agentsApi } from "./agents";
 export { patchesApi, patchPolicyApi, patchActionsApi, agentPatchesApi } from "./patches";

@@ -276,9 +276,12 @@ export interface TicketApprovalItem {
   status: TicketApprovalStatus;
   requestedByUserId?: string | null;
   requestedByName?: string | null;
-  approverUserId: string;
-  approverName: string;
+  approverUserId?: string | null;
+  approverName?: string | null;
+  approverClientUserId?: string | null;
+  approverClientUserName?: string | null;
   decidedByUserId?: string | null;
+  decidedByClientUserId?: string | null;
   decidedByName?: string | null;
   decisionComment?: string | null;
   pauseSla: boolean;

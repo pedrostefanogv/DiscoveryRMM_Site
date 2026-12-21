@@ -97,6 +97,18 @@ export default [
       ],
     },
   },
+  {
+    files: ["src/portal/auth/PortalAuthContext.tsx"],
+    rules: {
+      "react-refresh/only-export-components": [
+        "warn",
+        {
+          allowConstantExport: true,
+          allowExportNames: ["usePortalAuth"],
+        },
+      ],
+    },
+  },
   // O modulo de icones expoe, junto do componente FileIcon, o mapa de visuais e
   // os helpers puros usados pelos testes e pelas grades de miniaturas. Mesma
   // decisao do ThemeContext: nomear o que e intencional em vez de desligar a

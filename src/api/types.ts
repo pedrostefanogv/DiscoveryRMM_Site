@@ -118,6 +118,9 @@ export interface Client {
   name: string;
   notes: string | null;
   isActive: boolean;
+  portalSlug?: string | null;
+  portalCustomDomain?: string | null;
+  portalCustomDomainVerified?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -801,6 +804,11 @@ export interface Ticket {
   templateName?: string | null;
   /** Solicitante (quem abriu). Ausente = legado ou aberto pelo chat/agent. */
   requesterUserId?: string | null;
+  /** Solicitante externo (usuário do portal/SSO). */
+  requesterClientUserId?: string | null;
+  requesterClientUserName?: string | null;
+  requesterClientUserEmail?: string | null;
+  requesterAuthMethod?: PortalAuthMethod | string | null;
   /** SLA violado (vem do TicketListItemDto). */
   slaBreached?: boolean;
   /** SLA pausado: chamado está num estado com "desconsiderar SLA". */
@@ -1529,6 +1537,9 @@ export interface TicketComment {
   id: string;
   ticketId: string;
   author: string;
+  authorUserId?: string | null;
+  authorClientUserId?: string | null;
+  authorAuthMethod?: PortalAuthMethod | string | null;
   content: string;
   isInternal: boolean;
   createdAt: string;
@@ -5807,5 +5818,195 @@ export interface SensorFleetSummary {
   counts: SensorFleetCounts;
   byType: SensorFleetByType[];
   top: SensorFleetAgent[];
+}
+
+// ── Client Portal & Multi-Tenant SSO ────────────────────────────────────────
+
+export type ClientIdentityProviderType = "oidc" | "saml2";
+
+export type AgentUserAuthMode = "optional" | "encouraged" | "required";
+
+export type PortalRole = "member" | "site_manager" | "client_manager";
+
+export type PortalAuthMethod = "oidc" | "saml2" | "ad_agent_asserted";
+
+export interface ClientIdentityProviderConfigDto {
+  // OIDC fields
+  authority?: string | null;
+  clientId?: string | null;
+  clientSecret?: string | null;
+  authorizationEndpoint?: string | null;
+  tokenEndpoint?: string | null;
+  userInfoEndpoint?: string | null;
+  jwksUri?: string | null;
+  endSessionEndpoint?: string | null;
+  scopes?: string[] | null;
+  tenantId?: string | null;
+
+  // SAML 2.0 fields
+  samlEntityId?: string | null;
+  samlSsoUrl?: string | null;
+  samlSloUrl?: string | null;
+  samlBinding?: string | null;
+  samlSigningCertificatesPem?: string[] | null;
+  signAuthnRequests?: boolean;
+  spSigningCertificatePem?: string | null;
+  spSigningPrivateKeyPem?: string | null;
+
+  // Claim mappings
+  emailClaim?: string | null;
+  nameClaim?: string | null;
+  subjectClaim?: string | null;
+  departmentClaim?: string | null;
+}
+
+export interface ClientSsoProviderConfigViewDto {
+  authority: string | null;
+  clientId: string | null;
+  hasClientSecret: boolean;
+  clientSecretMasked: string | null;
+  authorizationEndpoint: string | null;
+  tokenEndpoint: string | null;
+  userInfoEndpoint: string | null;
+  jwksUri: string | null;
+  endSessionEndpoint: string | null;
+  scopes: string[];
+  tenantId: string | null;
+  samlEntityId: string | null;
+  samlSsoUrl: string | null;
+  samlSloUrl: string | null;
+  samlBinding: string | null;
+  samlSigningCertificatesPem: string[];
+  signAuthnRequests: boolean;
+  hasSpSigningPrivateKey: boolean;
+  emailClaim: string | null;
+  nameClaim: string | null;
+  subjectClaim: string | null;
+  departmentClaim: string | null;
+}
+
+export interface ClientIdentityProviderDto {
+  id: string;
+  clientId: string;
+  providerType: ClientIdentityProviderType;
+  displayName: string;
+  isEnabled: boolean;
+  isDefault: boolean;
+  allowIdpInitiatedSaml: boolean;
+  jitProvisioningEnabled: boolean;
+  allowedEmailDomains: string[];
+  autoLinkByVerifiedEmail: boolean;
+  issuer: string | null;
+  metadataUrl: string | null;
+  certificateThumbprints: string[];
+  configuration: ClientSsoProviderConfigViewDto;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertClientIdentityProviderRequest {
+  providerType: ClientIdentityProviderType;
+  displayName: string;
+  isEnabled: boolean;
+  isDefault: boolean;
+  allowIdpInitiatedSaml?: boolean;
+  jitProvisioningEnabled: boolean;
+  allowedEmailDomains?: string[] | null;
+  autoLinkByVerifiedEmail: boolean;
+  issuer?: string | null;
+  metadataUrl?: string | null;
+  certificateThumbprints?: string[] | null;
+  configuration?: ClientIdentityProviderConfigDto | null;
+  clearClientSecret?: boolean;
+  clearSpSigningPrivateKey?: boolean;
+}
+
+export interface TestSsoDiscoveryResult {
+  success: boolean;
+  providerType: string;
+  testedUrl: string;
+  issuer?: string | null;
+  authorizationEndpoint?: string | null;
+  tokenEndpoint?: string | null;
+  userInfoEndpoint?: string | null;
+  jwksUri?: string | null;
+  samlSsoUrl?: string | null;
+  samlSloUrl?: string | null;
+  certificateThumbprints: string[];
+  warnings: string[];
+  error?: string | null;
+}
+
+export interface ClientPortalSettingsDto {
+  clientId: string;
+  clientName: string;
+  portalSlug: string | null;
+  portalCustomDomain: string | null;
+  portalCustomDomainVerified: boolean;
+  clientPortalEnabled: boolean | null;
+  agentUserAuthMode: AgentUserAuthMode | null;
+  adAgentAssertionEnabled: boolean | null;
+  adAllowedDomains: string[] | null;
+  requireStrongSsoForApprovals: boolean | null;
+  agentSilentSsoEnabled: boolean | null;
+  effectiveClientPortalEnabled: boolean;
+  effectiveAgentUserAuthMode: AgentUserAuthMode;
+  effectiveAdAgentAssertionEnabled: boolean;
+  effectiveAdAllowedDomains: string[];
+  effectiveRequireStrongSsoForApprovals: boolean;
+  effectiveAgentSilentSsoEnabled: boolean;
+  allowedModes: string[];
+  baseUrl: string;
+  wildcardSuffix: string;
+  canonicalApiBaseUrl: string;
+}
+
+export interface UpdateClientPortalSettingsRequest {
+  portalSlug?: string | null;
+  portalCustomDomain?: string | null;
+  portalCustomDomainVerified?: boolean | null;
+  clientPortalEnabled?: boolean | null;
+  agentUserAuthMode?: AgentUserAuthMode | null;
+  adAgentAssertionEnabled?: boolean | null;
+  adAllowedDomains?: string[] | null;
+  requireStrongSsoForApprovals?: boolean | null;
+  agentSilentSsoEnabled?: boolean | null;
+}
+
+export interface ClientUserDto {
+  id: string;
+  clientId: string;
+  defaultSiteId: string | null;
+  portalRole: PortalRole;
+  email: string;
+  fullName: string;
+  departmentName: string | null;
+  phone: string | null;
+  jobTitle: string | null;
+  adSid: string | null;
+  adUpn: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface PagedClientUsersResponseDto {
+  items: ClientUserDto[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface UpdateClientUserStatusResponse {
+  id: string;
+  clientId: string;
+  isActive: boolean;
+  revokedSessions: number;
+}
+
+export interface RevokeClientUserSessionsResponse {
+  clientUserId: string;
+  revokedSessions: number;
 }
 
