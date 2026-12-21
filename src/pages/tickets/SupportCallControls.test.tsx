@@ -414,6 +414,47 @@ describe("SupportCallControlsView — faixa compacta", () => {
     expect(within(dialog).getByRole("button", { name: "Encerrar chamada" })).toBeTruthy();
   });
 
+  it("diz chamada recebida do usuário quando o Host atual está Invited, mantendo Entrar", () => {
+    const base = makeCall();
+    const invitedCall = makeCall({
+      participants: base.participants.map((participant) =>
+        participant.id === SELF ? { ...participant, status: "Invited" as const } : participant,
+      ),
+    });
+    const state = hostState({
+      call: invitedCall,
+      me: invitedCall.participants[0],
+      local: null,
+      connection: "not_joined",
+      transport: "disconnected",
+      canJoin: true,
+      mesh: null,
+    });
+    const onJoinCall = vi.fn();
+    render(<SupportCallControlsView {...viewProps({ state, onJoinCall })} />);
+    const bar = screen.getByTestId("support-call-bar");
+    expect(bar.textContent).toContain("Chamada recebida do usuário — entre para atender");
+    expect(bar.textContent).not.toContain("Chamada aceita");
+    fireEvent.click(within(bar).getByRole("button", { name: "Entrar na chamada" }));
+    expect(onJoinCall).toHaveBeenCalledWith(invitedCall.id);
+  });
+
+  it("mantém chamada aceita para Host ativo que ainda não entrou", () => {
+    const call = makeCall();
+    const state = hostState({
+      me: call.participants[0],
+      local: null,
+      connection: "not_joined",
+      transport: "disconnected",
+      canJoin: true,
+      mesh: null,
+    });
+    render(<SupportCallControlsView {...viewProps({ state })} />);
+    const bar = screen.getByTestId("support-call-bar");
+    expect(bar.textContent).toContain("Chamada aceita — entre para participar");
+    expect(bar.textContent).not.toContain("Chamada recebida do usuário");
+  });
+
   it("mostra Chamando no ringing e só o dono pode cancelar", () => {
     const ringingCall = makeCall({
       status: "Ringing",

@@ -1,26 +1,57 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { markAsReadMock, deleteNotificationMock, notificationMock } = vi.hoisted(() => ({
-  markAsReadMock: vi.fn(),
-  deleteNotificationMock: vi.fn(),
-  notificationMock: {
+const {
+  markAsReadMock,
+  deleteNotificationMock,
+  notificationMock,
+  supportCallNotificationMock,
+  notificationState,
+  requestSupportCallRefreshMock,
+  openAgentSupportChatWindowMock,
+} = vi.hoisted(() => {
+  const notificationMock = {
     id: 'n1',
     eventType: 'agent.offline',
     topic: 'agents',
     severity: 'Warning',
     title: 'Agente offline',
     message: 'O agente ATIVO-01 ficou offline.',
-    payloadJson: null,
+    payloadJson: null as string | null,
     isRead: true,
     createdAt: '2026-01-01T00:00:00Z',
-  },
-}));
+  };
+  const supportCallNotificationMock = {
+    id: 'call-notice-1',
+    eventType: 'support_call_requested',
+    topic: 'support-call',
+    severity: 'Critical',
+    title: 'Pessoa atendida quer iniciar uma chamada',
+    message: 'A pessoa atendida quer falar por voz ou vídeo. Entre no chat e aceite o convite para participar da chamada.',
+    payloadJson: JSON.stringify({
+      callId: 'call-1',
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      iniciadoPor: 'agent',
+    }),
+    isRead: false,
+    createdAt: '2026-12-21T22:00:00Z',
+  };
+  return {
+    markAsReadMock: vi.fn(),
+    deleteNotificationMock: vi.fn(),
+    notificationMock,
+    supportCallNotificationMock,
+    notificationState: { current: [notificationMock] },
+    requestSupportCallRefreshMock: vi.fn(),
+    openAgentSupportChatWindowMock: vi.fn(),
+  };
+});
 
 vi.mock('@/hooks/useNotifications', () => ({
   useNotifications: () => ({
-    notifications: [notificationMock],
+    notifications: notificationState.current,
     unreadCount: 0,
     isLoading: false,
     isFetching: false,
@@ -29,6 +60,16 @@ vi.mock('@/hooks/useNotifications', () => ({
     deleteNotification: deleteNotificationMock,
     refetch: vi.fn(),
   }),
+}));
+
+vi.mock('@/modules/support-call/supportCallRefresh', () => ({
+  requestSupportCallRefresh: requestSupportCallRefreshMock,
+}));
+
+vi.mock('@/pages/agents/agentSupportChatLauncher', () => ({
+  openAgentSupportChatWindow: openAgentSupportChatWindowMock,
+  agentSupportChatPopupUrl: (agentId: string, autoStart = true) =>
+    `/agents/${agentId}/support-chat${autoStart ? '?start=1' : ''}`,
 }));
 
 import { NotificationBell } from './NotificationBell';
@@ -48,8 +89,11 @@ function openBell() {
 
 describe('NotificationBell — card de notificações', () => {
   beforeEach(() => {
+    notificationState.current = [notificationMock];
     markAsReadMock.mockReset().mockResolvedValue(undefined);
     deleteNotificationMock.mockReset().mockResolvedValue(undefined);
+    requestSupportCallRefreshMock.mockReset();
+    openAgentSupportChatWindowMock.mockReset();
   });
 
   afterEach(() => cleanup());
@@ -98,6 +142,33 @@ describe('NotificationBell — card de notificações', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: 'Agente offline' }), { key: 'Enter' });
 
     expect(markAsReadMock).toHaveBeenCalledWith('n1');
+  });
+
+  it('acelera o controller e abre o chat da sessão ao receber support_call_requested', async () => {
+    notificationState.current = [supportCallNotificationMock];
+    renderBell();
+
+    await waitFor(() =>
+      expect(requestSupportCallRefreshMock).toHaveBeenCalledWith({
+        sessionId: 'session-1',
+        callId: 'call-1',
+        reason: 'support_call_requested',
+      }),
+    );
+    expect(requestSupportCallRefreshMock).toHaveBeenCalledTimes(1);
+
+    openBell();
+    const card = screen.getByRole('button', {
+      name: 'Abrir chat de suporte: Pessoa atendida quer iniciar uma chamada',
+    });
+    expect(card.textContent).toContain('Abrir chat de suporte');
+    fireEvent.click(card);
+
+    await waitFor(() =>
+      expect(openAgentSupportChatWindowMock).toHaveBeenCalledWith('agent-1', true),
+    );
+    await waitFor(() => expect(markAsReadMock).toHaveBeenCalledWith('call-notice-1'));
+    expect(requestSupportCallRefreshMock).toHaveBeenCalledTimes(1);
   });
 
   it('usa posicionamento fixo responsivo no mobile via portal com backdrop e fundo opaco', () => {

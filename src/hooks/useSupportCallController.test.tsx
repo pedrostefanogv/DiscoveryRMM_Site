@@ -13,6 +13,7 @@ import {
   useSupportCallController,
   useSupportCallPendingInvites,
 } from "./useSupportCallController";
+import { requestSupportCallRefresh } from "@/modules/support-call/supportCallRefresh";
 
 function state(sessionId = "session-1"): SupportCallSessionState {
   return {
@@ -52,6 +53,7 @@ function fakeSession(sessionId: string) {
     startPolling: vi.fn(),
     stopPolling: vi.fn(),
     dispose: vi.fn(async () => undefined),
+    refresh: vi.fn(async () => snapshot),
     replaceSnapshot(next: SupportCallSessionState) {
       snapshot = next;
       for (const listener of listeners) listener();
@@ -215,6 +217,43 @@ describe("useSupportCallController", () => {
     expect(result.current.session).toBeNull();
     rerender({ enabled: false });
     expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it("recebe o aviso de chamada e faz refresh imediato só da sessão correspondente", async () => {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    try {
+      const sessions: ReturnType<typeof fakeSession>[] = [];
+      const createSession = vi.fn((options: { sessionId: string }) => {
+        const created = fakeSession(options.sessionId);
+        sessions.push(created);
+        return created as unknown as SupportCallSession;
+      });
+      const { result, unmount } = renderHook(() =>
+        useSupportCallController({
+          sessionId: "session-1",
+          currentUserId: "user-1",
+          enabled: true,
+          createSession: createSession as never,
+        }),
+      );
+      await waitFor(() => expect(result.current.session).not.toBeNull());
+      const active = sessions.find((session) => (session as unknown as SupportCallSession) === result.current.session)!;
+      expect(active.refresh).toBeDefined();
+
+      requestSupportCallRefresh({ sessionId: "outra-sessao", callId: "call-x" });
+      expect(active.refresh).not.toHaveBeenCalled();
+
+      requestSupportCallRefresh({ sessionId: "session-1", callId: "call-1", reason: "support_call_requested" });
+      await waitFor(() => expect(active.refresh).toHaveBeenCalledTimes(1));
+      expect(active.refresh).toHaveBeenCalledWith();
+
+      unmount();
+      requestSupportCallRefresh({ sessionId: "session-1", callId: "call-2" });
+      await Promise.resolve();
+      expect(active.refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("em troca de conversa encerra a sessão antiga e entrega a nova", async () => {

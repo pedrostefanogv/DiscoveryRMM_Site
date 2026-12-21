@@ -40,6 +40,25 @@ describe('parseNavigationTarget', () => {
     });
   });
 
+  it('support_call_requested do Agent abre o chat da sessão e preserva o callId', () => {
+    const target = parseNavigationTarget(
+      JSON.stringify({
+        callId: 'call-1',
+        sessionId: 'session-1',
+        agentId: 'agent-1',
+        iniciadoPor: 'agent',
+      }),
+    );
+
+    expect(target).toEqual({
+      path: '/agents/agent-1/support-chat',
+      label: 'chat de suporte',
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      callId: 'call-1',
+    });
+  });
+
   it('aceita as chaves em snake_case', () => {
     const target = parseNavigationTarget(
       JSON.stringify({ ticket_id: TICKET_ID, ticket_title: 'Servidor fora' }),

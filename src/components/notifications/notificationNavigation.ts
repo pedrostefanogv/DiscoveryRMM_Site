@@ -7,6 +7,8 @@ export interface NavigationTarget {
   ticketTitle?: string;
   agentId?: string;
   sessionId?: string;
+  /** Presente nas notificações de chamada (ex.: support_call_requested). */
+  callId?: string;
 }
 
 const GUID_PATTERN =
@@ -44,6 +46,7 @@ export function parseNavigationTarget(
     const clientId = readText(parsed, "clientId", "client_id");
     const ticketTitle = readText(parsed, "ticketTitle", "ticket_title");
     const sessionId = readText(parsed, "sessionId", "session_id");
+    const callId = readText(parsed, "callId", "call_id");
     const executionId = readText(parsed, "executionId", "execution_id");
     const templateId = readText(parsed, "templateId", "template_id");
 
@@ -60,11 +63,24 @@ export function parseNavigationTarget(
       };
     }
     if (ticketId) {
-      return { path: `/tickets/${ticketId}`, label: "chamado", ticketId, ticketTitle, sessionId };
+      return {
+        path: `/tickets/${ticketId}`,
+        label: "chamado",
+        ticketId,
+        ticketTitle,
+        sessionId,
+        ...(callId ? { callId } : {}),
+      };
     }
     // Conversa AVULSA (sem chamado): a notificação leva ao chat da máquina.
     if (sessionId && agentId) {
-      return { path: `/agents/${agentId}/support-chat`, label: "chat de suporte", agentId, sessionId };
+      return {
+        path: `/agents/${agentId}/support-chat`,
+        label: "chat de suporte",
+        agentId,
+        sessionId,
+        ...(callId ? { callId } : {}),
+      };
     }
     if (agentId) return { path: `/agents/${agentId}`, label: "agente", agentId };
     if (clientId) return { path: `/clients/${clientId}`, label: "cliente" };

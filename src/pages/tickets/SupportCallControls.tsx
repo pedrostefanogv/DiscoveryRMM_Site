@@ -852,11 +852,17 @@ export function SupportCallControlsView({
       );
     } else if (canSeeActiveWithoutLocal) {
       const hostName = currentInvite ? inviteHostName(currentInvite) : null;
+      // O Agent pode iniciar a chamada: o Owner/Host nasce como Invited. Não
+      // diga 'chamada aceita' nesse caso; ela ainda precisa ser atendida.
+      const invitedHost =
+        state.me?.role === "Host" && state.me.status === "Invited";
       const activeLabel = hostName
         ? `${hostName} convidou você`
-        : isOwner
-          ? "Chamada aceita — entre para participar"
-          : "Chamada ativa";
+        : invitedHost
+          ? "Chamada recebida do usuário — entre para atender"
+          : isOwner
+            ? "Chamada aceita — entre para participar"
+            : "Chamada ativa";
       activeBar = (
         <div data-testid="support-call-bar" className={`${BAR_CLASS} border-primary/35 bg-primary/5`}>
           <Icon name="videocam" className="h-4 w-4 shrink-0 text-primary" aria-hidden />

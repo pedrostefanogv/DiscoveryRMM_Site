@@ -7,6 +7,7 @@ import {
   type SupportCallSessionOptions,
   type SupportCallSessionState,
 } from "@/modules/support-call";
+import { subscribeSupportCallRefresh } from "@/modules/support-call/supportCallRefresh";
 
 /** Fábrica substituível em testes; em produção cria o controlador real. */
 export type SupportCallSessionFactory = (options: SupportCallSessionOptions) => SupportCallSession;
@@ -91,6 +92,17 @@ export function useSupportCallController({
   }, [enabled, sessionId, currentUserId, createSession, handleRemoteStream]);
 
   const state = useSupportCall(session);
+
+  // A notificação support_call_requested (chamada iniciada pelo Agent) chega
+  // pelo NotificationBell na janela principal. Em vez de esperar o próximo
+  // poll de 3s, acorda este controller para refazer o GET current agora.
+  useEffect(() => {
+    if (!session) return;
+    return subscribeSupportCallRefresh((hint) => {
+      if (hint.sessionId && hint.sessionId !== sessionId) return;
+      void session.refresh().catch(() => undefined);
+    });
+  }, [session, sessionId]);
 
   // Ao sair, ou quando a malha remove um par, o sink some. Se outra negociação
   // recriar o mesmo participantId, esperamos o próximo onRemoteStream antes de

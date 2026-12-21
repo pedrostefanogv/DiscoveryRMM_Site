@@ -15,6 +15,7 @@ import {
   parseNavigationTarget,
   shortTicketRef,
 } from "@/components/notifications/notificationNavigation";
+import { requestSupportCallRefresh } from "@/modules/support-call/supportCallRefresh";
 
 function getSeverityColor(severity: string): "slate" | "warning" | "danger" | "primary" {
   const normalized = severity.trim().toLowerCase();
@@ -65,6 +66,32 @@ export function NotificationBell() {
     () => notifications.filter((item) => item.isRead).length,
     [notifications],
   );
+
+  // Chamada iniciada pelo Agent: o backend notifica o Owner com
+  // support_call_requested. Acorda os SupportCallControllers abertos (inclusive
+  // na janela separada do chat, via BroadcastChannel) para refazerem o GET
+  // current agora, sem esperar o poll de 3s. O payload vira destino de chat
+  // pelo parser existente — o clique no card abre o chat da sessão.
+  const refreshedCallKeysRef = useRef(new Set<string>());
+  useEffect(() => {
+    const currentKeys = new Set<string>();
+    for (const item of notifications) {
+      if (item.eventType !== "support_call_requested") continue;
+      const key = `${item.id}|${item.payloadJson ?? ""}`;
+      currentKeys.add(key);
+      if (refreshedCallKeysRef.current.has(key)) continue;
+      refreshedCallKeysRef.current.add(key);
+      const target = parseNavigationTarget(item.payloadJson);
+      requestSupportCallRefresh({
+        sessionId: target?.sessionId ?? null,
+        callId: target?.callId ?? null,
+        reason: "support_call_requested",
+      });
+    }
+    for (const key of Array.from(refreshedCallKeysRef.current)) {
+      if (!currentKeys.has(key)) refreshedCallKeysRef.current.delete(key);
+    }
+  }, [notifications]);
 
   const updateDesktopAnchor = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
