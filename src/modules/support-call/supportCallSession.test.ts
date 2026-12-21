@@ -734,6 +734,45 @@ describe("SupportCallSession — mídia local, lease e cleanup", () => {
     expect(h.session.getSnapshot().media.hasVideoTrack).toBe(false);
   });
 
+  it("disableCamera para a track e limpa o preview antes de esperar a malha; depois permite religar", async () => {
+    const h = createHarness();
+    const { mesh } = await setupJoined(h);
+    await h.session.enableCamera();
+    expect(h.session.getSnapshot().media.hasVideoTrack).toBe(true);
+
+    let releaseReplace!: () => void;
+    mesh.setLocalVideoTrack.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { releaseReplace = resolve; }),
+    );
+    const disabling = h.session.disableCamera();
+    // A liberação do hardware não espera o replaceTrack(null) dos peers.
+    expect(h.video.state.stop).toHaveBeenCalledTimes(1);
+    expect(h.session.getSnapshot().media.hasVideoTrack).toBe(false);
+    expect(h.session.getSnapshot().localVideoStream).toBeNull();
+    releaseReplace();
+    await disabling;
+
+    const next = makeTrack("video", "cam-2");
+    h.media.acquireVideo.mockResolvedValueOnce(next.media);
+    await h.session.enableCamera();
+    expect(next.state.stop).not.toHaveBeenCalled();
+    expect(h.session.getSnapshot().media.hasVideoTrack).toBe(true);
+    expect(mesh.setLocalVideoTrack).toHaveBeenLastCalledWith(next.media);
+  });
+
+  it("disableCamera libera a câmera mesmo quando replaceTrack(null) falha", async () => {
+    const h = createHarness();
+    const { mesh } = await setupJoined(h);
+    await h.session.enableCamera();
+    mesh.setLocalVideoTrack.mockRejectedValueOnce(new Error("replaceTrack null falhou"));
+
+    await expect(h.session.disableCamera()).rejects.toThrow("replaceTrack null falhou");
+    expect(h.video.state.stop).toHaveBeenCalledTimes(1);
+    expect(h.session.getSnapshot().media.hasVideoTrack).toBe(false);
+    expect(h.session.getSnapshot().localVideoStream).toBeNull();
+    expect(h.session.getSnapshot().error).toMatchObject({ source: "media" });
+  });
+
   it("troca de microfone para a track antiga e falha do novo dispositivo mantém a track atual", async () => {
     const h = createHarness();
     const { mesh } = await setupJoined(h);

@@ -438,4 +438,30 @@ describe("SupportCallVideoOverlay — vídeo apenas com track viva", () => {
     expect(overlay.dataset.expanded).toBe("true");
     expect(overlay.className).toContain("w-[min(36rem,calc(100%-1rem))]");
   });
+
+
+  it("ao remover o preview local (câmera desligada), desmonta o tile e limpa srcObject", () => {
+    const local = makeStream({ video: true });
+    const state = makeState({
+      media: { ...makeState().media, hasVideoTrack: true, videoMuted: false },
+      localVideoStream: local.stream as unknown as MediaStream,
+    });
+    const { rerender } = render(<SupportCallVideoOverlay state={state} streams={[]} />);
+    fireEvent.click(screen.getByTestId("support-call-video-toggle"));
+    const selfVideo = screen.getByLabelText("Vídeo de Você") as HTMLVideoElement;
+    expect(selfVideo.srcObject).toBe(local.stream);
+
+    rerender(
+      <SupportCallVideoOverlay
+        state={{
+          ...state,
+          media: { ...state.media, hasVideoTrack: false },
+          localVideoStream: null,
+        }}
+        streams={[]}
+      />,
+    );
+    expect(screen.queryByLabelText("Vídeo de Você")).toBeNull();
+    expect(selfVideo.srcObject).toBeNull();
+  });
 });

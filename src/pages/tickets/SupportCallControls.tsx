@@ -25,6 +25,8 @@ import { describeSupportCallIndicator } from "./SupportCallIndicator";
 export interface SupportCallViewError {
   code?: string;
   message: string;
+  /** Falha veio de uma tentativa de ligar a câmera: oferecer retry pela UI. */
+  retryCamera?: boolean;
 }
 
 const PARTICIPANT_ROLE_LABEL: Record<string, string> = {
@@ -57,6 +59,12 @@ const HUMAN_ERROR: Record<string, string> = {
   stale_generation: "A chamada foi atualizada em outra janela. Tente novamente.",
   target_required: "Escolha um colaborador ativo para convidar.",
   nats_url_missing: "A sinalização da chamada não está configurada neste servidor.",
+  media_failed:
+    "Não foi possível acessar a câmera ou o microfone. O dispositivo pode estar em uso por outro aplicativo — feche-o e tente novamente.",
+  media_denied:
+    "O navegador não permitiu acessar a câmera ou o microfone. Verifique a permissão do site e tente novamente.",
+  media_unavailable: "Este navegador não oferece captura de câmera/microfone.",
+  media_track_missing: "O dispositivo não entregou uma câmera/microfone utilizável. Tente novamente.",
 };
 
 const BAR_CLASS =
@@ -423,9 +431,21 @@ export function SupportCallControlsView({
       className="flex min-h-8 items-center gap-2 rounded-lg border border-danger/35 bg-danger/5 px-2 py-1 text-[11px] text-danger"
     >
       <Icon name="warning" className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      <p className="min-w-0 flex-1 break-words font-medium" title={error.message}>
+      <p className="min-w-0 flex-1 break-words font-medium" title={errorPresentation.message}>
         {errorPresentation.message}
       </p>
+      {error.retryCamera && (
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={onToggleCamera}
+          disabled={busy}
+          aria-label="Tentar ligar a câmera novamente"
+          className="!min-h-6 !min-w-0 shrink-0 px-2 py-0.5 text-[11px]"
+        >
+          Tentar novamente
+        </Button>
+      )}
       {errorPresentation.detailCode && (
         <details className="shrink-0 text-[10px]">
           <summary className="cursor-pointer rounded px-1 text-muted underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/50">

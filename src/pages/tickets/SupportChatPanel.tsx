@@ -184,13 +184,14 @@ function describeError(error: unknown, fallback: string): string {
   return fallback + " — " + detail;
 }
 
-function toSupportCallViewError(error: unknown): SupportCallViewError {
+function toSupportCallViewError(error: unknown, retryCamera = false): SupportCallViewError {
   const candidate = error as { message?: unknown; code?: unknown } | null;
   return {
     code: typeof candidate?.code === "string" ? candidate.code : undefined,
     message:
       (typeof candidate?.message === "string" && candidate.message.trim()) ||
       "Não foi possível concluir a ação da chamada.",
+    ...(retryCamera ? { retryCamera: true } : {}),
   };
 }
 
@@ -692,6 +693,7 @@ export default function SupportChatPanel({
 
   function runCallAction(
     action: (session: NonNullable<typeof callController.session>) => void | Promise<unknown>,
+    retryCamera = false,
   ) {
     const target = callController.session;
     if (!target) return;
@@ -699,10 +701,12 @@ export default function SupportChatPanel({
     try {
       const result = action(target);
       if (result && typeof (result as PromiseLike<unknown>).then === "function") {
-        void Promise.resolve(result).catch((error) => setCallActionError(toSupportCallViewError(error)));
+        void Promise.resolve(result).catch((error) =>
+          setCallActionError(toSupportCallViewError(error, retryCamera)),
+        );
       }
     } catch (error) {
-      setCallActionError(toSupportCallViewError(error));
+      setCallActionError(toSupportCallViewError(error, retryCamera));
     }
   }
 
@@ -770,14 +774,14 @@ export default function SupportChatPanel({
     try {
       if (!snapshot.media.hasVideoTrack) {
         if (snapshot.media.videoMuted) target.setVideoMuted(false);
-        runCallAction((session) => session.enableCamera());
+        runCallAction((session) => session.enableCamera(), true);
       } else if (snapshot.media.videoMuted) {
         target.setVideoMuted(false);
       } else {
         runCallAction((session) => session.disableCamera());
       }
     } catch (error) {
-      setCallActionError(toSupportCallViewError(error));
+      setCallActionError(toSupportCallViewError(error, !snapshot.media.hasVideoTrack));
     }
   }
 

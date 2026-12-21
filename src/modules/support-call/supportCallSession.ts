@@ -612,7 +612,14 @@ export class SupportCallSession {
     }
   }
 
-  /** Desliga a câmera e para a track (o LED apaga); o áudio continua. */
+  /**
+   * Desliga a câmera e para a track (o LED apaga); o áudio continua.
+   *
+   * A track é parada e o preview é solto ANTES de esperar o replaceTrack(null)
+   * em todos os peers: se a malha demorar ou o replaceTrack falhar, o hardware
+   * já foi liberado e a UI não fica presa com a câmera 'ligada'. O estado mesh
+   * é reconciliado pelo próprio mesh; ao religar, ele troca a track novamente.
+   */
   async disableCamera(): Promise<void> {
     this.assertOpen();
     const track = this.videoTrack;
@@ -620,16 +627,13 @@ export class SupportCallSession {
     const epoch = this.sessionEpoch;
     this.error = null;
     this.setBusy("video");
+    this.videoTrack = null;
+    this.localVideoStream = null;
+    stopTrack(track);
+    this.emit();
     try {
       if (this.mesh) await this.mesh.setLocalVideoTrack(null);
-      if (this.disposed || epoch !== this.sessionEpoch) {
-        stopTrack(track);
-        return;
-      }
-      this.videoTrack = null;
-      this.localVideoStream = null;
-      stopTrack(track);
-      this.emit();
+      if (this.disposed || epoch !== this.sessionEpoch) return;
     } catch (error) {
       if (!this.disposed && epoch === this.sessionEpoch) {
         this.error = toFailure(error, "media");

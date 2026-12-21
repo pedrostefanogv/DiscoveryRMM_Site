@@ -114,6 +114,17 @@ describe("chat de suporte — layout compacto de chamada e equipe", () => {
     expect(media).not.toContain("Reconectando vídeo");
   });
 
+  it("o erro de câmera no console oferece Tentar novamente e não mostra o texto cru", () => {
+    const panel = source("SupportChatPanel.tsx");
+    const controls = source("SupportCallControls.tsx");
+    expect(panel).toContain("runCallAction((session) => session.enableCamera(), true)");
+    expect(panel).toContain("toSupportCallViewError(error, retryCamera)");
+    expect(controls).toContain("error.retryCamera");
+    expect(controls).toContain('aria-label="Tentar ligar a câmera novamente"');
+    expect(controls).toContain("media_failed:");
+    expect(controls).toContain("em uso por outro aplicativo");
+  });
+
   it("os controles usam o gate do servidor e a faixa tem 48px", () => {
     const controls = source("SupportCallControls.tsx");
     expect(controls).toContain("state.capabilities?.callAvailable === true");

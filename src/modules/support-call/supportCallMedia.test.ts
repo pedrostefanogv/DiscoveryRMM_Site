@@ -106,4 +106,87 @@ describe("supportCallMedia — constraints e contentHint", () => {
       video: false,
     });
   });
+
+
+  function transientVideoError(message = "Failed to allocate videosource", name = "NotReadableError") {
+    const error = new Error(message);
+    error.name = name;
+    return error;
+  }
+
+  it("faz retry transitório de vídeo uma vez após NotReadableError e entrega a track", async () => {
+    vi.useFakeTimers();
+    const { stream, track } = makeFakeStream("video");
+    const getUserMedia = vi
+      .fn()
+      .mockRejectedValueOnce(transientVideoError())
+      .mockResolvedValueOnce(stream);
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+
+    const pending = browserSupportCallMedia.acquireVideo("cam-1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(249);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    const acquired = await pending;
+    expect(acquired).toBe(track);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(getUserMedia.mock.calls[1]?.[0]).toEqual(getUserMedia.mock.calls[0]?.[0]);
+  });
+
+  it("após dois retries transitórios de vídeo, tenta o fallback simples {video:true}", async () => {
+    vi.useFakeTimers();
+    const { stream, track } = makeFakeStream("video");
+    const getUserMedia = vi
+      .fn()
+      .mockRejectedValueOnce(transientVideoError())
+      .mockRejectedValueOnce(transientVideoError("Could not start video source"))
+      .mockRejectedValueOnce(transientVideoError("Failed to allocate videosource"))
+      .mockResolvedValueOnce(stream);
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+
+    const pending = browserSupportCallMedia.acquireVideo("cam-1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(699);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    // Terceira tentativa falha e o fallback simples é disparado na mesma volta.
+    expect(getUserMedia).toHaveBeenCalledTimes(4);
+
+    await expect(pending).resolves.toBe(track);
+    expect(getUserMedia.mock.calls[3]?.[0]).toEqual({ audio: false, video: true });
+  });
+
+  it("na falha persistente de vídeo, mostra mensagem humana de câmera em uso", async () => {
+    vi.useFakeTimers();
+    const getUserMedia = vi.fn().mockRejectedValue(transientVideoError());
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+
+    const pending = browserSupportCallMedia.acquireVideo("cam-1");
+    const rejection = expect(pending).rejects.toMatchObject({
+      name: "SupportCallMediaError",
+      code: "media_failed",
+      message: expect.stringContaining("em uso por outro aplicativo"),
+    });
+    await vi.advanceTimersByTimeAsync(950);
+    await rejection;
+    await expect(pending).rejects.not.toThrow("Failed to allocate videosource");
+    expect(getUserMedia).toHaveBeenCalledTimes(4);
+  });
+
+  it("não repete vídeo quando a permissão é negada", async () => {
+    const denied = Object.assign(new Error("Permission denied"), { name: "NotAllowedError" });
+    const getUserMedia = vi.fn().mockRejectedValue(denied);
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+
+    await expect(browserSupportCallMedia.acquireVideo()).rejects.toMatchObject({
+      code: "media_denied",
+    });
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
 });

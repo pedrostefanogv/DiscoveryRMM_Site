@@ -19,16 +19,47 @@ export class SupportCallMediaError extends Error {
   }
 }
 
-function mediaError(error: unknown): SupportCallMediaError {
+/** Câmera ocupada/em uso: a mensagem crua do Chromium ('Failed to allocate
+ * videosource') não deve chegar ao usuário. */
+const VIDEO_BUSY_MESSAGE =
+  "Não foi possível acessar a câmera. Ela pode estar em uso por outro aplicativo — feche-o e tente novamente.";
+const MIC_BUSY_MESSAGE =
+  "Não foi possível acessar o microfone. Ele pode estar em uso por outro aplicativo — feche-o e tente novamente.";
+
+/** Intervalos entre as tentativas (a primeira tentativa é imediata). */
+const VIDEO_RETRY_DELAYS_MS = [250, 700] as const;
+const SIMPLE_VIDEO_CONSTRAINTS: MediaStreamConstraints = { audio: false, video: true };
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : "";
+}
+
+function errorDetail(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : "";
+}
+
+function isTransientMediaError(error: unknown): boolean {
+  if (error instanceof SupportCallMediaError) return false;
+  const name = errorName(error);
+  if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") return true;
+  return /failed to allocate videosource|could not start video source|starting videoinput failed|device (?:is )?in use|in use by another/i.test(
+    errorDetail(error),
+  );
+}
+
+function mediaError(error: unknown, kind: "audio" | "video"): SupportCallMediaError {
   if (error instanceof SupportCallMediaError) return error;
-  const name = error instanceof Error ? error.name : "";
+  const name = errorName(error);
   if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
     return new SupportCallMediaError(
       "media_denied",
       "O navegador não permitiu usar este dispositivo de áudio/vídeo.",
     );
   }
-  const message = error instanceof Error && error.message ? error.message : "Falha ao acessar o dispositivo.";
+  if (isTransientMediaError(error)) {
+    return new SupportCallMediaError("media_failed", kind === "video" ? VIDEO_BUSY_MESSAGE : MIC_BUSY_MESSAGE);
+  }
+  const message = errorDetail(error) || "Falha ao acessar o dispositivo.";
   return new SupportCallMediaError("media_failed", message);
 }
 
@@ -52,7 +83,7 @@ const CALL_VIDEO_CONSTRAINTS: MediaTrackConstraints = {
 };
 
 function isDeviceConstraintError(error: unknown): boolean {
-  const name = error instanceof Error ? error.name : "";
+  const name = errorName(error);
   return name === "OverconstrainedError" || name === "NotFoundError" || name === "ConstraintNotSatisfiedError";
 }
 
@@ -61,6 +92,56 @@ function applyContentHint(track: MediaStreamTrack, kind: "audio" | "video"): voi
     track.contentHint = kind === "audio" ? "speech" : "motion";
   } catch {
     // Melhor esforço: nem todo navegador ou ambiente de teste suporta contentHint.
+  }
+}
+
+function waitForRetry(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Vídeo: retry transitório com backoff curto (NotReadableError/TrackStartError/
+ * AbortError/'Failed to allocate videosource') e, se persistir, uma tentativa
+ * simples {video:true}. Erros de constraint ainda removem o deviceId antes.
+ */
+async function acquireVideoStream(
+  mediaDevices: MediaDevices,
+  deviceId: string | null | undefined,
+  constraints: MediaStreamConstraints,
+  baseConstraints: MediaTrackConstraints,
+): Promise<MediaStream> {
+  let nextConstraints = constraints;
+  let retries = 0;
+  let triedSimple = false;
+
+  for (;;) {
+    try {
+      return await mediaDevices.getUserMedia(nextConstraints);
+    } catch (error) {
+      if (deviceId && nextConstraints === constraints && isDeviceConstraintError(error)) {
+        nextConstraints = { audio: false, video: baseConstraints };
+        continue;
+      }
+      if (isDeviceConstraintError(error) && !triedSimple) {
+        triedSimple = true;
+        nextConstraints = SIMPLE_VIDEO_CONSTRAINTS;
+        continue;
+      }
+      if (isTransientMediaError(error)) {
+        if (retries < VIDEO_RETRY_DELAYS_MS.length) {
+          const delay = VIDEO_RETRY_DELAYS_MS[retries];
+          retries += 1;
+          await waitForRetry(delay);
+          continue;
+        }
+        if (!triedSimple) {
+          triedSimple = true;
+          nextConstraints = SIMPLE_VIDEO_CONSTRAINTS;
+          continue;
+        }
+      }
+      throw error;
+    }
   }
 }
 
@@ -80,17 +161,17 @@ async function acquire(kind: "audio" | "video", deviceId?: string | null): Promi
 
   try {
     let stream: MediaStream;
-    try {
-      stream = await mediaDevices.getUserMedia(constraints);
-    } catch (error) {
-      if (deviceId && isDeviceConstraintError(error)) {
-        const fallback: MediaStreamConstraints =
-          kind === "audio"
-            ? { audio: baseConstraints, video: false }
-            : { audio: false, video: baseConstraints };
-        stream = await mediaDevices.getUserMedia(fallback);
-      } else {
-        throw error;
+    if (kind === "video") {
+      stream = await acquireVideoStream(mediaDevices, deviceId, constraints, baseConstraints);
+    } else {
+      try {
+        stream = await mediaDevices.getUserMedia(constraints);
+      } catch (error) {
+        if (deviceId && isDeviceConstraintError(error)) {
+          stream = await mediaDevices.getUserMedia({ audio: baseConstraints, video: false });
+        } else {
+          throw error;
+        }
       }
     }
     const tracks = kind === "audio" ? stream.getAudioTracks() : stream.getVideoTracks();
@@ -103,7 +184,7 @@ async function acquire(kind: "audio" | "video", deviceId?: string | null): Promi
     applyContentHint(track, kind);
     return track;
   } catch (error) {
-    throw mediaError(error);
+    throw mediaError(error, kind);
   }
 }
 

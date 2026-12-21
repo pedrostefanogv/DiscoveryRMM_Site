@@ -612,6 +612,55 @@ describe("erros de chamada sem código como texto principal", () => {
   });
 });
 
+describe("erros de mídia da chamada — mensagem humana e retry de câmera", () => {
+  it("humaniza media_failed e não expõe a mensagem crua de videosource", () => {
+    const presentation = supportCallErrorPresentation({
+      code: "media_failed",
+      message: "Failed to allocate videosource",
+    });
+    expect(presentation.message).toContain("em uso por outro aplicativo");
+    expect(presentation.message).not.toMatch(/failed to allocate|videosource/i);
+    expect(presentation.detailCode).toBe("media_failed");
+    expect(supportCallErrorPresentation({ code: "media_denied", message: "NotAllowedError" }).message)
+      .toContain("permissão");
+  });
+
+  it("oferece Tentar novamente no erro de câmera e reusa onToggleCamera", () => {
+    const base = makeState().media;
+    const props = viewProps({
+      state: hostState({
+        media: { ...base, hasVideoTrack: false, videoMuted: false },
+      }),
+      error: {
+        code: "media_failed",
+        message: "Failed to allocate videosource",
+        retryCamera: true,
+      },
+    });
+    render(<SupportCallControlsView {...props} />);
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("em uso por outro aplicativo");
+    expect(alert.textContent).not.toContain("Failed to allocate videosource");
+    expect(within(alert).getByText(/Código: media_failed/)).toBeTruthy();
+    expect(alert.querySelector("p")?.getAttribute("title")).not.toContain("Failed to allocate");
+    fireEvent.click(within(alert).getByRole("button", { name: "Tentar ligar a câmera novamente" }));
+    expect(props.onToggleCamera).toHaveBeenCalledTimes(1);
+    expect(props.onDismissError).not.toHaveBeenCalled();
+  });
+
+  it("não oferece retry de câmera para erro sem contexto de câmera", () => {
+    render(
+      <SupportCallControlsView
+        {...viewProps({
+          error: { code: "media_failed", message: "Failed to allocate videosource" },
+        })}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Tentar ligar a câmera novamente" })).toBeNull();
+  });
+});
+
 describe("SupportCallControlsView — melhorias de UX e reconexão", () => {
   it("permite ao Host sair da chamada sem encerrar para todos e exibe duração e estados ativos", () => {
     const props = viewProps({
