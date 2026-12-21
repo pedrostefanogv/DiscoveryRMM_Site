@@ -71,7 +71,11 @@ describe("chat de suporte — layout compacto de chamada e equipe", () => {
     expect(inactive).toContain("statusLabel=");
     expect(inactive).toContain("messageCount={sessionForUi?.messageCount ?? 0}");
     expect(inactive).toContain("reason={inactiveReason}");
-    expect(inactive).toContain("hint={inactiveHint}");
+    expect(inactive).not.toContain("hint={");
+    expect(inactive).not.toContain("RequesterIdentityBadge");
+    expect(inactive).toContain("teamMenu={");
+    expect(inactive).not.toContain("flex-1");
+    expect(inactive).toContain('className="shrink-0 whitespace-nowrap"');
     expect(inactive).toContain("Reenviar convite");
     expect(inactive).toContain("Iniciar nova conversa");
     expect(inactive).toContain("menu={actionsMenu}");

@@ -72,7 +72,6 @@ import {
 } from "./supportChatSessionVisibility";
 import { SupportChatInactiveState } from "./SupportChatInactiveState";
 import {
-  supportChatEndedHint,
   supportChatInactiveReason,
   supportChatMessageCountLabel,
 } from "./supportChatStatus";
@@ -1049,8 +1048,6 @@ export default function SupportChatPanel({
   const inactiveReason = sessionForUi
     ? supportChatInactiveReason(sessionForUi) ?? disabledReason ?? null
     : disabledReason ?? "Nenhuma conversa ativa no momento.";
-  const inactiveHint =
-    sessionForUi?.status === "Ended" ? supportChatEndedHint(client.endedNotice) : null;
   const canSend = sessionForUi?.status === "Active" && canManage;
   const canStart = canManage && !disabledReason && (!sessionForUi || sessionForUi.status === "Ended" || sessionForUi.status === "Declined" || sessionForUi.status === "Expired");
   const hasActiveCall =
@@ -1268,30 +1265,18 @@ export default function SupportChatPanel({
           statusClassName={STATUS_CLASS[sessionForUi?.status ?? ""] ?? "border-border bg-surface-light text-muted"}
           messageCount={sessionForUi?.messageCount ?? 0}
           reason={inactiveReason}
-          hint={inactiveHint}
-          meta={
+          teamMenu={
             sessionForUi ? (
-              <>
-                {(sessionForUi?.clientUserId || sessionForUi?.clientUserAuthMethod || sessionForUi?.agentId) && (
-                  <RequesterIdentityBadge
-                    requesterClientUserId={sessionForUi?.clientUserId}
-                    requesterAuthMethod={sessionForUi?.clientUserAuthMethod}
-                    agentId={sessionForUi?.agentId}
-                    requesterName={sessionForUi?.clientUserName}
-                    showName={Boolean(sessionForUi?.clientUserName)}
-                  />
-                )}
-                <SupportChatTeamMenu
-                  sessionId={sessionForUi.id}
-                  participants={participants}
-                  currentUserId={currentUserId}
-                  canManageParticipants={canManageParticipants}
-                  loading={participantsQuery.isLoading}
-                  error={participantsQuery.isError}
-                  onInvite={() => setInviteModalOpen(true)}
-                  onRemove={setParticipantToRemove}
-                />
-              </>
+              <SupportChatTeamMenu
+                sessionId={sessionForUi.id}
+                participants={participants}
+                currentUserId={currentUserId}
+                canManageParticipants={canManageParticipants}
+                loading={participantsQuery.isLoading}
+                error={participantsQuery.isError}
+                onInvite={() => setInviteModalOpen(true)}
+                onRemove={setParticipantToRemove}
+              />
             ) : null
           }
           actions={
@@ -1300,7 +1285,7 @@ export default function SupportChatPanel({
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="min-w-0 flex-1 justify-center sm:flex-none"
+                  className="shrink-0 whitespace-nowrap"
                   onClick={handleRetry}
                   disabled={retry.isPending}
                 >
@@ -1310,7 +1295,7 @@ export default function SupportChatPanel({
               {canStart && (
                 <Button
                   size="sm"
-                  className="min-w-0 flex-1 justify-center sm:flex-none"
+                  className="shrink-0 whitespace-nowrap"
                   onClick={handleStart}
                   disabled={start.isPending}
                 >

@@ -63,11 +63,3 @@ export function supportChatMessageCountLabel(count: number): string {
   const normalized = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
   return normalized === 1 ? "1 mensagem" : `${normalized} mensagens`;
 }
-
-/** Evita repetir "Conversa encerrada." dentro do bloco que já diz "Encerrado". */
-export function supportChatEndedHint(notice: string | null | undefined): string | null {
-  const text = (notice ?? "").trim();
-  if (!text) return null;
-  const hint = text.replace(/^Conversa encerrada\.\s*/i, "").trim();
-  return hint.length > 0 ? hint : null;
-}
