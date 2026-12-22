@@ -15,6 +15,7 @@ import {
   type RemoteSessionControlEnvelope,
 } from '@/api/remoteSessionControl';
 import { buildSpecialKeyInput } from './specialKeys';
+import { buildWebRtcCongestionSample, type WebRtcStatsBaseline } from './networkFeedback';
 
 // Pixels por unidade de WheelEvent.deltaMode (DOM_DELTA_*). O browser que usa
 // modo linha/página manda deltas pequenos (1..3) que, crus, quase não movem o
@@ -27,6 +28,8 @@ const WHEEL_DELTA_UNITS: Record<number, number> = {
 import {
   RtpStallWatchdog,
   buildAgentFpsTitle,
+  buildAgentQualityBadge,
+  hasActiveAgentVideoQuality,
   buildAgentRtpTitle,
   buildPipelineLabel,
   buildPipelineTitle,
@@ -152,6 +155,12 @@ interface AgentMetrics {
   videoBackend?: string;
   videoHW?: boolean;
   videoStreamPath?: string;
+  videoDisabled?: boolean;
+  /** Alvo/resultado do controlador único de bitrate do vídeo (agentes novos). */
+  videoBitrateTargetKbps?: number;
+  videoBitrateAppliedKbps?: number;
+  videoRateLimiter?: string;
+  videoRateError?: string;
   capturer?: string;
   capturerHW?: boolean;
   tileMode?: boolean;
@@ -394,6 +403,10 @@ export default function RemoteScreenViewer({
   const netBytesRef = useRef(0);
   const netFramesRef = useRef(0);
   const lastLatMsRef = useRef(0);
+  const netDecodeMaxMsRef = useRef(0);
+  const netDecodeSamplesRef = useRef(0);
+  const hvidDecodeQueueRef = useRef<number[]>([]);
+  const netStatsBaselineRef = useRef<WebRtcStatsBaseline | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectAttemptsRef = useRef(0);
   // Stable refs para callbacks e codec — evita que re-renders do pai (RemoteSession)
@@ -894,7 +907,17 @@ export default function RemoteScreenViewer({
       webCodecsDecoder = new WebCodecsScreenDecoder({
         onFrame: (videoFrame) => {
           try {
-            if (cancelled || isPausedRef.current || !activeRef.current) return;
+            if (cancelled || isPausedRef.current || !activeRef.current) {
+              hvidDecodeQueueRef.current.length = 0;
+              return;
+            }
+            // A saída do VideoDecoder é ordenada (sem B-frames no pipeline). O
+            // tempo desde a chamada decode() mede fila do browser + decodificação.
+            const queuedAt = hvidDecodeQueueRef.current.shift();
+            if (queuedAt !== undefined) {
+              netDecodeMaxMsRef.current = Math.max(netDecodeMaxMsRef.current, performance.now() - queuedAt);
+              netDecodeSamplesRef.current++;
+            }
             // Caminho de vídeo RTP ativo: o canvas é desenhado pelo <video>
             // (paintVideoFrameToCanvas); HVID atrasado não sobrescreve.
             if (videoPathRef.current === 'video') return;
@@ -937,6 +960,7 @@ export default function RemoteScreenViewer({
 
     const enqueueOrDecode = (buffer: ArrayBuffer) => {
       if (cancelled || isPausedRef.current || !activeRef.current) return;
+      const decodeWaitingSince = performance.now();
       const hdr = decodeFrameHeader(buffer);
       if (hdr && !isNewerSeq(hdr.seq, lastRenderedSeq)) {
         return;
@@ -948,6 +972,8 @@ export default function RemoteScreenViewer({
           const dec = ensureWebCodecsDecoder();
           const seq = hdr?.seq ?? 0;
           if (dec.decode(seq, hvid)) {
+            hvidDecodeQueueRef.current.push(performance.now());
+            if (hvidDecodeQueueRef.current.length > 120) hvidDecodeQueueRef.current.shift();
             netBytesRef.current += buffer.byteLength;
             netFramesRef.current++;
             if (hdr) {
@@ -994,6 +1020,10 @@ export default function RemoteScreenViewer({
         consecutiveDecodeFailures = 0;
         netBytesRef.current += byteLen;
         netFramesRef.current++;
+        // Chegada → fim do decode: mede a fila local sem relógio remoto.
+        // Inclui espera por um decode anterior; é o sinal que o Auto pode usar.
+        netDecodeMaxMsRef.current = Math.max(netDecodeMaxMsRef.current, performance.now() - decodeWaitingSince);
+        netDecodeSamplesRef.current++;
 
         const header = result.header ?? hdr;
         if (header) {
@@ -2229,11 +2259,11 @@ export default function RemoteScreenViewer({
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('keyup', onKeyUp);
 
-    // ── netstats (2s): alimenta a escada adaptativa de qualidade no agent ──
-    // recvKbps = bitrate recebido fim-a-fim (fonte de verdade da adaptação);
-    // recvFrames = quadros na janela (0 = tela ociosa → não é congestionamento);
-    // rttMs = latência heurística por frame (contém skew de relógio entre
-    // máquinas — o agent só a usa para extremos).
+    // ── netstats (2s): evidência de congestão para o Auto do agent ──
+    // recvKbps/recvFrames continuam para telemetria, mas NÃO são a política.
+    // v2 envia perda/jitter/RTT reais do RTP e a fila local chegada→decode.
+    // Sem evidência suficiente a janela não é enviada: o agent mantém a
+    // qualidade em vez de interpretar silêncio como zero perda.
     const netstatsTimer = setInterval(() => {
       if (wsRef.current?.readyState !== WebSocket.OPEN || !natsSubject) return;
       const bytes = netBytesRef.current;
@@ -2241,7 +2271,32 @@ export default function RemoteScreenViewer({
       netBytesRef.current = 0;
       netFramesRef.current = 0;
       const recvKbps = Math.round((bytes * 8) / 2 / 1000); // média na janela de 2s
-      sendInput('netstats', { rttMs: lastLatMsRef.current, recvKbps, recvFrames: frames });
+      const queueAge = Math.max(0, netDecodeMaxMsRef.current);
+      const queueSamples = netDecodeSamplesRef.current;
+      netDecodeMaxMsRef.current = 0;
+      netDecodeSamplesRef.current = 0;
+      const base = { recvKbps, recvFrames: frames };
+      const hasRtpTrack = rtpTrackPresentRef.current && typeof webRtcPeerRef.current?.getVideoStats === 'function';
+      if (!hasRtpTrack) {
+        if (queueSamples > 0) {
+          sendInput('netstats', { ...base, feedbackVersion: 2, lossPct: 0, jitterMs: 0, frameAgeMs: queueAge, rttMs: 0, samples: queueSamples });
+        }
+        return;
+      }
+      void webRtcPeerRef.current?.getVideoStats().then((stats) => {
+        if (wsRef.current?.readyState !== WebSocket.OPEN || !natsSubject) return;
+        const { sample, baseline } = buildWebRtcCongestionSample(stats, netStatsBaselineRef.current);
+        netStatsBaselineRef.current = baseline;
+        if (!sample) return; // primeira amostra ou contadores sem avanço
+        sendInput('netstats', {
+          ...base, feedbackVersion: 2,
+          lossPct: sample.lossPct, jitterMs: sample.jitterMs,
+          frameAgeMs: Math.max(sample.frameAgeMs, queueAge),
+          rttMs: sample.rttMs, samples: sample.samples,
+        });
+      }).catch(() => {
+        // Falha na API de estatísticas não vira 0% de perda nem derruba o stream.
+      });
     }, 2000);
 
     return () => {
@@ -2257,6 +2312,7 @@ export default function RemoteScreenViewer({
       document.removeEventListener('keyup', onKeyUp);
       if (moveThrottle) clearTimeout(moveThrottle);
       clearInterval(netstatsTimer);
+      hvidDecodeQueueRef.current.length = 0;
       sendSpecialKeyRef.current = () => {};
       sendInputLockRef.current = () => {};
       sendAnnotationRef.current = () => false;
@@ -2759,6 +2815,7 @@ export default function RemoteScreenViewer({
 
   // Estado RTP relatado pelo agente (campos novos, opcionais).
   const agentRtpTitle = agentMetrics ? buildAgentRtpTitle(agentMetrics) : null;
+  const agentVideoQualityActive = agentMetrics ? hasActiveAgentVideoQuality(agentMetrics) : false;
   // Rótulo do pipeline (codec/HW/captura) — o que o operador está vendo.
   const pipelineLabel = agentMetrics ? buildPipelineLabel(agentMetrics) : null;
   const pipelineTitle = agentMetrics ? buildPipelineTitle(agentMetrics) : null;
@@ -2883,9 +2940,11 @@ export default function RemoteScreenViewer({
                 Res. {agentMetrics.resolution}
               </span>
               <span
-                title={`Qualidade ${agentMetrics.imageQuality}% · compressão ${agentMetrics.compressionRatio?.toFixed(1)}:1 · encode ${agentMetrics.avgEncodeMs?.toFixed(1)}ms · frames (5s) ${agentMetrics.framesSent5s} enviados / ${agentMetrics.framesSkipped5s} pulados${agentRtpTitle ? ` · ${agentRtpTitle}` : ''}`}
+                title={agentVideoQualityActive
+                  ? `Vídeo ${(agentMetrics.videoCodec ?? '').toUpperCase()} ${agentMetrics.videoHW ? 'hardware' : 'software'} · alvo ${agentMetrics.videoBitrateTargetKbps ?? '?'} kbps · aplicado ${agentMetrics.videoBitrateAppliedKbps ?? 0} kbps · limitador ${agentMetrics.videoRateLimiter ?? '?'} · encode ${agentMetrics.avgEncodeMs?.toFixed(1)}ms · frames (5s) ${agentMetrics.framesSent5s} enviados / ${agentMetrics.framesSkipped5s} pulados${agentMetrics.videoRateError ? ` · erro ${agentMetrics.videoRateError}` : ''}${agentRtpTitle ? ` · ${agentRtpTitle}` : ''}`
+                  : `Qualidade de imagem ${agentMetrics.imageQuality}% (fallback JPEG/WebP) · compressão ${agentMetrics.compressionRatio?.toFixed(1)}:1 · encode ${agentMetrics.avgEncodeMs?.toFixed(1)}ms · frames (5s) ${agentMetrics.framesSent5s} enviados / ${agentMetrics.framesSkipped5s} pulados${agentRtpTitle ? ` · ${agentRtpTitle}` : ''}`}
               >
-                Qual. {agentMetrics.imageQuality}%
+                {buildAgentQualityBadge(agentMetrics)}
               </span>
             </>
           )}

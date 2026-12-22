@@ -831,8 +831,8 @@ export default function RemoteSession() {
   }, [screenSession, qualityMode]);
 
   const CODECS: { value: NonNullable<ChangeQualityRequest['codec']>; label: string }[] = [
-    { value: 'webp', label: 'WebP' },
-    { value: 'jpeg', label: 'JPEG' },
+    { value: 'webp', label: 'WebP (fallback)' },
+    { value: 'jpeg', label: 'JPEG (fallback)' },
   ];
 
   // Range aceito pelo agent para override manual (quality.go: imageQualityMin/Max 10-90).
@@ -2217,14 +2217,14 @@ export default function RemoteSession() {
                     >
                       <label className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1 text-muted-foreground">
-                          <Icon name="movie" className="h-3.5 w-3.5" aria-hidden /> Codec
+                          <Icon name="movie" className="h-3.5 w-3.5" aria-hidden /> Fallback de imagem
                         </span>
                         <select
                           className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
                           value={liveCodec}
                           disabled={qualityChanging}
                           onChange={(e) => handleCodecChange(e.target.value as NonNullable<ChangeQualityRequest['codec']>)}
-                          title="Escolha o codec"
+                          title="Codec do fallback quando o vídeo RTP não está ativo"
                         >
                           {CODECS.map((c) => (
                             <option key={c.value} value={c.value}>{c.label}</option>
@@ -3557,7 +3557,7 @@ export default function RemoteSession() {
                 <div className="space-y-2 rounded-xl border border-border bg-surface-light p-3">
                   <p className="text-xs font-medium text-muted">Ajustes finos</p>
                   <label className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-muted-foreground">Codec</span>
+                    <span className="text-muted-foreground">Fallback de imagem</span>
                     <select
                       className="min-h-9 w-36 rounded-lg border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-50"
                       value={liveCodec}

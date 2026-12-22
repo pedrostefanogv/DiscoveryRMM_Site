@@ -39,6 +39,12 @@ export interface WebRtcVideoStats {
   framesDecoded?: number;
   framesDropped?: number;
   bytesReceived?: number;
+  packetsLost?: number;
+  packetsReceived?: number;
+  /** Jitter RTP informado pelo receptor, em ms (getStats devolve em segundos). */
+  jitterMs?: number;
+  /** RTT do candidate-pair selecionado, em ms — não usa relógio das máquinas. */
+  roundTripMs?: number;
 }
 
 export interface WebRtcSignalFrame {
@@ -459,6 +465,7 @@ export class RemoteWebRtcPeer {
       const report = await this.pc.getStats();
       let codecId: string | undefined;
       let inbound: Record<string, unknown> | undefined;
+      let roundTripMs: number | undefined;
       const codecs = new Map<string, string>();
       report.forEach((stat: Record<string, unknown>) => {
         if (stat.type === "inbound-rtp" && stat.kind === "video") {
@@ -466,6 +473,12 @@ export class RemoteWebRtcPeer {
           if (typeof stat.codecId === "string") codecId = stat.codecId;
         } else if (stat.type === "codec" && typeof stat.id === "string" && typeof stat.mimeType === "string") {
           codecs.set(stat.id, stat.mimeType);
+        } else if (
+          stat.type === "candidate-pair"
+          && (stat.selected === true || stat.nominated === true)
+          && typeof stat.currentRoundTripTime === "number"
+        ) {
+          roundTripMs = Math.round(stat.currentRoundTripTime * 1000);
         }
       });
       if (!inbound) return null;
@@ -478,6 +491,10 @@ export class RemoteWebRtcPeer {
         framesDecoded: typeof inbound.framesDecoded === "number" ? inbound.framesDecoded : undefined,
         framesDropped: typeof inbound.framesDropped === "number" ? inbound.framesDropped : undefined,
         bytesReceived: typeof inbound.bytesReceived === "number" ? inbound.bytesReceived : undefined,
+        packetsLost: typeof inbound.packetsLost === "number" ? inbound.packetsLost : undefined,
+        packetsReceived: typeof inbound.packetsReceived === "number" ? inbound.packetsReceived : undefined,
+        jitterMs: typeof inbound.jitter === "number" ? Math.round(inbound.jitter * 1000) : undefined,
+        roundTripMs,
       };
     } catch {
       return null;

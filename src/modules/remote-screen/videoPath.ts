@@ -364,6 +364,30 @@ export function buildPipelineLabel(m: PipelineInfoLike): string | null {
   return null;
 }
 
+/** Selo curto de qualidade: vídeo mostra taxa; só o fallback mostra percentual. */
+export interface AgentQualityBadgeLike {
+  videoCodec?: string;
+  videoHW?: boolean;
+  videoBitrateTargetKbps?: number;
+  imageQuality: number;
+  videoDisabled?: boolean;
+  videoStreamPath?: string;
+}
+
+export function buildAgentQualityBadge(m: AgentQualityBadgeLike): string {
+  if (hasActiveAgentVideoQuality(m)) {
+    const kbps = typeof m.videoBitrateTargetKbps === 'number' ? m.videoBitrateTargetKbps : 0;
+    return `${(m.videoCodec ?? '').toUpperCase()} ${m.videoHW ? 'HW' : 'SW'} · ${kbps} kbps`;
+  }
+  return `Qual. ${m.imageQuality}%`;
+}
+
+export function hasActiveAgentVideoQuality(m: AgentQualityBadgeLike): boolean {
+  const suspended = m.videoDisabled === true || (m.videoStreamPath ?? '').startsWith('frames-suspended');
+  return !suspended && typeof m.videoCodec === 'string' && m.videoCodec.length > 0;
+}
+
+
 /** Detalhes completos do pipeline (title/tooltip do rótulo). */
 export function buildPipelineTitle(m: PipelineInfoLike): string | null {
   const parts: string[] = [];
