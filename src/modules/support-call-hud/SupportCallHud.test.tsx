@@ -71,7 +71,8 @@ function dispatchResize() {
 }
 
 function transformOf(element: HTMLElement): string {
-  return element.style.transform;
+  // O jsdom 31 (CSSOM) serializa o zero do eixo Z como 0px; mantém a asserção estável.
+  return element.style.transform.replace(/, 0px\)$/, ', 0)');
 }
 
 beforeEach(() => {

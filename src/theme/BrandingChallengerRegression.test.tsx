@@ -23,6 +23,23 @@ describe("BrandingChallengerRegression (Web Panel)", () => {
   const originalTitle = document.title;
 
   beforeEach(() => {
+    // O jsdom 31 passou a implementar matchMedia (prefers-color-scheme: light por padrão).
+    // Fixa a preferência inicial em escuro para manter o cenário de regressão determinístico.
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) =>
+        ({
+          matches: query === "(prefers-color-scheme: dark)",
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    });
     localStorage.clear();
     document.documentElement.classList.remove("dark");
     document.documentElement.style.cssText = "";

@@ -770,7 +770,7 @@ describe('AnnotationToolbar arraste', () => {
   it('aplica translate3d e as classes de canto quando há position', () => {
     renderComPosicao();
     const toolbar = screen.getByRole('toolbar');
-    expect(toolbar.style.transform).toBe('translate3d(40px, 30px, 0)');
+    expect(toolbar.style.transform).toMatch(/^translate3d\(40px, 30px, 0(?:px)?\)$/);
     expect(toolbar.className).toContain('left-0');
     expect(toolbar.className).toContain('top-0');
     expect(toolbar.className).not.toContain('bottom-3');
