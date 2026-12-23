@@ -7,7 +7,6 @@ import { describeSensorsError } from "@/api/sensors";
 import type { CompareChannelData } from "./SensorChartCanvas";
 import {
   SENSOR_STATUS_META,
-  SENSOR_TYPE_CHANNEL_FALLBACK,
   computeSensorForecast,
   downloadTextFile,
   formatSensorChannelLabel,
@@ -15,6 +14,7 @@ import {
   formatSensorValue,
   sensorChartColor,
   sensorCsvFileName,
+  sensorPrimaryChannelKey,
   sensorSeriesToCsv,
   sensorUnitSuffix,
 } from "./sensorUtils";
@@ -157,16 +157,14 @@ export default function SensorChartModal({
   // Enriquece rótulos quando a API devolve apenas a chave técnica (ex.: available_bytes).
   const data = useMemo<SensorSeries | undefined>(() => {
     if (!rawData) return undefined;
-    const fallbackMeta = sensor ? SENSOR_TYPE_CHANNEL_FALLBACK[sensor.sensorType] ?? [] : [];
     return {
       ...rawData,
       channels: rawData.channels.map((channel) => {
         const declared = sensor?.channels.find((c) => c.key === channel.key);
-        const fallback = fallbackMeta.find((c) => c.key === channel.key);
         const rawLabel =
           channel.label && channel.label !== channel.key
             ? channel.label
-            : declared?.label || fallback?.label || channel.key;
+            : declared?.label || channel.key;
         return {
           ...channel,
           label: formatSensorChannelLabel(rawLabel, channel.key, channel.unit),
@@ -175,12 +173,18 @@ export default function SensorChartModal({
     };
   }, [rawData, sensor]);
 
+  // Canal monitorado EFETIVO: o servidor já projeta primaryChannel resolvido
+  // (monitoredChannel > override legado > primário nativo). Sem estado ainda,
+  // cai no isPrimary dos canais oficiais do tipo.
+  const primaryKey = sensorPrimaryChannelKey(sensor);
+  const comparePrimaryKey = sensorPrimaryChannelKey(compareSensor);
+
   const compareChannel = useMemo<CompareChannelData | null>(() => {
     if (!compareSensor || !compareSeries.data) return null;
     if (compareSeries.data.sensorId !== compareSensor.sensorId) return null;
     const ch =
-      (compareSensor.primaryChannel
-        ? compareSeries.data.channels.find((c) => c.key === compareSensor.primaryChannel)
+      (comparePrimaryKey
+        ? compareSeries.data.channels.find((c) => c.key === comparePrimaryKey)
         : undefined) ?? compareSeries.data.channels[0];
     if (!ch || ch.points.length === 0) return null;
     return {
@@ -190,7 +194,7 @@ export default function SensorChartModal({
       points: ch.points,
       sensorName: compareSensor.name,
     };
-  }, [compareSensor, compareSeries.data]);
+  }, [compareSensor, comparePrimaryKey, compareSeries.data]);
 
   const windowEvents = useMemo(() => {
     const items = sensorEvents.data?.items ?? [];
@@ -209,13 +213,23 @@ export default function SensorChartModal({
   const forecast = useMemo(() => {
     if (!data) return null;
     const targetChannel =
-      (sensor?.primaryChannel
-        ? data.channels.find((c) => c.key === sensor.primaryChannel)
+      (primaryKey
+        ? data.channels.find((c) => c.key === primaryKey)
         : undefined) ??
       data.channels.find((c) => c.unit === data.thresholdUnit) ??
       data.channels[0];
     return computeSensorForecast(targetChannel, data);
-  }, [data, sensor?.primaryChannel]);
+  }, [data, primaryKey]);
+
+  // Unidade EFETIVA do canal monitorado (não a unidade do limiar por acaso):
+  // a mesma que formata o valor principal no painel e a série no gráfico.
+  const effectiveUnit = useMemo<SensorChannelUnit>(() => {
+    if (!data) return "Count";
+    const primary = primaryKey
+      ? data.channels.find((c) => c.key === primaryKey)
+      : undefined;
+    return primary?.unit ?? data.thresholdUnit;
+  }, [data, primaryKey]);
 
   // Chave estável dos canais disponíveis para inicializar a seleção padrão.
   const channelSignature = useMemo(
@@ -228,8 +242,8 @@ export default function SensorChartModal({
       setVisibleKeys([]);
       return;
     }
-    const primaryChannel = sensor?.primaryChannel
-      ? data.channels.find((c) => c.key === sensor.primaryChannel)
+    const primaryChannel = primaryKey
+      ? data.channels.find((c) => c.key === primaryKey)
       : undefined;
     const thresholdChannel = data.channels.find((c) => c.unit === data.thresholdUnit);
     const defaultUnit =
@@ -237,7 +251,7 @@ export default function SensorChartModal({
     setVisibleKeys(
       data.channels.filter((c) => c.unit === defaultUnit).map((c) => c.key),
     );
-  }, [channelSignature, sensor?.primaryChannel]);
+  }, [channelSignature, primaryKey]);
 
   const toggleChannel = (key: string) => {
     if (!data) return;
@@ -385,9 +399,9 @@ export default function SensorChartModal({
           >
             <Icon name="trending_up" className="h-4 w-4 shrink-0" />
             <span>
-              <strong>Previsão:</strong> pela tendência atual ({formatSensorValue(forecast.slopePerDay, data?.thresholdUnit ?? "Count")}/dia),
+              <strong>Previsão:</strong> pela tendência atual ({formatSensorValue(Math.abs(forecast.slopePerDay), effectiveUnit)}/dia),
               atinge o limiar {forecast.level === "critical" ? "crítico" : "de atenção"} (
-              {formatSensorValue(forecast.thresholdValue, data?.thresholdUnit ?? "Count")}) em{" "}
+              {formatSensorValue(forecast.thresholdValue, effectiveUnit)}) em{" "}
               <strong>{forecast.etaLabel}</strong>.
             </span>
           </div>

@@ -36,9 +36,44 @@ export function Input({ label, error, hint, className = '', id, ...props }: Inpu
   );
 }
 
+export interface SelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+  /** Rótulo do <optgroup>; opções do mesmo grupo são reunidas juntas. */
+  group?: string;
+}
+
+type SelectOptionChunk = { group?: string; options: SelectOption[] };
+
+/**
+ * Agrupa opções por `group` preservando a ordem de primeira aparição do grupo.
+ * Opções sem grupo ficam soltas; opções do mesmo grupo ficam contíguas (mesmo
+ * que estivessem espalhadas na lista original).
+ */
+export function groupSelectOptions(options: SelectOption[]): SelectOptionChunk[] {
+  const chunks: SelectOptionChunk[] = [];
+  const indexByGroup = new Map<string, number>();
+  for (const option of options) {
+    const group = option.group?.trim();
+    if (!group) {
+      chunks.push({ options: [option] });
+      continue;
+    }
+    const existing = indexByGroup.get(group);
+    if (existing === undefined) {
+      indexByGroup.set(group, chunks.length);
+      chunks.push({ group, options: [option] });
+    } else {
+      chunks[existing].options.push(option);
+    }
+  }
+  return chunks;
+}
+
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   label?: string;
-  options: { value: string; label: string; disabled?: boolean }[];
+  options: SelectOption[];
   hint?: string;
   error?: string;
   /**
@@ -70,16 +105,25 @@ export function Select({ label, options, className = '', id, hint, error, fullWi
         } ${className}`}
         {...props}
       >
-        {options.map(opt => (
-          <option
-            key={opt.value}
-            value={opt.value}
-            disabled={opt.disabled}
-            className="bg-white text-slate-900 dark:bg-surface dark:text-foreground"
-          >
-            {opt.label}
-          </option>
-        ))}
+        {groupSelectOptions(options).map((chunk) => {
+          const optionElements = chunk.options.map((opt) => (
+            <option
+              key={opt.value}
+              value={opt.value}
+              disabled={opt.disabled}
+              className="bg-white text-slate-900 dark:bg-surface dark:text-foreground"
+            >
+              {opt.label}
+            </option>
+          ));
+          return chunk.group ? (
+            <optgroup key={`group:${chunk.group}`} label={chunk.group}>
+              {optionElements}
+            </optgroup>
+          ) : (
+            optionElements
+          );
+        })}
       </select>
       {error && <p id={helpId} className="text-xs text-danger">{error}</p>}
       {hint && !error && <p id={helpId} className="text-xs text-muted">{hint}</p>}

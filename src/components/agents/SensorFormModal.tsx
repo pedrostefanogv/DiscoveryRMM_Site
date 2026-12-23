@@ -7,6 +7,7 @@ import type {
   AutoTicketImpact,
   SensorAutoTicketPolicy,
   SensorChannel,
+  SensorChannelCatalog,
   SensorChannelUnit,
   SensorComparison,
   SensorDefinition,
@@ -15,14 +16,13 @@ import type {
   SensorType,
   SensorUpsertRequest,
 } from "@/api";
-import { useSensorDefinitions } from "@/hooks/useSensors";
+import { useSensorChannelCatalog, useSensorDefinitions } from "@/hooks/useSensors";
 import { useAutomationScripts } from "@/hooks/useAutomation";
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import {
+  SENSOR_COMPARISON_LABELS,
   SENSOR_COMPARISON_OPTIONS,
-  SENSOR_NO_THRESHOLD_TYPES,
-  SENSOR_PRIMARY_CHANNEL,
   SENSOR_SEVERITY_OPTIONS,
   SENSOR_TYPE_GUIDE,
   sensorGuideExamples,
@@ -30,19 +30,22 @@ import {
   SENSOR_THRESHOLD_REQUIRED_TYPES,
   SENSOR_TYPE_LABELS,
   SENSOR_TYPE_OPTIONS,
+  SENSOR_UNIT_LABELS,
   SENSOR_UNIT_OPTIONS,
   DEFAULT_SUSTAIN_SAMPLES,
   MAX_SUSTAIN_SAMPLES,
   MIN_SUSTAIN_SAMPLES,
-  defaultComparison,
+  defaultMonitoredChannel,
   describeSustainSamples,
-  defaultThresholdUnit,
   emptySensorChannelRow,
   sensorChannelRowsFromChannels,
   sensorChannelsFromRows,
   mergeSensorOptionsJson,
   sensorOptionsFromJson,
   sensorScopeLabel,
+  sensorCatalogChannel,
+  sensorMonitoredChannelOptions,
+  sensorTypeChannels,
   type SensorChannelRow,
   validateSensorChannelRows,
 } from "@/components/agents/sensorUtils";
@@ -66,6 +69,8 @@ interface FormValues {
   key: string;
   description: string;
   sensorType: SensorType;
+  /** Canal monitorado ("" = ainda não escolhido / tipo sem métrica). */
+  monitoredChannel: string;
   scopeType: AppApprovalScopeType;
   clientId: string;
   siteId: string;
@@ -108,7 +113,15 @@ type FormErrors = Partial<
 type SensorModalTab = "general" | "thresholds" | "alerts" | "script";
 
 const TAB_ERROR_FIELDS: Record<SensorModalTab, Array<keyof FormErrors>> = {
-  general: ["name", "key", "description", "scope", "sensorType", "target"],
+  general: [
+    "name",
+    "key",
+    "description",
+    "scope",
+    "sensorType",
+    "target",
+    "monitoredChannel",
+  ],
   thresholds: [
     "warningThreshold",
     "criticalThreshold",
@@ -158,6 +171,7 @@ function emptyValues(
     key: "",
     description: "",
     sensorType: "DiskSpace",
+    monitoredChannel: "",
     scopeType: defaultScopeType(agentId, clientId, siteId),
     clientId: clientId ?? "",
     siteId: siteId ?? "",
@@ -208,6 +222,12 @@ function valuesFromItem(
     key: item.key ?? "",
     description: item.description ?? "",
     sensorType: item.sensorType,
+    // Item traz o canal efetivo (monitoredChannel > legado > nativo).
+    monitoredChannel:
+      item.monitoredChannel ??
+      item.primaryChannel ??
+      item.channels.find((channel) => channel.isPrimary)?.key ??
+      "",
     scopeType: item.scopeType,
     clientId: clientId ?? "",
     siteId: siteId ?? "",
@@ -250,6 +270,12 @@ function valuesFromDefinition(
     key: definition.key ?? "",
     description: definition.description ?? "",
     sensorType: definition.sensorType,
+    // Definicao persistida manda; sem override, o isPrimary dos canais já é o
+    // canal efetivo (inclusive override legado vindo de ChannelsJson).
+    monitoredChannel:
+      definition.monitoredChannel ??
+      definition.channels.find((channel) => channel.isPrimary)?.key ??
+      "",
     scopeType: definition.scopeType,
     clientId: definition.clientId ?? clientId ?? "",
     siteId: definition.siteId ?? siteId ?? "",
@@ -291,7 +317,11 @@ function parseThreshold(raw: string): number | null {
 }
 
 /** Validação que espelha SensorDefinitionService.ValidateAsync (mesmas regras/mensagens). */
-function validate(values: FormValues, channelRows: SensorChannelRow[]): FormErrors {
+function validate(
+  values: FormValues,
+  channelRows: SensorChannelRow[],
+  catalog?: SensorChannelCatalog | null,
+): FormErrors {
   const errors: FormErrors = {};
   const name = values.name.trim();
   if (!name) errors.name = "Nome do sensor é obrigatório.";
@@ -301,6 +331,25 @@ function validate(values: FormValues, channelRows: SensorChannelRow[]): FormErro
 
   if (!(values.sensorType in SENSOR_TYPE_LABELS)) {
     errors.sensorType = "Tipo de sensor inválido.";
+  }
+
+  // A métrica monitorada vem do catálogo do servidor (só canais thresholdable).
+  // Sem catálogo não há como escolher/validar: o submit fica bloqueado.
+  if (values.sensorType !== "Script") {
+    if (!catalog) {
+      errors.monitoredChannel =
+        "Aguarde o catálogo de métricas carregar para escolher a métrica monitorada.";
+    } else {
+      const channels = sensorMonitoredChannelOptions(catalog, values.sensorType);
+      if (channels.length > 0) {
+        if (!values.monitoredChannel) {
+          errors.monitoredChannel = "Selecione a métrica monitorada.";
+        } else if (!channels.some((channel) => channel.key === values.monitoredChannel)) {
+          errors.monitoredChannel =
+            "Selecione uma métrica monitorada válida para este tipo de sensor.";
+        }
+      }
+    }
   }
 
   if (values.scopeType === AppApprovalScopeType.Client && !values.clientId) {
@@ -356,17 +405,32 @@ function validate(values: FormValues, channelRows: SensorChannelRow[]): FormErro
   if (hasWarningText && warning === null) errors.warningThreshold = "Limiar inválido.";
   if (hasCriticalText && critical === null) errors.criticalThreshold = "Limiar inválido.";
 
-  if (SENSOR_NO_THRESHOLD_TYPES.has(values.sensorType)) {
-    if (warning !== null || critical !== null) {
-      errors.warningThreshold = "Sensores de serviço/processo não usam limiares numéricos.";
-    }
-  } else {
+  // Limiar numérico só existe quando o catálogo oferece canal thresholdable.
+  // Script declara os próprios canais e mantém o comportamento legado.
+  const thresholdChannels = catalog
+    ? sensorMonitoredChannelOptions(catalog, values.sensorType)
+    : [];
+  const thresholdsAvailable = values.sensorType === "Script" || thresholdChannels.length > 0;
+  // Sem canal thresholdable (Service e tipos excluídos pelo plano) não há
+  // limiares: valores legados são limpos pelo efeito do catálogo e vão null.
+  if (thresholdsAvailable) {
+    // A unidade do limiar de um built-in é a do canal monitorado — não uma
+    // escolha independente (a API sobrescreve pela unidade do canal). Script
+    // mantém a unidade própria declarada/editada.
+    const selectedThresholdChannel = catalog
+      ? sensorCatalogChannel(catalog, values.sensorType, values.monitoredChannel)
+      : null;
+    const effectiveThresholdUnit =
+      values.sensorType === "Script"
+        ? values.thresholdUnit
+        : selectedThresholdChannel?.unit ?? values.thresholdUnit;
+
     if (warning === null && critical === null) {
       if (SENSOR_THRESHOLD_REQUIRED_TYPES.has(values.sensorType)) {
         errors.warningThreshold = "Informe o limiar de atenção e/ou crítico.";
       }
     }
-    if (values.thresholdUnit === "Percent") {
+    if (effectiveThresholdUnit === "Percent") {
       if (warning !== null && (warning < 0 || warning > 100)) {
         errors.warningThreshold = "Limiares em percentual devem estar entre 0 e 100.";
       }
@@ -442,6 +506,10 @@ function buildRequest(
   channels: SensorChannel[],
   /** optionsJson atual do sensor em edição — preserva chaves de outros recursos. */
   currentOptionsJson: string | null = null,
+  /** Canal monitorado validado contra o catálogo (null = sem override/Script). */
+  monitoredChannel: string | null = null,
+  /** Unidade efetiva do limiar (built-in = unidade do canal monitorado). */
+  thresholdUnit: SensorChannelUnit = values.thresholdUnit,
 ): SensorUpsertRequest {
   // channels vem do editor estruturado (linhas convertidas): só o sensor de
   // script os usa; os built-in têm canais definidos pelo servidor.
@@ -464,8 +532,9 @@ function buildRequest(
     target: values.target.trim() || null,
     warningThreshold: parseThreshold(values.warningThreshold),
     criticalThreshold: parseThreshold(values.criticalThreshold),
-    thresholdUnit: values.thresholdUnit,
+    thresholdUnit,
     comparison: values.comparison,
+    monitoredChannel: isScript ? null : monitoredChannel,
     intervalSeconds: Number(values.intervalSeconds || "0"),
     timeoutSeconds: Number(values.timeoutSeconds),
     failsBeforeAlert: Number(values.failsBeforeAlert),
@@ -568,6 +637,10 @@ export default function SensorFormModal({
   // para o contrato da API só no submit — ver sensorChannelsFromRows.
   const [channelRows, setChannelRows] = useState<SensorChannelRow[]>([]);
   const [errors, setErrors] = useState<FormErrors>({});
+  /** Aviso da última troca de métrica/tipo (limiares limpos, unidade/direção). */
+  const [metricNotice, setMetricNotice] = useState<string | null>(null);
+  /** True só quando o operador escolheu a métrica (ou trocou o Tipo) nesta sessão. */
+  const [monitoredChannelTouched, setMonitoredChannelTouched] = useState(false);
   const channels = useMemo(() => sensorChannelsFromRows(channelRows), [channelRows]);
 
   const definitions = useSensorDefinitions(
@@ -579,6 +652,13 @@ export default function SensorFormModal({
     [definitions.data, sensor?.sensorId],
   );
 
+  // Catálogo de canais built-in: fonte de verdade do select "Métrica monitorada"
+  // (unidade, direção sugerida e quais canais aceitam limiar).
+  const catalogQuery = useSensorChannelCatalog(open);
+  const catalog = catalogQuery.data;
+  const catalogLoading = Boolean(catalogQuery.isLoading) && !catalog;
+  const catalogError = Boolean(catalogQuery.isError) && !catalog;
+
   const clients = useClients(open);
   const sites = useSites(values.clientId || undefined);
   const scripts = useAutomationScripts({ limit: 100, activeOnly: true });
@@ -588,6 +668,8 @@ export default function SensorFormModal({
   useEffect(() => {
     if (!open) return;
     setErrors({});
+    setMetricNotice(null);
+    setMonitoredChannelTouched(false);
     setActiveTab("general");
     if (!sensor) {
       setValues(emptyValues(agentId, clientId, siteId));
@@ -605,6 +687,61 @@ export default function SensorFormModal({
     setValues(valuesFromItem(sensor, clientId, siteId));
     setChannelRows(sensorChannelRowsFromChannels(sensor.channels));
   }, [open, sensor, definition, definitions.isLoading, agentId, clientId, siteId]);
+
+  // Depois que o catálogo chega (ou o tipo muda), garante que a seleção seja um
+  // canal thresholdable do tipo e que a unidade do limiar seja a do canal.
+  // Sem canal thresholdable, limpa limiares legados (não bloqueia o salvar).
+  // Não mexe em quem já tem seleção válida (preserva edição/override legado).
+  useEffect(() => {
+    if (!open || !catalog) return;
+    // O updater reavalia o estado MAIS RECENTE: a hidratação da edição roda no
+    // mesmo commit e pode ter acabado de trazer um override válido.
+    setValues((current) => {
+      if (current.sensorType === "Script") return current;
+      const options = sensorMonitoredChannelOptions(catalog, current.sensorType);
+      if (options.length === 0) {
+        // Tipo sem métrica thresholdable (Service/excluídos): limpa o que veio
+        // do legado para a UI escondida e o payload null não travar o salvar.
+        if (
+          current.monitoredChannel === "" &&
+          current.warningThreshold === "" &&
+          current.criticalThreshold === ""
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          monitoredChannel: "",
+          warningThreshold: "",
+          criticalThreshold: "",
+        };
+      }
+      const currentChannel = options.find((channel) => channel.key === current.monitoredChannel);
+      if (currentChannel) {
+        // A unidade do limiar é derivada do canal monitorado; se o legado veio
+        // com unidade diferente, alinha o estado à unidade efetiva.
+        return current.thresholdUnit === currentChannel.unit
+          ? current
+          : { ...current, thresholdUnit: currentChannel.unit };
+      }
+      const fallback = defaultMonitoredChannel(catalog, current.sensorType);
+      if (!fallback) return current;
+      return {
+        ...current,
+        monitoredChannel: fallback.key,
+        thresholdUnit: fallback.unit,
+        comparison: fallback.defaultComparison ?? current.comparison,
+      };
+    });
+  }, [
+    open,
+    catalog,
+    values.sensorType,
+    values.monitoredChannel,
+    values.thresholdUnit,
+    values.warningThreshold,
+    values.criticalThreshold,
+  ]);
 
   /**
    * Leva o estado atual do formulário para /sensors/script: o editor dedicado
@@ -624,21 +761,66 @@ export default function SensorFormModal({
     setValues((current) => ({ ...current, [key]: value }));
   };
 
-  /** Trocar o tipo reajusta unidade/direção para as do tipo (evita combinação inválida). */
+  /**
+   * Trocar o tipo reseta a métrica monitorada para o default nativo do novo
+   * tipo (catálogo), reajusta unidade/direção e limpa os limiares — a métrica
+   * mudou, então os números antigos não valem mais.
+   */
   const handleTypeChange = (sensorType: SensorType) => {
     if (sensorType !== "Script" && activeTab === "script") {
       setActiveTab("general");
     }
+    if (sensorType === values.sensorType) return;
+    setMonitoredChannelTouched(true);
+    const nextChannel = defaultMonitoredChannel(catalog, sensorType);
     setValues((current) => ({
       ...current,
       sensorType,
-      thresholdUnit: defaultThresholdUnit(sensorType),
-      comparison: defaultComparison(sensorType),
-      warningThreshold: SENSOR_NO_THRESHOLD_TYPES.has(sensorType) ? "" : current.warningThreshold,
-      criticalThreshold: SENSOR_NO_THRESHOLD_TYPES.has(sensorType)
-        ? ""
-        : current.criticalThreshold,
+      monitoredChannel: nextChannel?.key ?? "",
+      thresholdUnit: nextChannel?.unit ?? "Count",
+      comparison: nextChannel?.defaultComparison ?? "HigherIsWorse",
+      warningThreshold: "",
+      criticalThreshold: "",
     }));
+    setMetricNotice(
+      nextChannel
+        ? `Tipo alterado para “${SENSOR_TYPE_LABELS[sensorType]}”. A métrica monitorada foi redefinida para “${nextChannel.label}” e os limiares de atenção e crítico foram limpos.`
+        : `Tipo alterado para “${SENSOR_TYPE_LABELS[sensorType]}”. Os limiares de atenção e crítico foram limpos.`,
+    );
+    setErrors((current) => {
+      const { monitoredChannel: _monitored, warningThreshold: _warning, criticalThreshold: _critical, ...rest } = current;
+      return rest;
+    });
+  };
+
+  /**
+   * Trocar a métrica aplica a unidade e a direção sugerida do canal (catálogo)
+   * e limpa os limiares com aviso: mudar a métrica muda a escala e o sentido.
+   */
+  const handleMetricChange = (channelKey: string) => {
+    const channel = sensorMonitoredChannelOptions(catalog, values.sensorType).find(
+      (option) => option.key === channelKey,
+    );
+    if (!channel) return;
+    setMonitoredChannelTouched(true);
+    setValues((current) => ({
+      ...current,
+      monitoredChannel: channel.key,
+      thresholdUnit: channel.unit,
+      comparison: channel.defaultComparison ?? current.comparison,
+      warningThreshold: "",
+      criticalThreshold: "",
+    }));
+    const direction = channel.defaultComparison
+      ? ` Direção sugerida: “${SENSOR_COMPARISON_LABELS[channel.defaultComparison]}”.`
+      : "";
+    setMetricNotice(
+      `Métrica monitorada alterada para “${channel.label}”. Unidade ajustada para ${SENSOR_UNIT_LABELS[channel.unit]}.${direction} Os limiares de atenção e crítico foram limpos — revise-os em “Limiares & Coleta”.`,
+    );
+    setErrors((current) => {
+      const { monitoredChannel: _monitored, warningThreshold: _warning, criticalThreshold: _critical, ...rest } = current;
+      return rest;
+    });
   };
 
   // Guia do tipo escolhido: alimenta o bloco de orientação abaixo do select.
@@ -680,6 +862,50 @@ export default function SensorFormModal({
   const scopeNeedsClient =
     values.scopeType === AppApprovalScopeType.Client ||
     values.scopeType === AppApprovalScopeType.Site;
+  // Só canais thresholdable viram opção de "Métrica monitorada".
+  const catalogChannels = useMemo(
+    () => sensorMonitoredChannelOptions(catalog, values.sensorType),
+    [catalog, values.sensorType],
+  );
+  const selectedChannel =
+    catalogChannels.find((channel) => channel.key === values.monitoredChannel) ?? null;
+  // Override JÁ persistido (null quando o sensor existente não tem override).
+  // Em edição intocada não criamos override novo só por abrir/salvar.
+  const persistedMonitoredChannel = definition
+    ? definition.monitoredChannel
+    : sensor?.monitoredChannel ?? null;
+  // Primário NATIVO do tipo (metadado puro do catálogo; não é o efetivo).
+  const nativePrimaryChannelKey =
+    sensorTypeChannels(catalog, values.sensorType).find((channel) => channel.isPrimary)?.key ?? null;
+  const showingDefaultMetric = !monitoredChannelTouched && !persistedMonitoredChannel;
+  // Sem catálogo não há como escolher/validar a métrica: bloqueia o salvar.
+  const catalogBlocked = !isScript && !catalog;
+  // Só há limiares numéricos quando o catálogo oferece canal thresholdable para
+  // o tipo (Service e os tipos excluídos pelo plano não têm canal alertável e
+  // têm os limiares legados limpos pelo efeito do catálogo).
+  const thresholdsAvailable = isScript || catalogChannels.length > 0;
+  // Unidade do limiar: built-in = unidade do canal monitorado (não editável);
+  // Script mantém o select com a unidade própria do editor.
+  const effectiveThresholdUnit = isScript
+    ? values.thresholdUnit
+    : selectedChannel?.unit ?? values.thresholdUnit;
+  const metricChannelDetail = selectedChannel
+    ? `Chave ${selectedChannel.key} · unidade ${SENSOR_UNIT_LABELS[selectedChannel.unit]} · ${
+        selectedChannel.defaultComparison
+          ? SENSOR_COMPARISON_LABELS[selectedChannel.defaultComparison].toLowerCase()
+          : "direção definida por você"
+      }.`
+    : "";
+  // Em edição intocada sem override, o canal mostrado é só a sugestão padrão
+  // de limiar: o primário efetivo no servidor segue o do tipo (ex.: booleanos
+  // Smart/Defender/TcpPort) até o operador escolher outra métrica.
+  const metricHint = selectedChannel
+    ? showingDefaultMetric
+      ? sensor
+        ? `Sugestão padrão para os limiares até você escolher uma métrica. Enquanto não escolher, o valor principal segue o canal efetivo do tipo (sem override). ${metricChannelDetail}`
+        : `Sugestão padrão para os limiares; escolha outra métrica se preferir. ${metricChannelDetail}`
+      : `${metricChannelDetail} Define o valor principal, a série inicial do gráfico e os limiares.`
+    : "Define o valor principal, a série inicial do gráfico e a sugestão de unidade/direção dos limiares.";
 
   /** Editor de canais do sensor Script: adiciona/remove/edita linhas. */
   const addChannelRow = () => {
@@ -746,7 +972,8 @@ export default function SensorFormModal({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const nextErrors = validate(values, channelRows);
+    if (catalogBlocked) return;
+    const nextErrors = validate(values, channelRows, catalog);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
       const firstErrorTab = tabForErrors(nextErrors);
@@ -754,8 +981,38 @@ export default function SensorFormModal({
       return;
     }
     try {
+      const validSelected = catalogChannels.some(
+        (channel) => channel.key === values.monitoredChannel,
+      )
+        ? values.monitoredChannel
+        : null;
+      let monitoredChannel: string | null = null;
+      if (!isScript && validSelected) {
+        if (!sensor) {
+          // Criação: o default nativo fica como null (sem override à toa).
+          monitoredChannel = validSelected === nativePrimaryChannelKey ? null : validSelected;
+        } else if (monitoredChannelTouched) {
+          monitoredChannel = validSelected;
+        } else if (
+          persistedMonitoredChannel &&
+          catalogChannels.some((channel) => channel.key === persistedMonitoredChannel)
+        ) {
+          // Edição intocada: preserva o override persistido, se havia um.
+          monitoredChannel = persistedMonitoredChannel;
+        }
+      }
       await onSave(
-        buildRequest(values, agentId, channels, sensor?.optionsJson ?? null),
+        buildRequest(
+          // Tipo sem canal thresholdable: limiares legados saem null do payload.
+          thresholdsAvailable
+            ? values
+            : { ...values, warningThreshold: "", criticalThreshold: "" },
+          agentId,
+          channels,
+          sensor?.optionsJson ?? null,
+          monitoredChannel,
+          effectiveThresholdUnit,
+        ),
         sensor?.sensorId,
       );
       onClose();
@@ -914,11 +1171,6 @@ export default function SensorFormModal({
                       options={SENSOR_TYPE_OPTIONS}
                       onChange={(event) => handleTypeChange(event.target.value as SensorType)}
                       error={errors.sensorType}
-                      hint={
-                        SENSOR_PRIMARY_CHANNEL[values.sensorType]
-                          ? `Canal primário: ${SENSOR_PRIMARY_CHANNEL[values.sensorType]}`
-                          : "Canais declarados pelo script definem o valor primário."
-                      }
                     />
                     <Input
                       label="Alvo"
@@ -926,6 +1178,76 @@ export default function SensorFormModal({
                       onChange={(event) => setField("target", event.target.value)}
                       hint={guide.targetHint}
                     />
+                    {isScript ? (
+                      <p className="text-xs text-muted sm:col-span-2">
+                        Em sensores de Script, os canais e o primário são definidos no editor da aba
+                        Script.
+                      </p>
+                    ) : (
+                      <div className="space-y-2 sm:col-span-2">
+                        {catalog ? (
+                          catalogChannels.length > 0 ? (
+                            <Select
+                              label="Métrica monitorada"
+                              value={values.monitoredChannel}
+                              options={catalogChannels.map((channel) => ({
+                                value: channel.key,
+                                label: channel.label,
+                              }))}
+                              onChange={(event) => handleMetricChange(event.target.value)}
+                              error={errors.monitoredChannel}
+                              hint={metricHint}
+                            />
+                          ) : (
+                            <p className="rounded-lg border border-border bg-surface-light/60 px-3 py-2 text-xs text-muted">
+                              Este tipo não tem métricas com limiar configurável: o valor exibido vem
+                              do coletor.
+                            </p>
+                          )
+                        ) : (
+                          <>
+                            <Select
+                              label="Métrica monitorada"
+                              value=""
+                              options={[
+                                {
+                                  value: "",
+                                  label: catalogLoading
+                                    ? "Carregando métricas..."
+                                    : "Catálogo de métricas indisponível",
+                                },
+                              ]}
+                              disabled
+                              error={errors.monitoredChannel}
+                              hint="Catálogo de canais do servidor (unidade, direção e canais com limiar)."
+                            />
+                            {catalogLoading ? (
+                              <p role="status" className="text-xs text-muted">
+                                Carregando métricas disponíveis…
+                              </p>
+                            ) : catalogError ? (
+                              <div
+                                role="alert"
+                                className="flex flex-wrap items-center gap-2 rounded-lg border border-danger/40 bg-danger/10 p-2 text-xs text-danger"
+                              >
+                                <span className="min-w-0 flex-1">
+                                  Não foi possível carregar as métricas monitoradas. O salvamento
+                                  fica bloqueado até carregar o catálogo.
+                                </span>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => void catalogQuery.refetch()}
+                                >
+                                  Tentar novamente
+                                </Button>
+                              </div>
+                            ) : null}
+                          </>
+                        )}
+                      </div>
+                    )}
                     <div
                       className="space-y-3 rounded-lg border border-border bg-surface-light/60 p-3 sm:col-span-2"
                       data-testid="sensor-type-guide"
@@ -982,6 +1304,15 @@ export default function SensorFormModal({
                       ) : null}
                     </div>
                   </div>
+                  {metricNotice ? (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning"
+                    >
+                      {metricNotice}
+                    </p>
+                  ) : null}
                 </FormSection>
               </>
             ) : null}
@@ -989,10 +1320,11 @@ export default function SensorFormModal({
             {activeTab === "thresholds" ? (
               <>
                 <FormSection title="Limiares">
-                  {SENSOR_NO_THRESHOLD_TYPES.has(values.sensorType) ? (
+                  {!thresholdsAvailable ? (
                     <p className="text-xs text-muted">
-                      Sensores de serviço/processo usam o estado coletado (em execução ou não) e
-                      não limiares numéricos.
+                      {catalog
+                        ? "Este tipo não tem métrica com limiar configurável: o status vem do estado coletado (ex.: serviço em execução)."
+                        : "Carregando o catálogo de métricas para definir os limiares..."}
                     </p>
                   ) : (
                     <>
@@ -1022,14 +1354,32 @@ export default function SensorFormModal({
                           error={errors.criticalThreshold}
                         />
                       </div>
-                      <Select
-                        label="Unidade dos limiares"
-                        value={values.thresholdUnit}
-                        options={SENSOR_UNIT_OPTIONS}
-                        onChange={(event) =>
-                          setField("thresholdUnit", event.target.value as SensorChannelUnit)
-                        }
-                      />
+                      {isScript ? (
+                        <Select
+                          label="Unidade dos limiares"
+                          value={values.thresholdUnit}
+                          options={SENSOR_UNIT_OPTIONS}
+                          onChange={(event) =>
+                            setField("thresholdUnit", event.target.value as SensorChannelUnit)
+                          }
+                        />
+                      ) : (
+                        <div className="space-y-1">
+                          <span className="block text-sm font-medium text-muted-foreground">
+                            Unidade dos limiares
+                          </span>
+                          <p
+                            aria-label="Unidade dos limiares"
+                            data-testid="threshold-unit"
+                            className="rounded-xl border border-border bg-surface-light px-3 py-2 text-sm text-foreground"
+                          >
+                            {SENSOR_UNIT_LABELS[effectiveThresholdUnit]}
+                          </p>
+                          <p className="text-xs text-muted">
+                            Definida pela métrica monitorada selecionada (não editável).
+                          </p>
+                        </div>
+                      )}
                       <p className="text-xs text-muted">
                         {values.comparison === "LowerIsWorse"
                           ? "Quanto menor, pior: atenção deve ser MAIOR que o crítico (espaço livre, uptime)."
@@ -1373,6 +1723,7 @@ export default function SensorFormModal({
               type="submit"
               variant="primary"
               loading={isSaving}
+              disabled={catalogBlocked}
             >
               {isEditing ? "Salvar" : "Criar sensor"}
             </Button>

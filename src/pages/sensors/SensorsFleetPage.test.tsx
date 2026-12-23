@@ -8,6 +8,12 @@ const { useSensorsFleetSummaryMock } = vi.hoisted(() => ({
 
 vi.mock("@/hooks/useSensors", () => ({
   useSensorsFleetSummary: useSensorsFleetSummaryMock,
+  useSensorChannelCatalog: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
 }));
 
 vi.mock("@/hooks/useClients", () => ({

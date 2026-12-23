@@ -5,6 +5,8 @@ import type {
   AutoTicketImpact,
   SensorAutoTicketPolicy,
   SensorChannel,
+  SensorChannelCatalog,
+  SensorChannelCatalogEntry,
   SensorChannelUnit,
   SensorComparison,
   SensorCounts,
@@ -265,11 +267,148 @@ function normalizeSensorChannel(raw: unknown): SensorChannel {
     unit: normalizeEnum(pick(record, "unit"), UNIT_NAMES, "Count"),
     display: asString(pick(record, "display"), "chart"),
     isPrimary: asBoolean(pick(record, "isPrimary")),
+    // Aditivos do catálogo: respostas antigas não os trazem, por isso são
+    // opcionais no tipo e só aparecem quando presentes.
+    ...(pick(record, "thresholdable") === undefined
+      ? {}
+      : { thresholdable: asBoolean(pick(record, "thresholdable")) }),
+    ...(pick(record, "defaultComparison") === undefined
+      ? {}
+      : { defaultComparison: normalizeNullableComparison(pick(record, "defaultComparison")) }),
   };
 }
 
 function normalizeSensorChannels(value: unknown): SensorChannel[] {
   return asArray(value).map(normalizeSensorChannel);
+}
+
+/** defaultComparison do catálogo: aceita nome ou índice; desconhecido vira null. */
+function normalizeNullableComparison(value: unknown): SensorComparison | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number" && Number.isInteger(value)) {
+    return COMPARISON_NAMES[value] ?? null;
+  }
+  const text = asNullableString(value);
+  if (!text) return null;
+  const byName = COMPARISON_NAMES.find((name) => name.toLowerCase() === text.toLowerCase());
+  if (byName) return byName;
+  const index = Number(text);
+  return Number.isInteger(index) ? COMPARISON_NAMES[index] ?? null : null;
+}
+
+function normalizeCatalogSensorType(value: unknown): SensorType | null {
+  if (typeof value === "number" && Number.isInteger(value)) return TYPE_NAMES[value] ?? null;
+  const text = asNullableString(value);
+  if (!text) return null;
+  return TYPE_NAMES.find((name) => name.toLowerCase() === text.toLowerCase()) ?? null;
+}
+
+function normalizeCatalogChannelEntry(raw: unknown): SensorChannelCatalogEntry | null {
+  const record = asRecord(raw);
+  const key = asString(pick(record, "key")).trim();
+  if (!key) return null;
+  const thresholdable = pick(record, "thresholdable");
+  return {
+    key,
+    label: asString(pick(record, "label"), key),
+    unit: normalizeEnum(pick(record, "unit"), UNIT_NAMES, "Count"),
+    isPrimary: asBoolean(pick(record, "isPrimary")),
+    // Fail closed: o contrato novo sempre manda o booleano; campo ausente vira
+    // false para nunca expor booleano/diagnóstico como canal alertável.
+    thresholdable: asBoolean(thresholdable),
+    defaultComparison: normalizeNullableComparison(pick(record, "defaultComparison")),
+  };
+}
+
+/**
+ * Normaliza GET /api/v1/sensors/channel-catalog.
+ *
+ * O contrato esperado é uma coleção por tipo ({ sensorType, channels: [...] })
+ * ou um mapa { "DiskSpace": [...] }. Acceptamos também lista plana de canais
+ * com sensorType e envelopes { items }/{ types }/{ catalog }, porque o
+ * endpoint pode ganhar serialização diferente sem que o console quebre.
+ */
+export function normalizeSensorChannelCatalog(raw: unknown): SensorChannelCatalog {
+  const catalog: SensorChannelCatalog = {};
+
+  const pushChannels = (sensorType: SensorType, rawChannels: unknown): void => {
+    let list: unknown[] = [];
+    if (Array.isArray(rawChannels)) {
+      list = rawChannels;
+    } else if (isRecord(rawChannels)) {
+      const nested = pick(rawChannels, "channels") ?? pick(rawChannels, "items");
+      list = Array.isArray(nested)
+        ? nested
+        : Object.entries(rawChannels).map(([key, value]) => ({ key, ...asRecord(value) }));
+    }
+    const entries: SensorChannelCatalogEntry[] = [];
+    const seen = new Set<string>();
+    for (const item of list) {
+      const entry = normalizeCatalogChannelEntry(item);
+      if (!entry || seen.has(entry.key)) continue;
+      seen.add(entry.key);
+      entries.push(entry);
+    }
+    if (entries.length === 0) return;
+    const merged = [...(catalog[sensorType] ?? [])];
+    for (const entry of entries) {
+      if (!merged.some((current) => current.key === entry.key)) merged.push(entry);
+    }
+    catalog[sensorType] = merged;
+  };
+
+  const addGrouped = (item: unknown): boolean => {
+    const record = asRecord(item);
+    const typeValue =
+      pick(record, "sensorType") ?? pick(record, "type") ?? pick(record, "sensorTypeName");
+    const sensorType = normalizeCatalogSensorType(typeValue);
+    if (!sensorType) return false;
+    const channels = pick(record, "channels") ?? pick(record, "canais");
+    if (channels !== undefined) {
+      pushChannels(sensorType, channels);
+      return true;
+    }
+    if (pick(record, "key") !== undefined) {
+      pushChannels(sensorType, [item]);
+      return true;
+    }
+    return false;
+  };
+
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 5 || value === null || value === undefined) return;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (!addGrouped(item) && isRecord(item)) visit(item, depth + 1);
+      }
+      return;
+    }
+    if (!isRecord(value)) return;
+    if (addGrouped(value)) return;
+    let matched = false;
+    for (const [key, nested] of Object.entries(value)) {
+      const sensorType = normalizeCatalogSensorType(key);
+      if (!sensorType) continue;
+      matched = true;
+      pushChannels(sensorType, nested);
+    }
+    if (matched) return;
+    for (const wrapper of [
+      "items",
+      "types",
+      "catalog",
+      "sensorTypes",
+      "byType",
+      "data",
+      "result",
+      "channels",
+    ]) {
+      if (wrapper in value) visit(value[wrapper], depth + 1);
+    }
+  };
+
+  visit(raw, 0);
+  return catalog;
 }
 
 function normalizeSensorCounts(value: unknown): SensorCounts {
@@ -305,6 +444,7 @@ function normalizeSensorItem(raw: unknown): SensorItem {
     channels: normalizeSensorChannels(pick(record, "channels")),
     currentChannels: asNumberMap(pick(record, "currentChannels")),
     primaryChannel: asNullableString(pick(record, "primaryChannel")),
+    monitoredChannel: asNullableString(pick(record, "monitoredChannel")),
     primaryValue: asNumber(pick(record, "primaryValue")),
     sparkline: asSparklineMap(pick(record, "sparkline")),
     status: normalizeEnum(pick(record, "status"), STATUS_NAMES, "Unknown"),
@@ -488,6 +628,7 @@ function normalizeSensorDefinition(raw: unknown): SensorDefinition {
     criticalThreshold: asNumber(pick(record, "criticalThreshold")),
     thresholdUnit: normalizeEnum(pick(record, "thresholdUnit"), UNIT_NAMES, "Count"),
     comparison: normalizeEnum(pick(record, "comparison"), COMPARISON_NAMES, "HigherIsWorse"),
+    monitoredChannel: asNullableString(pick(record, "monitoredChannel")),
     optionsJson: asNullableString(pick(record, "optionsJson")),
     scriptId: asNullableString(pick(record, "scriptId")),
     scriptName: asNullableString(pick(record, "scriptName")),
@@ -670,6 +811,12 @@ export const sensorsApi = {
     return normalizeAgentSensorsPayload(raw);
   },
 
+  /** Catálogo de canais built-in (unidade, primário, thresholdable, direção). */
+  async channelCatalog(): Promise<SensorChannelCatalog> {
+    const raw = await api.get<unknown>(`${SENSORS_BASE}/channel-catalog`);
+    return normalizeSensorChannelCatalog(raw);
+  },
+
   /** Série temporal de um sensor para o gráfico. */
   async series(
     agentId: string,
@@ -792,6 +939,8 @@ export const sensorsApi = {
 export type {
   AgentSensorsPayload,
   SensorChannel,
+  SensorChannelCatalog,
+  SensorChannelCatalogEntry,
   SensorFleetAgent,
   SensorFleetByType,
   SensorFleetCounts,

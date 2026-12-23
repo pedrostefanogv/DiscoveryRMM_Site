@@ -114,6 +114,9 @@ function sensorItemFromDefinition(definition: SensorDefinition): SensorItem {
     thresholdUnit: definition.thresholdUnit,
     comparison: definition.comparison,
     channels: definition.channels,
+    // Override persistido precisa sobreviver ao fallback do modal caso a query
+    // de definições falhe; sem isso o PUT intocado limparia a escolha do operador.
+    monitoredChannel: definition.monitoredChannel,
     currentChannels: {},
     primaryChannel: null,
     primaryValue: null,

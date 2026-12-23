@@ -2,6 +2,8 @@ import { formatBytes } from "@/utils/format";
 import { AppApprovalScopeType } from "@/api/types";
 import type {
   SensorChannel,
+  SensorChannelCatalog,
+  SensorChannelCatalogEntry,
   SensorChannelUnit,
   SensorComparison,
   SensorEventKind,
@@ -92,10 +94,23 @@ export const SENSOR_TYPE_LABELS: Record<SensorType, string> = {
   Script: "Script (métricas)",
 };
 
+/** Grupo do select de Tipo para a família de armazenamento (HD/SSD). */
+export const SENSOR_STORAGE_GROUP = "Armazenamento (HD/SSD)";
+
+const SENSOR_TYPE_GROUP: Partial<Record<SensorType, string>> = {
+  DiskSpace: SENSOR_STORAGE_GROUP,
+  DiskIo: SENSOR_STORAGE_GROUP,
+  SmartStatus: SENSOR_STORAGE_GROUP,
+};
+
 /** Ordem dos tipos no select do formulário (built-ins primeiro, Script por último). */
-export const SENSOR_TYPE_OPTIONS: { value: SensorType; label: string }[] = (
+export const SENSOR_TYPE_OPTIONS: { value: SensorType; label: string; group?: string }[] = (
   Object.keys(SENSOR_TYPE_LABELS) as SensorType[]
-).map((value) => ({ value, label: SENSOR_TYPE_LABELS[value] }));
+).map((value) => ({
+  value,
+  label: SENSOR_TYPE_LABELS[value],
+  ...(SENSOR_TYPE_GROUP[value] ? { group: SENSOR_TYPE_GROUP[value] } : {}),
+}));
 
 export function sensorTypeLabel(value: SensorType | string | null | undefined): string {
   if (!value) return "—";
@@ -175,44 +190,110 @@ export const SENSOR_THRESHOLD_REQUIRED_TYPES: ReadonlySet<SensorType> = new Set<
   "DnsLatency",
   "Bandwidth",
   "DiskIo",
-]);
-
-/** Tipos cujo limiar é decidido pelo SERVidor sem números (serviço/porta/processo). */
-export const SENSOR_NO_THRESHOLD_TYPES: ReadonlySet<SensorType> = new Set<SensorType>([
-  "Service",
-  "Process",
+  // Espelha ThresholdRequiredTypes do SensorDefinitionService (Fase 5).
+  "EventLogRate",
+  "CertificateExpiry",
 ]);
 
 /**
- * Canal primário de cada tipo built-in (mesma tabela do servidor). Usado para
- * escolher a sparkline e para sugerir unidade/direção no formulário.
+ * Tipos sem limiar numérico no console: o status legado é decidido pelo estado
+ * coletado. Service não tem canal thresholdable; Process, BitLocker e
+ * ADConsistency ficam FORA do seletor de métrica e da configuração de limiares
+ * por decisão do plano (a API também os marca thresholdable=false).
  */
-export const SENSOR_PRIMARY_CHANNEL: Record<SensorType, string | null> = {
-  DiskSpace: "free_percent",
-  Cpu: "used_percent",
-  Memory: "used_percent",
-  Uptime: "uptime_seconds",
-  Service: "running",
-  Process: "running",
-  Ping: "latency_avg_ms",
-  TcpPort: "open",
-  HttpProbe: "total_ms",
-  HttpThroughput: "download_mbps",
-  DnsLatency: "resolve_ms",
-  Bandwidth: "rx_bps",
-  DiskIo: "busy_percent",
-  EventLogRate: "event_count",
-  SmartStatus: "smart_status",
-  CertificateExpiry: "days_to_expiry",
-  DefenderStatus: "defender_real_time",
-  BitLocker: "bitlocker_status",
-  ADConsistency: "replication_failures",
-  WindowsUpdateStatus: "pending_updates_count",
-  ScheduledTaskStatus: "task_ok",
-  FileAge: "file_age_minutes",
-  FolderSize: "folder_size_bytes",
-  Script: null,
-};
+export const SENSOR_NO_THRESHOLD_TYPES: ReadonlySet<SensorType> = new Set<SensorType>([
+  "Service",
+  "Process",
+  "BitLocker",
+  "ADConsistency",
+]);
+
+/**
+ * Canais que o servidor declara para um tipo (GET /sensors/channel-catalog).
+ *
+ * Fonte de verdade da métrica monitorada, da unidade e da direção sugerida.
+ * Os antigos mapas estáticos por tipo (canal primário/fallbacks de canais)
+ * saíram daqui para não divergirem do backend.
+ */
+export function sensorTypeChannels(
+  catalog: SensorChannelCatalog | null | undefined,
+  sensorType: SensorType | string | null | undefined,
+): SensorChannelCatalogEntry[] {
+  if (!catalog || !sensorType) return [];
+  const channels = catalog[sensorType as SensorType];
+  return Array.isArray(channels) ? channels : [];
+}
+
+/** Só os canais que podem governar um limiar (thresholdable=true). */
+export function thresholdableSensorChannels(
+  catalog: SensorChannelCatalog | null | undefined,
+  sensorType: SensorType | string | null | undefined,
+): SensorChannelCatalogEntry[] {
+  return sensorTypeChannels(catalog, sensorType).filter((channel) => channel.thresholdable);
+}
+
+/**
+ * Tipos que o plano exclui do seletor de métrica monitorada (e dos limiares):
+ * primário booleano legado. A API os marca thresholdable=false e restaura a
+ * validação legada; o console mantém a exclusão para não liberá-los à toa.
+ */
+export const SENSOR_MONITORED_CHANNEL_EXCLUDED_TYPES: ReadonlySet<SensorType> =
+  new Set<SensorType>(["Process", "BitLocker", "ADConsistency"]);
+
+/**
+ * Canais oferecidos no select "Métrica monitorada" para o tipo: somente
+ * thresholdable, exceto Script e os tipos excluídos pelo plano.
+ */
+export function sensorMonitoredChannelOptions(
+  catalog: SensorChannelCatalog | null | undefined,
+  sensorType: SensorType | string | null | undefined,
+): SensorChannelCatalogEntry[] {
+  if (!sensorType || sensorType === "Script") return [];
+  if (SENSOR_MONITORED_CHANNEL_EXCLUDED_TYPES.has(sensorType as SensorType)) return [];
+  return thresholdableSensorChannels(catalog, sensorType);
+}
+
+/** Canal padrão do tipo: o primário nativo entre os canais thresholdable. */
+export function defaultMonitoredChannel(
+  catalog: SensorChannelCatalog | null | undefined,
+  sensorType: SensorType | string | null | undefined,
+): SensorChannelCatalogEntry | null {
+  const channels = sensorMonitoredChannelOptions(catalog, sensorType);
+  return channels.find((channel) => channel.isPrimary) ?? channels[0] ?? null;
+}
+
+/** Metadados de um canal do catálogo pela chave. */
+export function sensorCatalogChannel(
+  catalog: SensorChannelCatalog | null | undefined,
+  sensorType: SensorType | string | null | undefined,
+  channelKey: string | null | undefined,
+): SensorChannelCatalogEntry | null {
+  if (!channelKey) return null;
+  return (
+    sensorTypeChannels(catalog, sensorType).find((channel) => channel.key === channelKey) ?? null
+  );
+}
+
+/**
+ * Resolve o canal monitorado exibido no formulário: monitoredChannel explícito
+ * (se ainda thresholdable) > isPrimary legado dos canais > primário nativo do
+ * catálogo. Script não tem canal monitorado (usa o editor de canais/primário).
+ */
+export function resolveMonitoredChannel(
+  catalog: SensorChannelCatalog | null | undefined,
+  sensorType: SensorType | string | null | undefined,
+  monitoredChannel?: string | null,
+  legacyChannels?: readonly Pick<SensorChannel, "key" | "isPrimary">[] | null,
+): string | null {
+  if (!sensorType || sensorType === "Script") return null;
+  const channels = sensorMonitoredChannelOptions(catalog, sensorType);
+  if (channels.length === 0) return null;
+  const explicit = monitoredChannel?.trim();
+  if (explicit && channels.some((channel) => channel.key === explicit)) return explicit;
+  const legacy = legacyChannels?.find((channel) => channel.isPrimary)?.key;
+  if (legacy && channels.some((channel) => channel.key === legacy)) return legacy;
+  return (channels.find((channel) => channel.isPrimary) ?? channels[0])?.key ?? null;
+}
 
 /** Guia de autoria por tipo: alvo, campos que importam e exemplos reais. */
 export interface SensorTypeGuide {
@@ -390,7 +471,7 @@ export const SENSOR_TYPE_GUIDE: Record<SensorType, SensorTypeGuide> = {
     "{\"sampleMs\":1000}",
   ),
   DiskIo: guide(
-    "Disco a observar. Vazio = todos os discos físicos.",
+    "Disco a observar. Vazio usa o Alvo; sem Alvo, o disco do sistema. A opção específica disk em optionsJson vence o Alvo.",
     [
       "Unidade do limiar (percentual de tempo ocupado)",
       "Limiares de atenção e crítico",
@@ -415,7 +496,7 @@ export const SENSOR_TYPE_GUIDE: Record<SensorType, SensorTypeGuide> = {
     "{\"logName\":\"System\",\"levels\":[1,2],\"windowMinutes\":60}",
   ),
   SmartStatus: guide(
-    "Disco físico. Vazio = todos os discos (o pior decide).",
+    "Disco físico. Vazio usa o Alvo; sem Alvo, todos os discos (o pior decide). A opção específica disk em optionsJson vence o Alvo.",
     [
       "Limiar (o servidor traduz o estado SMART)",
     ],
@@ -449,7 +530,7 @@ export const SENSOR_TYPE_GUIDE: Record<SensorType, SensorTypeGuide> = {
     "{}",
   ),
   BitLocker: guide(
-    "Volume a verificar. Vazio = volume do sistema.",
+    "Volume a verificar. Vazio usa o Alvo; sem Alvo, o volume do sistema. A opção específica drive em optionsJson vence o Alvo.",
     [
       "Limiar (o servidor traduz o estado da proteção)",
     ],
@@ -543,60 +624,6 @@ export function sensorThresholdHint(sensorType: SensorType): string {
 export function sensorGuideExamples(sensorType: SensorType): string[] {
   const examples = SENSOR_TYPE_GUIDE[sensorType]?.examples ?? [];
   return [...examples.filter((value) => value !== ""), ""];
-}
-
-/** Unidade sugerida para o limiar quando o tipo é escolhido. */
-export function defaultThresholdUnit(sensorType: SensorType): SensorChannelUnit {
-  switch (sensorType) {
-    case "DiskSpace":
-    case "Cpu":
-    case "Memory":
-    case "DiskIo":
-      return "Percent";
-    case "Uptime":
-      return "Seconds";
-    case "Ping":
-    case "HttpProbe":
-    case "DnsLatency":
-      return "Milliseconds";
-    case "HttpThroughput":
-      return "MegabitsPerSecond";
-    case "Bandwidth":
-      return "BytesPerSecond";
-    case "FolderSize":
-      return "Bytes";
-    case "EventLogRate":
-    case "WindowsUpdateStatus":
-    case "ScheduledTaskStatus":
-    case "FileAge":
-    case "ADConsistency":
-      return "Count";
-    case "CertificateExpiry":
-      return "Days";
-    case "SmartStatus":
-    case "DefenderStatus":
-    case "BitLocker":
-      return "Count";
-    case "TcpPort":
-    case "Service":
-    case "Process":
-      return "Count";
-    default:
-      return "Count";
-  }
-}
-
-/** Direção sugerida: espaço livre/uptime caem, o resto sobe. */
-export function defaultComparison(sensorType: SensorType): SensorComparison {
-  switch (sensorType) {
-    case "DiskSpace":
-    case "Uptime":
-    // Dias até expirar: quanto menos dias, pior.
-    case "CertificateExpiry":
-      return "LowerIsWorse";
-    default:
-      return "HigherIsWorse";
-  }
 }
 
 /** Sufixo curto da unidade (para limiares/valores). */
@@ -795,103 +822,6 @@ export function formatSensorTimestamp(seconds: number | null | undefined): strin
   });
 }
 
-/**
- * Canais conhecidos por tipo novo. Só é FALLBACK: quando o servidor manda os
- * canais em `item.channels`, esses vencem (o agente pode declarar a menos).
- */
-export const SENSOR_TYPE_CHANNEL_FALLBACK: Record<
-  string,
-  { key: string; label: string; unit: SensorChannelUnit }[]
-> = {
-  EventLogRate: [
-    { key: "event_count", label: "Eventos", unit: "Count" },
-    { key: "event_window_min", label: "Janela (min)", unit: "Count" },
-    { key: "last_event_at", label: "Último evento", unit: "Seconds" },
-  ],
-  SmartStatus: [
-    { key: "smart_status", label: "Estado SMART", unit: "Count" },
-    { key: "temperature_c", label: "Temperatura", unit: "Celsius" },
-    { key: "power_on_hours", label: "Horas ligado", unit: "Count" },
-    { key: "reallocated_sect", label: "Setores realocados", unit: "Count" },
-  ],
-  CertificateExpiry: [
-    { key: "days_to_expiry", label: "Dias até expirar", unit: "Days" },
-    { key: "expires_at", label: "Expira em", unit: "Seconds" },
-  ],
-  DefenderStatus: [
-    { key: "defender_status", label: "Estado", unit: "Count" },
-    { key: "defender_real_time", label: "Proteção em tempo real", unit: "Count" },
-    { key: "signature_age_days", label: "Idade das assinaturas", unit: "Days" },
-  ],
-  BitLocker: [
-    { key: "bitlocker_status", label: "Estado", unit: "Count" },
-    { key: "bitlocker_percent", label: "Criptografado", unit: "Percent" },
-  ],
-  Bandwidth: [
-    { key: "rx_bps", label: "Recebido", unit: "BytesPerSecond" },
-    { key: "tx_bps", label: "Enviado", unit: "BytesPerSecond" },
-  ],
-  DiskIo: [
-    { key: "busy_percent", label: "Ocupação", unit: "Percent" },
-    { key: "read_bps", label: "Leitura", unit: "BytesPerSecond" },
-    { key: "write_bps", label: "Escrita", unit: "BytesPerSecond" },
-    { key: "disk_latency_ms", label: "Latência", unit: "Milliseconds" },
-  ],
-  ADConsistency: [
-    { key: "replication_failures", label: "Falhas de replicação", unit: "Count" },
-    { key: "replication_ok", label: "Replicação saudável", unit: "Boolean" },
-    { key: "dcdiag_failed_tests", label: "Testes dcdiag com falha", unit: "Count" },
-    { key: "dcdiag_ok", label: "dcdiag saudável", unit: "Boolean" },
-    { key: "time_offset_seconds", label: "Desvio de relógio", unit: "Seconds" },
-    { key: "clock_ok", label: "Relógio sincronizado", unit: "Boolean" },
-  ],
-  WindowsUpdateStatus: [
-    { key: "pending_updates_count", label: "Updates pendentes", unit: "Count" },
-    { key: "critical_updates_count", label: "Updates críticos", unit: "Count" },
-    { key: "security_updates_count", label: "Updates de segurança", unit: "Count" },
-    { key: "reboot_required", label: "Reinício pendente", unit: "Boolean" },
-  ],
-  ScheduledTaskStatus: [
-    { key: "task_ok", label: "Tarefa saudável", unit: "Boolean" },
-    { key: "last_result", label: "Último resultado", unit: "Count" },
-    { key: "missed_runs", label: "Execuções perdidas", unit: "Count" },
-    { key: "last_run_age_minutes", label: "Idade da última execução (min)", unit: "Count" },
-  ],
-  FileAge: [
-    { key: "file_age_minutes", label: "Idade (min)", unit: "Count" },
-    { key: "file_exists", label: "Arquivo existe", unit: "Boolean" },
-    { key: "file_size_bytes", label: "Tamanho", unit: "Bytes" },
-    { key: "file_count", label: "Arquivos encontrados", unit: "Count" },
-  ],
-  FolderSize: [
-    { key: "folder_size_bytes", label: "Tamanho da pasta", unit: "Bytes" },
-    { key: "file_count", label: "Arquivos na pasta", unit: "Count" },
-  ],
-};
-
-/** Canais de um item: os do servidor vencem; o mapa local é só fallback. */
-export function sensorItemChannels(
-  item: Pick<SensorItem, "sensorType" | "channels">,
-): { key: string; label: string; unit: SensorChannelUnit; isPrimary: boolean }[] {
-  const declared = item.channels ?? [];
-  if (declared.length > 0) return declared;
-  const fallback = SENSOR_TYPE_CHANNEL_FALLBACK[item.sensorType] ?? [];
-  return fallback.map((channel, index) => ({
-    ...channel,
-    isPrimary: index === 0,
-  }));
-}
-
-/** Canais extras do BitLocker/Defender que só fazem sentido quando presentes. */
-export function sensorChannelUnitFor(
-  item: Pick<SensorItem, "sensorType" | "channels">,
-  channelKey: string | null | undefined,
-): SensorChannelUnit {
-  if (!channelKey) return "Count";
-  const found = sensorItemChannels(item).find((channel) => channel.key === channelKey);
-  return found?.unit ?? "Count";
-}
-
 function formatUptime(seconds: number): string {
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
@@ -983,7 +913,7 @@ export function describeSensorThresholdsCompact(
  * script, o primeiro canal que tenha amostras.
  */
 export function sensorSparklineValues(item: SensorItem): number[] {
-  const primary = item.primaryChannel;
+  const primary = sensorPrimaryChannelKey(item);
   if (primary && item.sparkline[primary]?.length) return item.sparkline[primary];
   for (const channel of item.channels) {
     const values = item.sparkline[channel.key];
@@ -993,6 +923,20 @@ export function sensorSparklineValues(item: SensorItem): number[] {
     if (values.length) return values;
   }
   return [];
+}
+
+/**
+ * Chave do canal primário EFETIVO do item. O servidor já projeta
+ * primaryChannel resolvido (monitoredChannel > override legado > nativo);
+ * quando ainda não há estado, cai no isPrimary dos canais oficiais do tipo.
+ */
+export function sensorPrimaryChannelKey(
+  sensor: Pick<SensorItem, "primaryChannel" | "channels"> | null | undefined,
+): string | null {
+  if (!sensor) return null;
+  return (
+    sensor.primaryChannel ?? sensor.channels.find((channel) => channel.isPrimary)?.key ?? null
+  );
 }
 
 // ── Editor de canais (sensor de script) ────────────────────────────────────

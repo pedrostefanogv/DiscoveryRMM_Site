@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { AppApprovalScopeType } from "@/api/types";
-import type { SensorChannel, SensorSeries } from "@/api";
+import type { SensorChannel, SensorChannelCatalog, SensorSeries } from "@/api";
 import {
   DEFAULT_SUSTAIN_SAMPLES,
   MAX_SUSTAIN_SAMPLES,
   MIN_SUSTAIN_SAMPLES,
   SENSOR_NO_THRESHOLD_TYPES,
+  SENSOR_STORAGE_GROUP,
   SENSOR_THRESHOLD_REQUIRED_TYPES,
-  SENSOR_TYPE_CHANNEL_FALLBACK,
   SENSOR_TYPE_GUIDE,
+  SENSOR_TYPE_OPTIONS,
   buildRecommendedSensorRequests,
   computeSensorForecast,
+  defaultMonitoredChannel,
   sensorGuideExamples,
   sensorThresholdHint,
-  defaultComparison,
-  defaultThresholdUnit,
   describeSensorThresholdsCompact,
   describeSustainSamples,
   emptySensorChannelRow,
@@ -30,8 +30,14 @@ import {
   sensorCsvFileName,
   sensorEnumChannelLabel,
   sensorOptionsFromJson,
+  sensorCatalogChannel,
+  sensorMonitoredChannelOptions,
+  sensorPrimaryChannelKey,
   sensorSeriesToCsv,
+  sensorTypeChannels,
   sensorTypeLabel,
+  resolveMonitoredChannel,
+  thresholdableSensorChannels,
   validateSensorChannelRows,
 } from "./sensorUtils";
 
@@ -39,6 +45,91 @@ const CHANNELS: SensorChannel[] = [
   { key: "uso_cpu", label: "Uso de CPU", unit: "Percent", display: "chart", isPrimary: true },
   { key: "fila", label: "", unit: "Count", display: "chart", isPrimary: false },
 ];
+
+const CATALOGO: SensorChannelCatalog = {
+  DiskSpace: [
+    {
+      key: "free_percent",
+      label: "Livre (%)",
+      unit: "Percent",
+      isPrimary: true,
+      thresholdable: true,
+      defaultComparison: "LowerIsWorse",
+    },
+    {
+      key: "free_bytes",
+      label: "Livre (bytes)",
+      unit: "Bytes",
+      isPrimary: false,
+      thresholdable: true,
+      defaultComparison: "LowerIsWorse",
+    },
+    {
+      key: "used_percent",
+      label: "Usado (%)",
+      unit: "Percent",
+      isPrimary: false,
+      thresholdable: true,
+      defaultComparison: "HigherIsWorse",
+    },
+    {
+      key: "total_bytes",
+      label: "Total (bytes)",
+      unit: "Bytes",
+      isPrimary: false,
+      thresholdable: false,
+      defaultComparison: null,
+    },
+  ],
+  Cpu: [
+    {
+      key: "used_percent",
+      label: "Uso de CPU",
+      unit: "Percent",
+      isPrimary: true,
+      thresholdable: true,
+      defaultComparison: "HigherIsWorse",
+    },
+  ],
+  CertificateExpiry: [
+    {
+      key: "days_to_expiry",
+      label: "Dias para expirar",
+      unit: "Days",
+      isPrimary: true,
+      thresholdable: true,
+      defaultComparison: "LowerIsWorse",
+    },
+  ],
+  EventLogRate: [
+    {
+      key: "event_count",
+      label: "Eventos",
+      unit: "Count",
+      isPrimary: true,
+      thresholdable: true,
+      defaultComparison: "HigherIsWorse",
+    },
+    {
+      key: "window_minutes",
+      label: "Janela da consulta",
+      unit: "Count",
+      isPrimary: false,
+      thresholdable: false,
+      defaultComparison: null,
+    },
+  ],
+  Service: [
+    {
+      key: "running",
+      label: "Em execução",
+      unit: "Boolean",
+      isPrimary: true,
+      thresholdable: false,
+      defaultComparison: null,
+    },
+  ],
+};
 
 describe("editor de canais do sensor Script", () => {
   it("converte as linhas para o contrato da API", () => {
@@ -149,11 +240,9 @@ describe("buildRecommendedSensorRequests", () => {
 describe("rótulos e limiares dos tipos novos", () => {
   const NOVOS = ["Bandwidth", "DiskIo", "EventLogRate", "SmartStatus", "CertificateExpiry", "DefenderStatus", "BitLocker"] as const;
 
-  it("tem rótulo, unidade padrão e comparação para cada tipo novo", () => {
+  it("tem rótulo para cada tipo novo", () => {
     for (const tipo of NOVOS) {
       expect(sensorTypeLabel(tipo)).toBeTruthy();
-      expect(defaultThresholdUnit(tipo)).toBeTruthy();
-      expect(defaultComparison(tipo)).toBeTruthy();
     }
     // Só "BitLocker" é nome próprio: o rótulo coincide com a chave de propósito.
     for (const tipo of NOVOS.filter((nome) => nome !== "BitLocker")) {
@@ -164,18 +253,6 @@ describe("rótulos e limiares dos tipos novos", () => {
     expect(sensorTypeLabel("CertificateExpiry")).toBe("Expiração de certificado");
     expect(sensorTypeLabel("DefenderStatus")).toBe("Microsoft Defender");
     expect(sensorTypeLabel("BitLocker")).toBe("BitLocker");
-  });
-
-  it("trata expiração de certificado como quanto menor, pior", () => {
-    expect(defaultComparison("CertificateExpiry")).toBe("LowerIsWorse");
-    expect(defaultThresholdUnit("CertificateExpiry")).toBe("Days");
-    expect(defaultThresholdUnit("EventLogRate")).toBe("Count");
-  });
-
-  it("cai no fallback local de canais quando a API não manda o catálogo", () => {
-    expect(SENSOR_TYPE_CHANNEL_FALLBACK.EventLogRate.map((canal) => canal.key)).toContain("event_count");
-    expect(SENSOR_TYPE_CHANNEL_FALLBACK.SmartStatus.map((canal) => canal.key)).toContain("smart_status");
-    expect(SENSOR_TYPE_CHANNEL_FALLBACK.BitLocker.map((canal) => canal.key)).toContain("bitlocker_status");
   });
 
   it("decodifica os canais enumerados para texto em pt-BR", () => {
@@ -193,6 +270,115 @@ describe("rótulos e limiares dos tipos novos", () => {
     expect(formatSensorChannelValue("smart_status", 2, "Count")).toBe("Atenção");
     // Instante vira data legível, não epoch cru.
     expect(formatSensorChannelValue("last_event_at", 1700000000, "Count")).not.toBe("1700000000");
+  });
+});
+
+describe("catálogo de canais (fonte de verdade da métrica monitorada)", () => {
+  it("oferece somente canais thresholdable", () => {
+    expect(thresholdableSensorChannels(CATALOGO, "DiskSpace").map((canal) => canal.key)).toEqual([
+      "free_percent",
+      "free_bytes",
+      "used_percent",
+    ]);
+    expect(thresholdableSensorChannels(CATALOGO, "EventLogRate").map((canal) => canal.key)).toEqual([
+      "event_count",
+    ]);
+    // Tipo sem canal thresholdable (serviço) não oferece métrica monitorada.
+    expect(thresholdableSensorChannels(CATALOGO, "Service")).toEqual([]);
+  });
+
+  it("usa unidade e direção sugerida do canal primário nativo como default", () => {
+    const expiry = defaultMonitoredChannel(CATALOGO, "CertificateExpiry");
+    expect(expiry?.key).toBe("days_to_expiry");
+    expect(expiry?.unit).toBe("Days");
+    expect(expiry?.defaultComparison).toBe("LowerIsWorse");
+    expect(defaultMonitoredChannel(CATALOGO, "DiskSpace")?.key).toBe("free_percent");
+    expect(defaultMonitoredChannel(CATALOGO, "EventLogRate")?.unit).toBe("Count");
+    expect(defaultMonitoredChannel(CATALOGO, "Service")).toBeNull();
+    expect(defaultMonitoredChannel(null, "DiskSpace")).toBeNull();
+  });
+
+  it("resolve override explícito > isPrimary legado > primário nativo", () => {
+    expect(
+      resolveMonitoredChannel(CATALOGO, "DiskSpace", "used_percent", [
+        { key: "free_bytes", isPrimary: true },
+      ]),
+    ).toBe("used_percent");
+    // Explicit inválido/não thresholdable cai no legado e, sem legado, no nativo.
+    expect(
+      resolveMonitoredChannel(CATALOGO, "DiskSpace", "total_bytes", [
+        { key: "free_bytes", isPrimary: true },
+      ]),
+    ).toBe("free_bytes");
+    expect(
+      resolveMonitoredChannel(CATALOGO, "DiskSpace", null, [
+        { key: "free_bytes", isPrimary: true },
+      ]),
+    ).toBe("free_bytes");
+    expect(resolveMonitoredChannel(CATALOGO, "DiskSpace", null, [])).toBe("free_percent");
+    expect(resolveMonitoredChannel(CATALOGO, "Script", "livre", [])).toBeNull();
+    expect(resolveMonitoredChannel(CATALOGO, "Service", "running", [])).toBeNull();
+  });
+
+  it("busca metadados do canal por tipo + chave", () => {
+    expect(sensorCatalogChannel(CATALOGO, "DiskSpace", "free_bytes")?.unit).toBe("Bytes");
+    expect(sensorCatalogChannel(CATALOGO, "DiskSpace", "free_bytes")?.defaultComparison).toBe(
+      "LowerIsWorse",
+    );
+    expect(sensorCatalogChannel(CATALOGO, "DiskSpace", "nao_existe")).toBeNull();
+    expect(sensorCatalogChannel(CATALOGO, "DiskSpace", null)).toBeNull();
+  });
+
+  it("não tem fallback estático quando o catálogo ainda não chegou", () => {
+    expect(sensorTypeChannels(undefined, "DiskSpace")).toEqual([]);
+    expect(thresholdableSensorChannels(undefined, "DiskSpace")).toEqual([]);
+    expect(sensorTypeChannels(CATALOGO, "TipoDesconhecido")).toEqual([]);
+  });
+
+  it("exclui Process/BitLocker/ADConsistency do seletor mesmo com canal thresholdable no catálogo", () => {
+    const catalogoExcluido: SensorChannelCatalog = {
+      Process: [
+        { key: "count", label: "Instâncias", unit: "Count", isPrimary: false, thresholdable: true, defaultComparison: "HigherIsWorse" },
+      ],
+      BitLocker: [
+        { key: "encryption_percent", label: "Criptografia", unit: "Percent", isPrimary: false, thresholdable: true, defaultComparison: "LowerIsWorse" },
+      ],
+      ADConsistency: [
+        { key: "replication_failures", label: "Falhas de replicação", unit: "Count", isPrimary: true, thresholdable: true, defaultComparison: "HigherIsWorse" },
+      ],
+    };
+    // O filtro puro do catálogo continua enxergando o thresholdable...
+    expect(thresholdableSensorChannels(catalogoExcluido, "Process").map((c) => c.key)).toEqual([
+      "count",
+    ]);
+    // ...mas o seletor do console não libera esses tipos (regra do plano).
+    for (const tipo of ["Process", "BitLocker", "ADConsistency"] as const) {
+      expect(sensorMonitoredChannelOptions(catalogoExcluido, tipo)).toEqual([]);
+      expect(defaultMonitoredChannel(catalogoExcluido, tipo)).toBeNull();
+      expect(resolveMonitoredChannel(catalogoExcluido, tipo, "count", [])).toBeNull();
+    }
+    expect(SENSOR_NO_THRESHOLD_TYPES.has("Process")).toBe(true);
+    expect(SENSOR_NO_THRESHOLD_TYPES.has("BitLocker")).toBe(true);
+    expect(SENSOR_NO_THRESHOLD_TYPES.has("ADConsistency")).toBe(true);
+  });
+
+  it("agrupa a família Armazenamento (HD/SSD) no select de Tipo", () => {
+    expect(SENSOR_STORAGE_GROUP).toBe("Armazenamento (HD/SSD)");
+    const grupo = SENSOR_TYPE_OPTIONS.filter((opcao) => opcao.group === SENSOR_STORAGE_GROUP).map(
+      (opcao) => opcao.value,
+    );
+    expect(grupo).toEqual(["DiskSpace", "DiskIo", "SmartStatus"]);
+    expect(SENSOR_TYPE_OPTIONS.filter((opcao) => !opcao.group)).toHaveLength(
+      SENSOR_TYPE_OPTIONS.length - grupo.length,
+    );
+  });
+
+  it("usa o primaryChannel efetivo do item e cai no isPrimary dos canais", () => {
+    expect(
+      sensorPrimaryChannelKey({ primaryChannel: "used_percent", channels: CHANNELS }),
+    ).toBe("used_percent");
+    expect(sensorPrimaryChannelKey({ primaryChannel: null, channels: CHANNELS })).toBe("uso_cpu");
+    expect(sensorPrimaryChannelKey(null)).toBeNull();
   });
 });
 
@@ -357,6 +543,16 @@ describe("guia por tipo (SENSOR_TYPE_GUIDE)", () => {
     );
     expect(SENSOR_TYPE_GUIDE.Service.examples).toContain("Spooler");
     expect(SENSOR_TYPE_GUIDE.TcpPort.examples).toContain("10.0.0.1:443");
+  });
+
+  it("explica o fallback pelo Alvo em DiskIo/SmartStatus/BitLocker e o default real do DiskIo", () => {
+    expect(SENSOR_TYPE_GUIDE.DiskIo.targetHint).toContain("disco do sistema");
+    expect(SENSOR_TYPE_GUIDE.DiskIo.targetHint).not.toContain("todos os discos físicos");
+    for (const tipo of ["DiskIo", "SmartStatus", "BitLocker"] as const) {
+      expect(SENSOR_TYPE_GUIDE[tipo].targetHint, tipo).toContain("Alvo");
+      expect(SENSOR_TYPE_GUIDE[tipo].targetHint, tipo).toContain("optionsJson");
+    }
+    expect(SENSOR_TYPE_GUIDE.SmartStatus.examples).toContain("C:");
   });
 
   it("sinaliza quando o tipo não usa limiar e quando ele é obrigatório", () => {

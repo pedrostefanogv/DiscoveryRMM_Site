@@ -5491,7 +5491,28 @@ export interface SensorChannel {
   /** chart | gauge | badge | sparkline */
   display: string;
   isPrimary: boolean;
+  /** Metadados do catálogo (também presentes nos canais de definição/item). */
+  thresholdable?: boolean;
+  defaultComparison?: SensorComparison | null;
 }
+
+/**
+ * Opção do catálogo de canais de um tipo built-in
+ * (GET /api/v1/sensors/channel-catalog).
+ */
+export interface SensorChannelCatalogEntry {
+  key: string;
+  label: string;
+  unit: SensorChannelUnit;
+  isPrimary: boolean;
+  /** Só canais thresholdable podem ser escolhidos como métrica monitorada. */
+  thresholdable: boolean;
+  /** Direção sugerida dos limiares para ESTE canal (null = sem sugestão). */
+  defaultComparison: SensorComparison | null;
+}
+
+/** Canais por tipo built-in. Script não tem catálogo (declara os seus). */
+export type SensorChannelCatalog = Partial<Record<SensorType, SensorChannelCatalogEntry[]>>;
 
 /** Definição completa do sensor (CRUD e listagens). */
 export interface SensorDefinition {
@@ -5521,6 +5542,12 @@ export interface SensorDefinition {
   criticalThreshold: number | null;
   thresholdUnit: SensorChannelUnit;
   comparison: SensorComparison;
+  /**
+   * Canal monitorado escolhido pelo operador; null = sem override (vale o
+   * primário nativo/legado). Só para built-ins — Script usa os canais
+   * declarados (isPrimary).
+   */
+  monitoredChannel: string | null;
   optionsJson: string | null;
   scriptId: string | null;
   scriptName: string | null;
@@ -5580,6 +5607,8 @@ export interface SensorItem {
   channels: SensorChannel[];
   currentChannels: Record<string, number>;
   primaryChannel: string | null;
+  /** Override persistido (aditivo); null = sem override. */
+  monitoredChannel?: string | null;
   primaryValue: number | null;
   sparkline: Record<string, number[]>;
   status: SensorStatus;
@@ -5728,6 +5757,8 @@ export interface SensorUpsertRequest {
   criticalThreshold?: number | null;
   thresholdUnit?: SensorChannelUnit | null;
   comparison?: SensorComparison | null;
+  /** Canal monitorado (null limpa o override e volta ao primário do tipo). */
+  monitoredChannel?: string | null;
   optionsJson?: string | null;
   scriptId?: string | null;
   channels?: SensorChannel[] | null;
@@ -6009,4 +6040,3 @@ export interface RevokeClientUserSessionsResponse {
   clientUserId: string;
   revokedSessions: number;
 }
-

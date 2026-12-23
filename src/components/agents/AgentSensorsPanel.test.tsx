@@ -11,6 +11,12 @@ const { useSensorEventsMock } = vi.hoisted(() => ({ useSensorEventsMock: vi.fn()
 vi.mock("@/hooks/useSensors", () => ({
   useSensorEvents: useSensorEventsMock,
   useSensorDefinitions: () => ({ data: [], isLoading: false }),
+  useSensorChannelCatalog: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
 }));
 vi.mock("@/hooks/useSensorSeries", () => ({
   useSensorSeries: () => ({

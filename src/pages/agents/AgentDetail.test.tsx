@@ -175,6 +175,12 @@ vi.mock('@/hooks/useSensors', () => ({
   useResetSensorState: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSensorDefinitions: () => ({ data: [], isLoading: false }),
   useSensorEvents: () => ({ data: { items: [] }, isLoading: false, isError: false }),
+  useSensorChannelCatalog: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
   useSensorsFleetSummary: () => ({
     data: undefined,
     isLoading: false,

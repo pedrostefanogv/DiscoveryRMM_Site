@@ -15,6 +15,12 @@ vi.mock("@/hooks/useSensorSeries", () => ({
 
 vi.mock("@/hooks/useSensors", () => ({
   useSensorEvents: useSensorEventsMock,
+  useSensorChannelCatalog: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
 }));
 
 // O recharts é carregado sob demanda: aqui interessa a barra de ações do modal.
@@ -318,5 +324,100 @@ describe("SensorChartModal — canais por unidade, rótulos e atualização", ()
     const select = screen.getByLabelText("Comparar com outro sensor") as HTMLSelectElement;
     fireEvent.change(select, { target: { value: "cpu1" } });
     expect(select.value).toBe("cpu1");
+  });
+});
+
+describe("SensorChartModal — canal monitorado efetivo", () => {
+  it("usa o primaryChannel efetivo (override) e a unidade do canal na previsão", () => {
+    const base = Date.parse("2026-01-01T00:00:00.000Z");
+    const points = [0, 6, 12, 18, 24].map((h, i) => ({
+      t: new Date(base + h * 3_600_000).toISOString(),
+      v: 9e9 - i * 1e9,
+      min: null,
+      max: null,
+    }));
+    const overrideSensor = sensor({
+      sensorId: "disk-override",
+      name: "Disco usado (bytes)",
+      // Override explícito: o primário efetivo não é o nativo free_percent.
+      primaryChannel: "free_bytes",
+      thresholdUnit: "Bytes",
+      warningThreshold: 2e9,
+      criticalThreshold: 1e9,
+      channels: [
+        { key: "free_percent", label: "Livre (%)", unit: "Percent", display: "chart", isPrimary: false },
+        { key: "free_bytes", label: "Livre (bytes)", unit: "Bytes", display: "chart", isPrimary: true },
+      ],
+    });
+    mockSerie(
+      serie({
+        sensorId: "disk-override",
+        from: points[0].t,
+        to: points[4].t,
+        warningThreshold: 2e9,
+        criticalThreshold: 1e9,
+        comparison: "LowerIsWorse",
+        thresholdUnit: "Bytes",
+        channels: [
+          {
+            key: "free_percent",
+            label: "Livre (%)",
+            unit: "Percent",
+            points: [{ t: points[0].t, v: 40, min: null, max: null }],
+            stats: { min: 40, avg: 40, max: 40, p95: 40, last: 40, count: 1 },
+          },
+          {
+            key: "free_bytes",
+            label: "Livre (bytes)",
+            unit: "Bytes",
+            points,
+            stats: { min: 5e9, avg: 7e9, max: 9e9, p95: 8e9, last: 5e9, count: 5 },
+          },
+        ],
+      }),
+    );
+
+    render(<SensorChartModal open onClose={vi.fn()} agentId="a1" sensor={overrideSensor} />);
+
+    // A seleção inicial segue a unidade do canal primário EFETIVO (Bytes).
+    expect(screen.getByTestId("canvas").getAttribute("data-visible-channels")).toBe("free_bytes");
+    // A previsão formata tendência/limiar na mesma unidade efetiva do canal.
+    const previsao = screen.getByRole("status").textContent ?? "";
+    expect(previsao).toContain("GB/dia");
+    expect(previsao).toContain("~24h");
+  });
+
+  it("sem primaryChannel no item, cai no isPrimary dos canais oficiais", () => {
+    const semPrimary = sensor({
+      primaryChannel: null,
+      primaryValue: null,
+      channels: [
+        { key: "free_bytes", label: "Livre (bytes)", unit: "Bytes", display: "chart", isPrimary: false },
+        { key: "used_percent", label: "Usado (%)", unit: "Percent", display: "chart", isPrimary: true },
+      ],
+    });
+    mockSerie(
+      serie({
+        channels: [
+          {
+            key: "free_bytes",
+            label: "Livre (bytes)",
+            unit: "Bytes",
+            points: [{ t: "2026-01-01T00:00:00.000Z", v: 40, min: null, max: null }],
+            stats: { min: 40, avg: 40, max: 40, p95: 40, last: 40, count: 1 },
+          },
+          {
+            key: "used_percent",
+            label: "Usado (%)",
+            unit: "Percent",
+            points: [{ t: "2026-01-01T00:00:00.000Z", v: 60, min: null, max: null }],
+            stats: { min: 60, avg: 60, max: 60, p95: 60, last: 60, count: 1 },
+          },
+        ],
+      }),
+    );
+
+    render(<SensorChartModal open onClose={vi.fn()} agentId="a1" sensor={semPrimary} />);
+    expect(screen.getByTestId("canvas").getAttribute("data-visible-channels")).toBe("used_percent");
   });
 });

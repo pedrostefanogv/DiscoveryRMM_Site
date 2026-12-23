@@ -54,7 +54,7 @@ vi.mock("@/components/agents/SensorFormModal", () => ({
     onClose: () => void;
     clientId: string | null;
     siteId: string | null;
-    sensor: { sensorId: string } | null;
+    sensor: { sensorId: string; monitoredChannel?: string | null } | null;
     onSave: (data: unknown, sensorId?: string) => Promise<void>;
   }) => {
     modalCalls.push({ open: props.open, onSave: props.onSave });
@@ -66,6 +66,7 @@ vi.mock("@/components/agents/SensorFormModal", () => ({
         <span data-testid="modal-escopo">
           {props.clientId ?? "-"}|{props.siteId ?? "-"}
         </span>
+        <span data-testid="modal-monitored">{props.sensor?.monitoredChannel ?? "-"}</span>
         <button
           type="button"
           data-testid="modal-save"
@@ -117,6 +118,7 @@ function definition(over: Partial<SensorDefinition> = {}): SensorDefinition {
     criticalThreshold: 10,
     thresholdUnit: "Percent",
     comparison: "LowerIsWorse",
+    monitoredChannel: null,
     optionsJson: null,
     scriptId: null,
     scriptName: null,
@@ -422,5 +424,18 @@ describe("SensorsManagePage", () => {
     });
     // Editar NÃO pode criar uma definição nova.
     expect(vi.mocked(sensorsApi.create)).not.toHaveBeenCalled();
+  });
+
+  it("preserva o canal monitorado ao adaptar a definição para o modal", async () => {
+    vi.mocked(sensorsApi.listDefinitions).mockResolvedValue([
+      definition({ monitoredChannel: "used_percent" }),
+    ]);
+    renderPage();
+    await screen.findByText("Disco C:");
+
+    fireEvent.click(screen.getByRole("button", { name: "Editar Disco C:" }));
+
+    const modal = await screen.findByTestId("sensor-form-modal");
+    expect(within(modal).getByTestId("modal-monitored").textContent).toBe("used_percent");
   });
 });

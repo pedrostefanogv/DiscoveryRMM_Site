@@ -23,6 +23,11 @@ export const SENSOR_KEYS = {
     [...SENSOR_KEYS.all, "events", agentId, sensorId, params] as const,
   fleetSummary: (params: SensorFleetSummaryParams) =>
     [...SENSOR_KEYS.all, "fleet-summary", params] as const,
+  /**
+   * Catálogo de canais built-in: chave própria (fora de `all`) porque é
+   * metadado quase estático — criar/editar sensor não deve refazê-lo.
+   */
+  channelCatalog: () => ["sensor-channel-catalog"] as const,
 };
 
 /**
@@ -69,6 +74,22 @@ export function useSensorDefinitions(params: SensorListParams = {}, enabled = tr
     queryFn: () => sensorsApi.listDefinitions(params),
     enabled,
     staleTime: 30_000,
+  });
+}
+
+/**
+ * Catálogo de canais por tipo built-in (GET /api/v1/sensors/channel-catalog).
+ *
+ * Fonte de verdade do select "Métrica monitorada", da unidade e da direção
+ * sugerida. Fica em cache por alguns minutos: o catálogo só muda com deploy.
+ */
+export function useSensorChannelCatalog(enabled = true) {
+  return useQuery({
+    queryKey: SENSOR_KEYS.channelCatalog(),
+    queryFn: () => sensorsApi.channelCatalog(),
+    enabled,
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
   });
 }
 
