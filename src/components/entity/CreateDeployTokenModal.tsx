@@ -1,6 +1,7 @@
 import { formatDateTime } from '@/utils/format';
 import { useEffect, useRef, useState } from 'react';
 import { Icon, Badge, Button, Input, Modal, Select, TextArea } from '@/components/ui';
+import { SendDeployInviteEmailForm } from './SendDeployInviteEmailForm';
 import { useCreateDeployToken } from '@/hooks/useDeployTokens';
 import type { DeployToken } from '@/api';
 import toast from 'react-hot-toast';
@@ -33,6 +34,8 @@ export function CreateDeployTokenModal({
   const [description, setDescription] = useState('');
   const [expiresInHours, setExpiresInHours] = useState<number | null>(24);
   const [multiUse, setMultiUse] = useState(false);
+  const [generatedMultiUse, setGeneratedMultiUse] = useState(false);
+  const [emailFormOpen, setEmailFormOpen] = useState(false);
   const prevOpen = useRef(open);
 
   useEffect(() => {
@@ -41,6 +44,8 @@ export function CreateDeployTokenModal({
       setDescription('');
       setExpiresInHours(24);
       setMultiUse(false);
+      setGeneratedMultiUse(false);
+      setEmailFormOpen(false);
       create.reset();
     }
     prevOpen.current = open;
@@ -58,16 +63,19 @@ export function CreateDeployTokenModal({
       return;
     }
 
+    const requestedMultiUse = multiUse;
     create.mutate(
       {
         clientId,
         siteId,
         description: description.trim() ? description.trim() : null,
         expiresInHours,
-        multiUse,
+        multiUse: requestedMultiUse,
       },
       {
         onSuccess: (token) => {
+          setGeneratedMultiUse(requestedMultiUse);
+          setEmailFormOpen(false);
           toast.success('Token de deploy criado com sucesso');
           onCreated?.(token);
         },
@@ -135,18 +143,38 @@ export function CreateDeployTokenModal({
             <p className="text-xs uppercase tracking-wide text-muted">Token gerado</p>
             <p className="break-all font-mono text-sm text-foreground">{generated.rawToken ?? ''}</p>
             <div className="flex flex-wrap items-center gap-2">
-              <Badge color={multiUse ? 'accent' : 'slate'}>
-                {multiUse ? 'Multiuso' : 'Uso único'}
+              <Badge color={generatedMultiUse ? 'accent' : 'slate'}>
+                {generatedMultiUse ? 'Multiuso' : 'Uso único'}
               </Badge>
               <Badge color="slate">
                 Expira: {generated.expiresAt ? formatDateTime(generated.expiresAt) : 'Sem expiração'}
               </Badge>
             </div>
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              {generated.rawToken ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => setEmailFormOpen((prev) => !prev)}
+                >
+                  <Icon name="send" className="h-4 w-4" />
+                  {emailFormOpen ? 'Ocultar envio por e-mail' : 'Enviar por e-mail'}
+                </Button>
+              ) : null}
               <Button variant="secondary" onClick={handleCopy}>
                 <Icon name="content_copy" className="h-4 w-4" /> Copiar Token
               </Button>
             </div>
+            {emailFormOpen && generated.rawToken ? (
+              <div className="border-t border-border pt-3">
+                <SendDeployInviteEmailForm
+                  key={generated.id}
+                  tokenId={generated.id}
+                  rawToken={generated.rawToken}
+                  multiUse={generatedMultiUse}
+                  compact
+                />
+              </div>
+            ) : null}
           </div>
         )}
 

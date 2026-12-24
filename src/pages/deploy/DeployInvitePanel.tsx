@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Badge, Button, Card, CardHeader, Icon, Input, Select } from '@/components/ui';
+import { SendDeployInviteEmailForm } from '@/components/entity/SendDeployInviteEmailForm';
 import { formatDateTime } from '@/utils/format';
 import type { DeployScriptLimits, DeployScriptSettings, DeployToken, DeployTokenDeliveryResponse } from '@/api';
 import {
@@ -264,6 +265,26 @@ export function DeployInvitePanel({
             </p>
           </section>
         </div>
+
+        {token.rawToken ? (
+          <section className="space-y-3 rounded-xl border border-border bg-surface-light p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-semibold text-foreground">4. Enviar convite por e-mail</h4>
+                <p className="text-xs text-muted">
+                  Envia a URL de download do instalador do agente junto com o arquivo <code>.dagent</code>{' '}
+                  e/ou o link de registro usando o SMTP configurado para este site/cliente.
+                </p>
+              </div>
+            </div>
+            <SendDeployInviteEmailForm
+              tokenId={token.id}
+              rawToken={token.rawToken}
+              multiUse={multiUse}
+              appliedSettings={appliedSettings}
+            />
+          </section>
+        ) : null}
 
         {onDownloadInstaller ? (
           <details className="rounded-xl border border-border bg-surface-light p-3">

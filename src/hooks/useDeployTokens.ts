@@ -12,6 +12,8 @@ import type {
   DeployTokenDeliveryResponse,
   ListDeployTokensParams,
   PrebuildAgentRequest,
+  SendDeployTokenEmailRequest,
+  SendDeployTokenEmailResponse,
 } from "@/api";
 
 const KEYS = {
@@ -71,6 +73,21 @@ export function useDeliverDeployToken() {
   return useMutation<DeployTokenDeliveryResponse, ApiError, DeliverDeployTokenParams>({
     mutationFn: ({ tokenId, rawToken, settings }) =>
       deployTokensApi.deliver(tokenId, settings ? { rawToken, settings } : { rawToken }),
+  });
+}
+
+export interface SendDeployTokenEmailParams extends SendDeployTokenEmailRequest {
+  tokenId: string;
+}
+
+/**
+ * POST /deploy-tokens/{id}/send-email. Envia o convite de provisionamento por
+ * e-mail sem consumir o token.
+ */
+export function useSendDeployTokenEmail() {
+  return useMutation<SendDeployTokenEmailResponse, ApiError, SendDeployTokenEmailParams>({
+    mutationFn: ({ tokenId, ...payload }) =>
+      deployTokensApi.sendEmail(tokenId, payload),
   });
 }
 

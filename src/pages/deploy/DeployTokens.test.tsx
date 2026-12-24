@@ -9,6 +9,7 @@ const {
   useDeployTokensMock,
   createTokenMutateMock,
   deliverMutateMock,
+  sendEmailMutateMock,
   downloadMutateMock,
   revokeMutateMock,
   toastErrorMock,
@@ -20,6 +21,7 @@ const {
   useDeployTokensMock: vi.fn(),
   createTokenMutateMock: vi.fn(),
   deliverMutateMock: vi.fn(),
+  sendEmailMutateMock: vi.fn(),
   downloadMutateMock: vi.fn(),
   revokeMutateMock: vi.fn(),
   toastErrorMock: vi.fn(),
@@ -55,6 +57,11 @@ vi.mock('@/hooks/useDeployTokens', () => ({
   }),
   useDeliverDeployToken: () => ({
     mutate: deliverMutateMock,
+    isPending: false,
+    reset: vi.fn(),
+  }),
+  useSendDeployTokenEmail: () => ({
+    mutate: sendEmailMutateMock,
     isPending: false,
     reset: vi.fn(),
   }),

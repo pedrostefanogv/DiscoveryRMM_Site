@@ -150,4 +150,58 @@ describe('deploy-tokens delivery', () => {
     await expect(deployTokensApi.probeGenericInstaller()).resolves.toBeUndefined();
     expect(cancel).toHaveBeenCalledTimes(1);
   });
+
+  it('sendEmail faz POST /deploy-tokens/{id}/send-email com recipients e opções', async () => {
+    const responseBody = {
+      totalRequested: 2,
+      sentCount: 2,
+      filedropCount: 0,
+      failedCount: 0,
+      allSucceeded: true,
+      message: 'Convite enviado por e-mail para 2 destinatário(s).',
+      results: [
+        {
+          recipientEmail: 'a@empresa.com',
+          sent: true,
+          transport: 'smtp',
+          messageId: 'm1',
+          fallbackReason: null,
+          error: null,
+          message: 'Convite enviado por e-mail para a@empresa.com.',
+        },
+        {
+          recipientEmail: 'b@empresa.com',
+          sent: true,
+          transport: 'smtp',
+          messageId: 'm2',
+          fallbackReason: null,
+          error: null,
+          message: 'Convite enviado por e-mail para b@empresa.com.',
+        },
+      ],
+    };
+    fetchMock.mockResolvedValue(jsonResponse(responseBody));
+
+    const result = await deployTokensApi.sendEmail('id-1', {
+      rawToken: 'tok',
+      recipients: ['a@empresa.com', 'b@empresa.com'],
+      attachDagentFile: true,
+      includeDeepLink: true,
+      includeInstallCommand: false,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/v1/deploy-tokens/id-1/send-email');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({
+      rawToken: 'tok',
+      recipients: ['a@empresa.com', 'b@empresa.com'],
+      attachDagentFile: true,
+      includeDeepLink: true,
+      includeInstallCommand: false,
+    });
+    expect(result.sentCount).toBe(2);
+    expect(result.allSucceeded).toBe(true);
+  });
 });

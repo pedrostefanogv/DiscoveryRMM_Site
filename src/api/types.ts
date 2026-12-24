@@ -1852,6 +1852,38 @@ export interface DeployTokenDeliveryResponse {
   limits: DeployScriptLimits;
 }
 
+export interface SendDeployTokenEmailRequest {
+  rawToken: string;
+  recipientEmail?: string;
+  recipients?: string[];
+  recipientName?: string | null;
+  customMessage?: string | null;
+  attachDagentFile?: boolean;
+  includeDeepLink?: boolean;
+  includeInstallCommand?: boolean;
+  settings?: Partial<DeployScriptSettings>;
+}
+
+export interface SendDeployTokenEmailItemResult {
+  recipientEmail: string;
+  sent: boolean;
+  transport: string | null;
+  messageId: string | null;
+  fallbackReason: string | null;
+  error: string | null;
+  message: string;
+}
+
+export interface SendDeployTokenEmailResponse {
+  totalRequested: number;
+  sentCount: number;
+  filedropCount: number;
+  failedCount: number;
+  allSucceeded: boolean;
+  message: string;
+  results: SendDeployTokenEmailItemResult[];
+}
+
 export interface ListDeployTokensParams {
   clientId?: string;
   siteId?: string;

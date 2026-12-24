@@ -23,6 +23,8 @@ import type {
   DeployTokenDeliveryResponse,
   ListDeployTokensParams,
   PrebuildAgentRequest,
+  SendDeployTokenEmailRequest,
+  SendDeployTokenEmailResponse,
 } from "./types";
 const BASE = "/api/v1/deploy-tokens";
 
@@ -215,6 +217,17 @@ export const deployTokensApi = {
     const response = await api.post<unknown>(`${BASE}/${id}/delivery`, data);
     return normalizeDeployTokenDelivery(response);
   },
+
+  /**
+   * Envia o convite de provisionamento por e-mail (URL do instalador + anexo
+   * .dagent e/ou link/código de registro e/ou comando PowerShell).
+   * Não consome o token e suporta múltiplos destinatários quando multiuso.
+   */
+  sendEmail: (
+    id: string,
+    data: SendDeployTokenEmailRequest,
+  ): Promise<SendDeployTokenEmailResponse> =>
+    api.post<SendDeployTokenEmailResponse>(`${BASE}/${id}/send-email`, data),
 
   createAndDownload: async (
     data: CreateDeployTokenAndDownloadRequest,
