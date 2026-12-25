@@ -249,4 +249,27 @@ describe('Dashboard', () => {
     expect(screen.getByRole('button', { name: /Indeterminado/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Manutenção/ })).toBeTruthy();
   });
+
+  it('mantém o seletor de janela e o botão de atualizar na mesma linha sem quebra em mobile', () => {
+    mocks.summary = makeSummary();
+    mocks.realtime = makeRealtime();
+
+    renderDashboard();
+
+    const windowGroup = screen.getByRole('group', { name: 'Janela de tempo do dashboard' });
+    const refreshButton = screen.getByRole('button', { name: 'Atualizar dados do dashboard' });
+    const controlsRow = windowGroup.parentElement;
+
+    expect(controlsRow).toBeTruthy();
+    expect(controlsRow?.contains(refreshButton)).toBe(true);
+    expect(controlsRow?.className).toContain('w-full');
+    expect(controlsRow?.className).not.toContain('flex-wrap');
+    expect(windowGroup.className).toContain('grid-cols-3');
+    expect(windowGroup.className).toContain('flex-1');
+    expect(refreshButton.className).toContain('shrink-0');
+
+    expect(screen.getByRole('button', { name: 'Últimas 24h' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Últimos 7 dias' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Últimos 30 dias' })).toBeTruthy();
+  });
 });

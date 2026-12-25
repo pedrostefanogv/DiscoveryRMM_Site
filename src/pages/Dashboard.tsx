@@ -75,10 +75,10 @@ function formatPercent(value?: number | null): string {
   return value.toFixed(1) + '%';
 }
 
-const WINDOWS: { value: DashboardWindow; label: string }[] = [
-  { value: '24h', label: 'Últimas 24h' },
-  { value: '7d', label: 'Últimos 7 dias' },
-  { value: '30d', label: 'Últimos 30 dias' },
+const WINDOWS: { value: DashboardWindow; label: string; shortLabel: string }[] = [
+  { value: '24h', label: 'Últimas 24h', shortLabel: '24h' },
+  { value: '7d', label: 'Últimos 7 dias', shortLabel: '7 dias' },
+  { value: '30d', label: 'Últimos 30 dias', shortLabel: '30 dias' },
 ];
 
 /**
@@ -308,33 +308,45 @@ export default function Dashboard() {
           </>
         }
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-light p-1">
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div
+            role="group"
+            aria-label="Janela de tempo do dashboard"
+            className="grid min-w-0 flex-1 grid-cols-3 items-center gap-1 rounded-xl border border-border bg-surface-light p-1 sm:flex sm:flex-none sm:rounded-lg"
+          >
             {WINDOWS.map(w => (
               <button
                 key={w.value}
                 type="button"
                 aria-pressed={range === w.value}
+                aria-label={w.label}
                 onClick={() => setRange(w.value)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`min-h-9 rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors sm:min-h-0 sm:rounded-md sm:px-3 ${
                   range === w.value
                     ? 'bg-primary/20 text-primary'
                     : 'text-muted hover:text-foreground'
                 }`}
               >
-                {w.label}
+                <span className="sm:hidden">{w.shortLabel}</span>
+                <span className="hidden sm:inline">{w.label}</span>
               </button>
             ))}
           </div>
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
+            className="h-11 w-11 shrink-0 px-0! py-0! sm:h-9 sm:w-9"
             onClick={() => void handleRefresh()}
-            loading={isManualRefreshing}
+            disabled={isManualRefreshing}
+            aria-busy={isManualRefreshing}
             title="Atualizar dados do dashboard"
             aria-label="Atualizar dados do dashboard"
           >
-            <Icon name="refresh" className="h-4 w-4" />
+            <Icon
+              name="refresh"
+              aria-hidden="true"
+              className={`h-4 w-4 ${isManualRefreshing ? 'animate-spin' : ''}`}
+            />
           </Button>
         </div>
       </PageHeader>
