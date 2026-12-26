@@ -41,6 +41,7 @@ import { TicketKnowledgePanel } from './TicketKnowledgePanel';
 import { TicketRatingCard } from '@/components/tickets/TicketRatingCard';
 import { TicketStateBadge } from '@/components/tickets/TicketStateBadge';
 import { WatchersSection } from '@/components/tickets/WatchersSection';
+import { TicketAccessLinkPanel } from '@/components/tickets/TicketAccessLinkPanel';
 import { TicketAiAssignmentCard } from '@/components/tickets/TicketAiAssignmentCard';
 import { TicketFieldsSection } from '@/components/tickets/TicketFieldsSection';
 import { TicketRelationsSection } from '@/components/tickets/TicketRelationsSection';
@@ -2293,6 +2294,12 @@ function TicketSummaryPanel({
       <div className="mt-4 border-t border-border pt-4">
         <WatchersSection ticketId={ticketId} assignedToUserId={assignedToUserId} />
       </div>
+
+      {capabilities.canTreat && (
+        <div className="mt-4 border-t border-border pt-4">
+          <TicketAccessLinkPanel ticketId={ticketId} />
+        </div>
+      )}
 
       {capabilities.canTreat && (
         <div className="mt-4 border-t border-border pt-4">

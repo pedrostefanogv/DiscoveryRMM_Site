@@ -1,0 +1,606 @@
+import { useEffect, useState } from "react";
+import { Button, Card, CardHeader, Input } from "@/components/ui";
+import {
+  getServerTicketEmailConfig,
+  listInboundEmailLogs,
+  testImapConnection,
+  updateServerTicketEmailConfig,
+  type EmailInboundLogItem,
+  type EmailInboundSettingsDto,
+  type TicketEmailAiImportMode,
+  type TicketEmailAiSummaryFallback,
+  type TicketEmailContentMode,
+  type TicketEmailDeliveryMode,
+  type TicketEmailInboundSenderPolicy,
+  type TicketEmailLinkMode,
+  type TicketEmailSettingsDto,
+  type TicketEmailTriggerScope,
+} from "@/api/ticketEmail";
+
+const STATUS_LABELS: Record<string, string> = {
+  imported: "Importado",
+  ignored_auto_reply: "Auto-resposta ignorada",
+  ignored_duplicate: "Duplicado ignorado",
+  ignored_unregistered_sender: "Usuário não cadastrado",
+  rejected_unauthorized_sender: "Sem permissão no chamado",
+  failed: "Falha",
+};
+
+export function TicketEmailEvolutionCard() {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [defaultPrompt, setDefaultPrompt] = useState("");
+  const [inboundUserConfigured, setInboundUserConfigured] = useState(false);
+  const [inboundPassConfigured, setInboundPassConfigured] = useState(false);
+  const [inboundUsername, setInboundUsername] = useState("");
+  const [inboundPassword, setInboundPassword] = useState("");
+  const [logs, setLogs] = useState<EmailInboundLogItem[]>([]);
+  const [ticketEmail, setTicketEmail] = useState<TicketEmailSettingsDto | null>(null);
+  const [inbound, setInbound] = useState<EmailInboundSettingsDto | null>(null);
+
+  useEffect(() => {
+    void loadAll();
+  }, []);
+
+  async function loadAll() {
+    setLoading(true);
+    try {
+      const cfg = await getServerTicketEmailConfig();
+      setTicketEmail(cfg.ticketEmail);
+      setInbound(cfg.inbound);
+      setDefaultPrompt(cfg.defaultSummaryPrompt);
+      setInboundUserConfigured(cfg.inboundUsernameConfigured);
+      setInboundPassConfigured(cfg.inboundPasswordConfigured);
+      const recent = await listInboundEmailLogs(20).catch(() => []);
+      setLogs(recent);
+    } catch {
+      setMessage({ kind: "err", text: "Não foi possível carregar as políticas de e-mail de chamados." });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSave() {
+    if (!ticketEmail || !inbound) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const updated = await updateServerTicketEmailConfig({
+        ticketEmail,
+        inbound,
+        inboundUsername: inboundUsername.trim() || undefined,
+        inboundPassword: inboundPassword || undefined,
+      });
+      setTicketEmail(updated.ticketEmail);
+      setInbound(updated.inbound);
+      setInboundUserConfigured(updated.inboundUsernameConfigured);
+      setInboundPassConfigured(updated.inboundPasswordConfigured);
+      setInboundUsername("");
+      setInboundPassword("");
+      setMessage({ kind: "ok", text: "Configurações de chamados por e-mail salvas com sucesso." });
+    } catch {
+      setMessage({ kind: "err", text: "Falha ao salvar as configurações." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleTestImap() {
+    if (!inbound) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await testImapConnection({
+        host: inbound.host ?? "",
+        port: inbound.port,
+        useSsl: inbound.useSsl,
+        mailboxFolder: inbound.mailboxFolder,
+        username: inboundUsername.trim() || undefined,
+        password: inboundPassword || undefined,
+      });
+      setTestResult({
+        ok: res.ok,
+        text: res.ok ? res.message ?? "Conexão IMAP validada." : res.error ?? "Falha na conexão IMAP.",
+      });
+    } catch {
+      setTestResult({ ok: false, text: "Erro ao testar conexão IMAP." });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  if (loading || !ticketEmail || !inbound) {
+    return (
+      <Card>
+        <CardHeader title="Chamados por E-mail, Link Seguro e Recebimento IMAP" subtitle="Carregando..." />
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader
+        title="Chamados por E-mail, Link Seguro e Recebimento IMAP"
+        subtitle="Controle o envio ao solicitante, agrupamento por inatividade, resumo com IA, link de acompanhamento e importação de respostas com proteção contra prompt injection."
+      />
+      <div className="space-y-6 p-4 pt-0 text-sm">
+        {/* 1. Outbound */}
+        <section className="space-y-3 rounded-lg border border-border p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-semibold">1. Envio ao Solicitante (Outbound)</h3>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={ticketEmail.notifyRequesterEnabled}
+                onChange={(e) => setTicketEmail({ ...ticketEmail, notifyRequesterEnabled: e.target.checked })}
+              />
+              Habilitar notificações por e-mail
+            </label>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Gatilho de envio</span>
+              <select
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={ticketEmail.triggerScope}
+                onChange={(e) =>
+                  setTicketEmail({ ...ticketEmail, triggerScope: Number(e.target.value) as TicketEmailTriggerScope })
+                }
+              >
+                <option value={2}>Inteligente: sem Agent ou sem atividade recente</option>
+                <option value={1}>Apenas chamados sem Agent vinculado</option>
+                <option value={3}>Sempre (todos os chamados com solicitante cadastrado)</option>
+                <option value={0}>Nunca</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Conteúdo do e-mail</span>
+              <select
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={ticketEmail.contentMode}
+                onChange={(e) =>
+                  setTicketEmail({ ...ticketEmail, contentMode: Number(e.target.value) as TicketEmailContentMode })
+                }
+              >
+                <option value={0}>Apenas aviso de atualização + link (mais privado)</option>
+                <option value={1}>Conteúdo completo da atualização</option>
+                <option value={2}>Resumo gerado por IA (prompt configurável)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Cadência de entrega</span>
+              <select
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={ticketEmail.deliveryMode}
+                onChange={(e) =>
+                  setTicketEmail({ ...ticketEmail, deliveryMode: Number(e.target.value) as TicketEmailDeliveryMode })
+                }
+              >
+                <option value={1}>Agrupar por inatividade (Debounce / Digest)</option>
+                <option value={0}>Enviar imediatamente a cada atualização</option>
+              </select>
+            </label>
+
+            {ticketEmail.triggerScope === 2 && (
+              <label className="space-y-1">
+                <span className="text-xs text-muted">Inatividade do usuário no Agent (min)</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={240}
+                  value={ticketEmail.smartFallbackQuietMinutes}
+                  onChange={(e) =>
+                    setTicketEmail({ ...ticketEmail, smartFallbackQuietMinutes: Number(e.target.value) || 15 })
+                  }
+                />
+              </label>
+            )}
+          </div>
+
+          {ticketEmail.deliveryMode === 1 && (
+            <div className="grid gap-3 rounded-md bg-muted/30 p-3 md:grid-cols-3">
+              <label className="space-y-1">
+                <span className="text-xs text-muted">Janela de silêncio (min)</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={ticketEmail.digestQuietWindowMinutes}
+                  onChange={(e) =>
+                    setTicketEmail({ ...ticketEmail, digestQuietWindowMinutes: Number(e.target.value) || 5 })
+                  }
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted">Atraso máximo (min)</span>
+                <Input
+                  type="number"
+                  min={ticketEmail.digestQuietWindowMinutes}
+                  max={180}
+                  value={ticketEmail.digestMaxDelayMinutes}
+                  onChange={(e) =>
+                    setTicketEmail({ ...ticketEmail, digestMaxDelayMinutes: Number(e.target.value) || 20 })
+                  }
+                />
+              </label>
+              <div className="flex flex-col justify-center gap-1 text-xs">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={ticketEmail.suppressDigestIfRequesterInteracted}
+                    onChange={(e) =>
+                      setTicketEmail({ ...ticketEmail, suppressDigestIfRequesterInteracted: e.target.checked })
+                    }
+                  />
+                  Cancelar se o solicitante interagir
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={ticketEmail.bypassDigestOnCreated}
+                    onChange={(e) => setTicketEmail({ ...ticketEmail, bypassDigestOnCreated: e.target.checked })}
+                  />
+                  Envio imediato na abertura
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={ticketEmail.bypassDigestOnClosed}
+                    onChange={(e) => setTicketEmail({ ...ticketEmail, bypassDigestOnClosed: e.target.checked })}
+                  />
+                  Envio imediato no encerramento
+                </label>
+              </div>
+            </div>
+          )}
+
+          {ticketEmail.contentMode === 0 && ticketEmail.linkMode === 0 && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-600 dark:text-amber-400">
+              Atenção: o modo <strong>Apenas aviso + link</strong> está selecionado, mas o <strong>Link de Acompanhamento</strong> abaixo está desabilitado. Habilite <em>Portal do Cliente</em> ou <em>Link Seguro</em> para incluir o link no e-mail.
+            </div>
+          )}
+
+          {ticketEmail.contentMode === 2 && (
+            <div className="space-y-2 rounded-md border border-border bg-muted/20 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold">Prompt do Resumo (LLM)</span>
+                <button
+                  type="button"
+                  className="text-xs text-primary hover:underline"
+                  onClick={() => setTicketEmail({ ...ticketEmail, aiOutboundSummaryPrompt: defaultPrompt })}
+                >
+                  Restaurar padrão
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                maxLength={2000}
+                className="w-full rounded-md border border-border bg-background p-2 text-xs"
+                placeholder={defaultPrompt}
+                value={ticketEmail.aiOutboundSummaryPrompt ?? ""}
+                onChange={(e) => setTicketEmail({ ...ticketEmail, aiOutboundSummaryPrompt: e.target.value })}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-muted">
+                  {(ticketEmail.aiOutboundSummaryPrompt ?? "").length}/2000 caracteres · Notas internas nunca são enviadas à IA.
+                </span>
+                <label className="flex items-center gap-2">
+                  Fallback se IA indisponível/bloqueada:
+                  <select
+                    className="rounded border border-border bg-background px-2 py-1"
+                    value={ticketEmail.aiSummaryFallbackMode}
+                    onChange={(e) =>
+                      setTicketEmail({
+                        ...ticketEmail,
+                        aiSummaryFallbackMode: Number(e.target.value) as TicketEmailAiSummaryFallback,
+                      })
+                    }
+                  >
+                    <option value={0}>Apenas aviso + link</option>
+                    <option value={1}>Conteúdo completo</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* 2. Link de revisão */}
+        <section className="space-y-3 rounded-lg border border-border p-4">
+          <h3 className="font-semibold">2. Link de Acompanhamento e Evolução</h3>
+          <div className="grid gap-3 md:grid-cols-3">
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Modo do link no e-mail</span>
+              <select
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={ticketEmail.linkMode}
+                onChange={(e) =>
+                  setTicketEmail({ ...ticketEmail, linkMode: Number(e.target.value) as TicketEmailLinkMode })
+                }
+              >
+                <option value={0}>Desabilitado</option>
+                <option value={1}>Portal do Cliente (exige SSO/login)</option>
+                <option value={2}>Link Seguro (Magic Link com OTP opcional)</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-muted">URL pública base do painel</span>
+              <Input
+                placeholder="https://rmm.suaempresa.com.br"
+                value={ticketEmail.publicBaseUrl ?? ""}
+                onChange={(e) => setTicketEmail({ ...ticketEmail, publicBaseUrl: e.target.value })}
+              />
+            </label>
+            {ticketEmail.linkMode === 2 && (
+              <label className="space-y-1">
+                <span className="text-xs text-muted">Validade do link (dias)</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={ticketEmail.magicLinkTtlDays}
+                  onChange={(e) => setTicketEmail({ ...ticketEmail, magicLinkTtlDays: Number(e.target.value) || 7 })}
+                />
+              </label>
+            )}
+          </div>
+          {ticketEmail.linkMode === 2 && (
+            <div className="flex flex-wrap gap-4 text-xs">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={ticketEmail.magicLinkRequireOtp}
+                  onChange={(e) => setTicketEmail({ ...ticketEmail, magicLinkRequireOtp: e.target.checked })}
+                />
+                Exigir código OTP por e-mail
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={ticketEmail.magicLinkAllowComment}
+                  onChange={(e) => setTicketEmail({ ...ticketEmail, magicLinkAllowComment: e.target.checked })}
+                />
+                Permitir comentários
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={ticketEmail.magicLinkAllowAttachments}
+                  onChange={(e) => setTicketEmail({ ...ticketEmail, magicLinkAllowAttachments: e.target.checked })}
+                />
+                Permitir envio de anexos
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={ticketEmail.magicLinkAllowReopen}
+                  onChange={(e) => setTicketEmail({ ...ticketEmail, magicLinkAllowReopen: e.target.checked })}
+                />
+                Permitir reabrir chamado encerrado
+              </label>
+            </div>
+          )}
+        </section>
+
+        {/* 3. Inbound IMAP + Anexos + IA */}
+        <section className="space-y-3 rounded-lg border border-border p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-semibold">3. Recebimento por E-mail (IMAP) & Análise por IA</h3>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={ticketEmail.inboundReplyEnabled}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  setTicketEmail({ ...ticketEmail, inboundReplyEnabled: enabled });
+                  setInbound({ ...inbound, enabled });
+                }}
+              />
+              Importar respostas de usuários cadastrados
+            </label>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Host IMAP</span>
+              <Input
+                placeholder="imap.seuprovedor.com.br"
+                value={inbound.host ?? ""}
+                onChange={(e) => setInbound({ ...inbound, host: e.target.value })}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Porta</span>
+              <Input
+                type="number"
+                value={inbound.port}
+                onChange={(e) => setInbound({ ...inbound, port: Number(e.target.value) || 993 })}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Endereço Reply-To</span>
+              <Input
+                placeholder="suporte@suaempresa.com.br"
+                value={inbound.replyToAddress ?? ""}
+                onChange={(e) => setInbound({ ...inbound, replyToAddress: e.target.value })}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-muted">
+                Usuário IMAP {inboundUserConfigured ? "(configurado)" : ""}
+              </span>
+              <Input
+                placeholder={inboundUserConfigured ? "Manter usuário salvo" : "suporte@suaempresa.com.br"}
+                value={inboundUsername}
+                onChange={(e) => setInboundUsername(e.target.value)}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-muted">
+                Senha IMAP {inboundPassConfigured ? "(configurada)" : ""}
+              </span>
+              <Input
+                type="password"
+                placeholder={inboundPassConfigured ? "••••••••" : "Senha ou senha de app"}
+                value={inboundPassword}
+                onChange={(e) => setInboundPassword(e.target.value)}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Pasta monitorada</span>
+              <Input
+                value={inbound.mailboxFolder}
+                onChange={(e) => setInbound({ ...inbound, mailboxFolder: e.target.value })}
+              />
+            </label>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Quem pode responder (sempre exige usuário cadastrado)</span>
+              <select
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={ticketEmail.inboundSenderPolicy}
+                onChange={(e) =>
+                  setTicketEmail({
+                    ...ticketEmail,
+                    inboundSenderPolicy: Number(e.target.value) as TicketEmailInboundSenderPolicy,
+                  })
+                }
+              >
+                <option value={0}>Somente solicitante, watchers ou técnico responsável</option>
+                <option value={1}>Qualquer usuário cadastrado ativo do mesmo cliente</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-muted">Análise por IA na importação</span>
+              <select
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={ticketEmail.aiImportMode}
+                onChange={(e) =>
+                  setTicketEmail({ ...ticketEmail, aiImportMode: Number(e.target.value) as TicketEmailAiImportMode })
+                }
+              >
+                <option value={0}>Desligada (importação determinística)</option>
+                <option value={1}>Enriquecer com nota interna (EnrichOnly)</option>
+                <option value={2}>Limpar texto + enriquecer (preserva original)</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap gap-4 text-xs">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={inbound.useSsl}
+                onChange={(e) => setInbound({ ...inbound, useSsl: e.target.checked })}
+              />
+              Usar SSL/TLS
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={inbound.useSubAddressing}
+                onChange={(e) => setInbound({ ...inbound, useSubAddressing: e.target.checked })}
+              />
+              Sub-addressing assinado (+tkt-...)
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={ticketEmail.inboundAllowAttachments}
+                onChange={(e) => setTicketEmail({ ...ticketEmail, inboundAllowAttachments: e.target.checked })}
+              />
+              Importar anexos do e-mail
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={ticketEmail.inboundReopenOnReplyIfClosed}
+                onChange={(e) => setTicketEmail({ ...ticketEmail, inboundReopenOnReplyIfClosed: e.target.checked })}
+              />
+              Reabrir chamado encerrado ao receber resposta
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={ticketEmail.aiBlockOnPromptInjection}
+                onChange={(e) => setTicketEmail({ ...ticketEmail, aiBlockOnPromptInjection: e.target.checked })}
+              />
+              Bloquear IA em suspeita de Prompt Injection (fail-closed)
+            </label>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <Button type="button" variant="secondary" disabled={testing} onClick={handleTestImap}>
+              {testing ? "Testando..." : "Testar conexão IMAP"}
+            </Button>
+            {testResult && (
+              <span className={`text-xs ${testResult.ok ? "text-emerald-500" : "text-red-500"}`}>
+                {testResult.text}
+              </span>
+            )}
+          </div>
+        </section>
+
+        {/* Logs recentes */}
+        {logs.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
+              Últimos e-mails processados
+            </h3>
+            <div className="max-h-56 overflow-auto rounded-md border border-border">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-muted/40 text-muted">
+                  <tr>
+                    <th className="p-2">Remetente</th>
+                    <th className="p-2">Assunto</th>
+                    <th className="p-2">Status</th>
+                    <th className="p-2">Anexos</th>
+                    <th className="p-2">IA / Segurança</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {logs.map((item) => (
+                    <tr key={item.id} className="border-t border-border">
+                      <td className="p-2">{item.fromAddress}</td>
+                      <td className="p-2 truncate max-w-[200px]">{item.subject ?? "—"}</td>
+                      <td className="p-2">{STATUS_LABELS[item.status] ?? item.status}</td>
+                      <td className="p-2">{item.attachmentsImported}/{item.attachmentsReceived}</td>
+                      <td className="p-2">
+                        {item.promptInjectionFlagged ? (
+                          <span className="font-semibold text-amber-500">Alerta injection</span>
+                        ) : item.aiAnalyzed ? (
+                          <span className="text-emerald-500">Analisado</span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        <div className="flex items-center gap-3">
+          <Button type="button" disabled={saving} onClick={handleSave}>
+            {saving ? "Salvando..." : "Salvar políticas de chamados"}
+          </Button>
+          {message && (
+            <span className={`text-xs ${message.kind === "ok" ? "text-emerald-500" : "text-red-500"}`}>
+              {message.text}
+            </span>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}

@@ -4,6 +4,7 @@ import {
   EmailSettingsCard,
   type PartialEmailScalars,
 } from "@/components/configuration/EmailSettingsCard";
+import { TicketEmailEvolutionCard } from "@/components/configuration/TicketEmailEvolutionCard";
 import {
   buildServerEmailPayload,
   parseEmailSettings,
@@ -99,17 +100,20 @@ export default function EmailSettingsPage() {
       )}
 
       {!serverQuery.isLoading && !serverQuery.isError && (
-        <EmailSettingsCard
-          mode="server"
-          origin="Server"
-          hideHeader
-          settings={settings}
-          scalars={scalars}
-          passwordConfigured={Boolean(config?.emailPasswordConfigured)}
-          usernameConfigured={Boolean(config?.emailUsernameConfigured)}
-          saving={patchMutation.isPending}
-          onSave={handleSave}
-        />
+        <>
+          <EmailSettingsCard
+            mode="server"
+            origin="Server"
+            hideHeader
+            settings={settings}
+            scalars={scalars}
+            passwordConfigured={Boolean(config?.emailPasswordConfigured)}
+            usernameConfigured={Boolean(config?.emailUsernameConfigured)}
+            saving={patchMutation.isPending}
+            onSave={handleSave}
+          />
+          <TicketEmailEvolutionCard />
+        </>
       )}
 
       <p className="text-xs text-muted">

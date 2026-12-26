@@ -31,6 +31,7 @@ const AutoTicketRulesPage = lazy(() => import('@/pages/tickets/AutoTicketRulesPa
 const AutoTicketPolicyPage = lazy(() => import('@/pages/tickets/AutoTicketPolicyPage'));
 const TicketSlaPage = lazy(() => import('@/pages/tickets/TicketSlaPage'));
 const TicketDetail = lazy(() => import('@/pages/tickets/TicketDetail'));
+const PublicTicketReviewPage = lazy(() => import('@/pages/public/PublicTicketReviewPage'));
 const TicketChatWindow = lazy(() => import('@/pages/tickets/TicketChatWindow'));
 const TicketCsatPage = lazy(() => import('@/pages/tickets/TicketCsatPage'));
 const TicketMacrosPage = lazy(() => import('@/pages/tickets/TicketMacrosPage'));
@@ -300,6 +301,11 @@ export const routes: RouteObject[] = [
         element: <Navigate to="/portal/tickets" replace />,
       },
     ]),
+  },
+  {
+    path: '/public/tickets/:token',
+    errorElement: <ErrorPage />,
+    element: <AuthLazyPage><PublicTicketReviewPage /></AuthLazyPage>,
   },
   {
     path: '/download',
