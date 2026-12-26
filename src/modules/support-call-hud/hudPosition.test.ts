@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   SUPPORT_CALL_HUD_MARGIN,
   SUPPORT_CALL_HUD_STORAGE_KEY,
+  SUPPORT_CALL_HUD_TOP_OFFSET,
   clampHudPosition,
   clearStoredHudPosition,
   defaultHudPosition,
@@ -23,8 +24,8 @@ describe('clampHudPosition e defaultHudPosition', () => {
     expect(clampHudPosition({ x: -500, y: -500 }, BOUNDS)).toEqual({ x: 12, y: 12 });
   });
 
-  it('nasce no canto superior direito, livre da barra de tarefas remota', () => {
-    expect(defaultHudPosition(BOUNDS)).toEqual({ x: 668, y: 12 });
+  it('nasce no canto superior direito, abaixo do card de métricas e livre da barra de tarefas remota', () => {
+    expect(defaultHudPosition(BOUNDS)).toEqual({ x: 668, y: SUPPORT_CALL_HUD_TOP_OFFSET });
   });
 
   it('ancora na margem se o HUD for maior que o contêiner', () => {
@@ -56,7 +57,7 @@ describe('clampHudPosition e defaultHudPosition', () => {
 
   it('respeita margem customizada e cai no padrão se ela for inválida', () => {
     expect(clampHudPosition({ x: 0, y: 0 }, BOUNDS, 24)).toEqual({ x: 24, y: 24 });
-    expect(defaultHudPosition(BOUNDS, 24)).toEqual({ x: 656, y: 24 });
+    expect(defaultHudPosition(BOUNDS, 24)).toEqual({ x: 656, y: SUPPORT_CALL_HUD_TOP_OFFSET });
     expect(clampHudPosition({ x: 0, y: 0 }, BOUNDS, Number.NaN).x).toBe(
       SUPPORT_CALL_HUD_MARGIN,
     );
@@ -66,8 +67,8 @@ describe('clampHudPosition e defaultHudPosition', () => {
 
 describe('resolveHudPosition — preferência desejada não é destrutiva', () => {
   it('usa o canto padrão quando não há preferência', () => {
-    expect(resolveHudPosition(null, BOUNDS)).toEqual({ x: 668, y: 12 });
-    expect(resolveHudPosition(undefined, BOUNDS)).toEqual({ x: 668, y: 12 });
+    expect(resolveHudPosition(null, BOUNDS)).toEqual({ x: 668, y: SUPPORT_CALL_HUD_TOP_OFFSET });
+    expect(resolveHudPosition(undefined, BOUNDS)).toEqual({ x: 668, y: SUPPORT_CALL_HUD_TOP_OFFSET });
   });
 
   it('encolher e voltar a aumentar não prende o HUD no canto da janela menor', () => {

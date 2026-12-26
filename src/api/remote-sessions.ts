@@ -55,6 +55,16 @@ export interface StartRemoteSessionRequest {
     monitorIndex?: number;
     /** Chamado vinculado à sessão remota (opcional). */
     ticketId?: string;
+    /** Modo adaptativo inicial (true = Auto, false = HD/Manual). */
+    auto?: boolean;
+    /** Qualidade de imagem inicial (10–90). */
+    imageQuality?: number;
+    /** FPS máximo inicial (0 = sem limite). */
+    maxFps?: number;
+    /** Modo de banda inicial ('auto' | 'hd' | 'manual'). */
+    bandwidthMode?: BandwidthMode;
+    /** Teto máximo de banda inicial em kbps (0 = sem limite). */
+    bandwidthMaxKbps?: number;
 }
 
 export interface RemoteSessionResponse {

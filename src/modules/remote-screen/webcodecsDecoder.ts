@@ -59,10 +59,48 @@ export function parseHvidPayload(bytes: Uint8Array): HvidPacket | null {
   };
 }
 
-function webCodecsCodecString(codec: HvidCodecName): string {
-  // Constrained Baseline Level 3.1/4.2 Annex-B (sem description = Annex-B inline)
-  if (codec === "h264") return "avc1.42E01F";
-  return "av01.0.04M.08";
+function hex2(n: number): string {
+  return (n & 0xff).toString(16).toUpperCase().padStart(2, "0");
+}
+
+/**
+ * Extrai o codec string `avc1.PPCCLL` a partir de uma NAL SPS (type 7) em um
+ * bitstream Annex-B H.264, elevando o level mínimo para 4.2 (0x2A) para garantir
+ * decodificação limpa de 1400×1050 / 1080p / 1440p / 4K.
+ */
+export function extractH264CodecFromAnnexB(payload: Uint8Array): string | null {
+  const len = payload.byteLength;
+  for (let i = 0; i < len - 6; i++) {
+    let startCodeLen = 0;
+    if (payload[i] === 0 && payload[i + 1] === 0) {
+      if (payload[i + 2] === 1) {
+        startCodeLen = 3;
+      } else if (payload[i + 2] === 0 && payload[i + 3] === 1) {
+        startCodeLen = 4;
+      }
+    }
+    if (startCodeLen === 0) continue;
+    const nalStart = i + startCodeLen;
+    if (nalStart + 3 >= len) break;
+    const nalType = payload[nalStart] & 0x1f;
+    if (nalType === 7) {
+      const profileIdc = payload[nalStart + 1];
+      const constraintFlags = payload[nalStart + 2];
+      const levelIdc = Math.max(payload[nalStart + 3], 0x2a); // >= Level 4.2
+      return `avc1.${hex2(profileIdc)}${hex2(constraintFlags)}${hex2(levelIdc)}`;
+    }
+    i = nalStart;
+  }
+  return null;
+}
+
+export function webCodecsCodecString(codec: HvidCodecName, payload?: Uint8Array): string {
+  if (codec === "h264") {
+    const fromSps = payload ? extractH264CodecFromAnnexB(payload) : null;
+    // Level 4.2 default (suporta 1400×1050 / 1080p@60 / 1440p / 4K).
+    return fromSps ?? "avc1.42E02A";
+  }
+  return "av01.0.08M.08";
 }
 
 /**
@@ -75,20 +113,26 @@ export async function probeWebCodecsSupport(): Promise<HvidCodecName[]> {
   }
 
   const supported: HvidCodecName[] = [];
-  const candidates: HvidCodecName[] = ["av1", "h264"];
+  const candidates: Array<{ codec: HvidCodecName; strings: string[] }> = [
+    { codec: "av1", strings: ["av01.0.08M.08", "av01.0.04M.08"] },
+    { codec: "h264", strings: ["avc1.42E02A", "avc1.4D002A", "avc1.64002A"] },
+  ];
 
-  for (const codec of candidates) {
-    try {
-      const res = await VideoDecoder.isConfigSupported({
-        codec: webCodecsCodecString(codec),
-        hardwareAcceleration: "prefer-hardware",
-        optimizeForLatency: true,
-      });
-      if (res.supported) {
-        supported.push(codec);
+  for (const { codec, strings } of candidates) {
+    for (const codecStr of strings) {
+      try {
+        const res = await VideoDecoder.isConfigSupported({
+          codec: codecStr,
+          hardwareAcceleration: "prefer-hardware",
+          optimizeForLatency: true,
+        });
+        if (res.supported) {
+          supported.push(codec);
+          break;
+        }
+      } catch {
+        // Codec ou opção não suportada neste browser.
       }
-    } catch {
-      // Codec ou opção não suportada neste browser.
     }
   }
 
@@ -110,6 +154,7 @@ export class WebCodecsScreenDecoder {
   private readonly options: WebCodecsScreenDecoderOptions;
   private decoder: VideoDecoder | null = null;
   private activeCodec: HvidCodecName | null = null;
+  private activeCodecString: string | null = null;
   private lastSeq = 0;
   private waitingForKeyframe = true;
   private timestampUs = 0;
@@ -119,9 +164,20 @@ export class WebCodecsScreenDecoder {
     this.options = options;
   }
 
-  private ensureDecoder(codec: HvidCodecName): boolean {
+  /** Último timestamp (em µs) enviado ao VideoDecoder em `decode()`. */
+  get lastTimestampUs(): number {
+    return this.timestampUs;
+  }
+
+  private ensureDecoder(codec: HvidCodecName, payload?: Uint8Array): boolean {
     if (this.closed || typeof VideoDecoder === "undefined") return false;
-    if (this.decoder && this.activeCodec === codec && this.decoder.state === "configured") {
+    const codecStr = webCodecsCodecString(codec, payload);
+    if (
+      this.decoder &&
+      this.activeCodec === codec &&
+      (this.activeCodecString === codecStr || (!payload || !extractH264CodecFromAnnexB(payload))) &&
+      this.decoder.state === "configured"
+    ) {
       return true;
     }
 
@@ -148,13 +204,14 @@ export class WebCodecsScreenDecoder {
       });
 
       decoder.configure({
-        codec: webCodecsCodecString(codec),
+        codec: codecStr,
         hardwareAcceleration: "prefer-hardware",
         optimizeForLatency: true,
       });
 
       this.decoder = decoder;
       this.activeCodec = codec;
+      this.activeCodecString = codecStr;
       this.waitingForKeyframe = true;
       return true;
     } catch (err) {
@@ -166,7 +223,7 @@ export class WebCodecsScreenDecoder {
   decode(seq: number, packet: HvidPacket): boolean {
     if (this.closed || packet.payload.byteLength === 0) return false;
 
-    if (!this.ensureDecoder(packet.codec) || !this.decoder) {
+    if (!this.ensureDecoder(packet.codec, packet.isKeyframe ? packet.payload : undefined) || !this.decoder) {
       return false;
     }
 
@@ -223,6 +280,7 @@ export class WebCodecsScreenDecoder {
       }
       this.decoder = null;
       this.activeCodec = null;
+      this.activeCodecString = null;
     }
   }
 }

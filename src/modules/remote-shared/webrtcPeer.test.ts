@@ -30,6 +30,9 @@ function createMockPeerConnection() {
     },
     onicecandidate: null as ((ev: RTCPeerConnectionIceEvent) => void) | null,
     onconnectionstatechange: null as (() => void) | null,
+    ontrack: null as ((ev: RTCTrackEvent) => void) | null,
+    ondatachannel: null as ((ev: RTCDataChannelEvent) => void) | null,
+    getStats: vi.fn(async () => new Map()),
     createDataChannel: vi.fn((label: string) => {
       const dc: MockDataChannel = {
         label,
@@ -194,5 +197,51 @@ describe("RemoteWebRtcPeer", () => {
     await peer.handleSignal(JSON.stringify({ kind: "error", reason: "negotiation-failed" }));
 
     expect(mockPc._closed).toBe(true);
+    expect(mockPc.ontrack).toBeNull();
+    expect(mockPc.ondatachannel).toBeNull();
+  });
+
+  it("expõe jitterBufferDelay/EmittedCount cumulativos sem estado mutável compartilhado entre chamadores", async () => {
+    const mockPc = createMockPeerConnection();
+    let statsEntries: Array<[string, Record<string, unknown>]> = [
+      ["in1", { type: "inbound-rtp", kind: "video", jitterBufferDelay: 1.0, jitterBufferEmittedCount: 100, framesDecoded: 100, packetsReceived: 500 }],
+      ["cp1", { type: "candidate-pair", selected: true, currentRoundTripTime: 0.025 }],
+    ];
+    mockPc.getStats = vi.fn(async () => new Map(statsEntries));
+
+    const peer = new RemoteWebRtcPeer({
+      config: { enabled: true, iceServers: [], relayOnly: false, fallbackToNats: true },
+      channels: ["media"],
+      sendSignal: () => {},
+      onMessage: () => {},
+      peerConnectionFactory: () => mockPc as unknown as RTCPeerConnection,
+    });
+
+    await peer.start();
+
+    // Chamador A (ex.: hudTick 1Hz) e Chamador B (ex.: netstatsTimer 2s) leem a
+    // mesma amostra sem corromper o delta um do outro.
+    const a1 = await peer.getVideoStats();
+    const b1 = await peer.getVideoStats();
+    expect(a1?.jitterBufferDelay).toBe(1.0);
+    expect(a1?.jitterBufferEmittedCount).toBe(100);
+    expect(a1?.roundTripMs).toBe(25);
+    expect(b1?.jitterBufferDelay).toBe(1.0);
+    expect(b1?.jitterBufferEmittedCount).toBe(100);
+
+    // Avanço de estatísticas: hudTick lê no t=1s, netstatsTimer lê no t=2s.
+    statsEntries = [
+      ["in1", { type: "inbound-rtp", kind: "video", jitterBufferDelay: 2.0, jitterBufferEmittedCount: 110, framesDecoded: 110, packetsReceived: 550 }],
+      ["cp1", { type: "candidate-pair", selected: true, currentRoundTripTime: 0.032 }],
+    ];
+    const a2 = await peer.getVideoStats();
+    const b2 = await peer.getVideoStats();
+    expect(a2?.jitterBufferDelay).toBe(2.0);
+    expect(a2?.jitterBufferEmittedCount).toBe(110);
+    expect(b2?.jitterBufferDelay).toBe(2.0);
+    expect(b2?.jitterBufferEmittedCount).toBe(110);
+    expect(b2?.roundTripMs).toBe(32);
+
+    peer.close();
   });
 });

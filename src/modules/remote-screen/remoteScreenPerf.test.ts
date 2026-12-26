@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeFrameLatencyMs,
   isNewerSeq,
+  parseNatsFragHeader,
   parseWebRtcFragHeader,
 } from './RemoteScreenViewer';
 
@@ -51,5 +52,41 @@ describe('RemoteScreenViewer helpers', () => {
     const normal = new ArrayBuffer(12);
     new DataView(normal).setUint32(0, 1, false);
     expect(parseWebRtcFragHeader(normal)).toBeNull();
+  });
+
+  it('parses NATS .frame.frag DFR2 20-byte header with frameSeq and falls back to legacy 12-byte header', () => {
+    const v2 = new ArrayBuffer(28);
+    const v2View = new DataView(v2);
+    v2View.setUint32(0, 0x44465232, false); // "DFR2"
+    v2View.setUint32(4, 99, false);
+    v2View.setUint32(8, 500000, false);
+    v2View.setUint32(12, 262144, false);
+    v2View.setUint16(16, 1, false);
+    v2View.setUint16(18, 2, false);
+    expect(parseNatsFragHeader(v2)).toEqual({
+      frameSeq: 99,
+      totalLen: 500000,
+      offset: 262144,
+      fragIdx: 1,
+      fragCnt: 2,
+      payloadOffset: 20,
+    });
+
+    const legacy = new ArrayBuffer(16);
+    const legacyView = new DataView(legacy);
+    legacyView.setUint32(0, 300000, false);
+    legacyView.setUint32(4, 0, false);
+    legacyView.setUint16(8, 0, false);
+    legacyView.setUint16(10, 3, false);
+    expect(parseNatsFragHeader(legacy)).toEqual({
+      frameSeq: 0,
+      totalLen: 300000,
+      offset: 0,
+      fragIdx: 0,
+      fragCnt: 3,
+      payloadOffset: 12,
+    });
+
+    expect(parseNatsFragHeader(new ArrayBuffer(8))).toBeNull();
   });
 });

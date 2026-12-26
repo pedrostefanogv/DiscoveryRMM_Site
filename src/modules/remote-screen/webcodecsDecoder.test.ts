@@ -4,7 +4,9 @@ import {
   HVID_CODEC_H264,
   HVID_MAGIC,
   WebCodecsScreenDecoder,
+  extractH264CodecFromAnnexB,
   parseHvidPayload,
+  webCodecsCodecString,
 } from "./webcodecsDecoder";
 
 function buildHvidBytes(codecId: number, flags: number, payload: number[]): Uint8Array {
@@ -86,5 +88,17 @@ describe("WebCodecsScreenDecoder", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("usa Level 4.2 por padrão e extrai profile/level da NAL SPS em Annex-B (>= 1080p)", () => {
+    expect(webCodecsCodecString("h264")).toBe("avc1.42E02A");
+    // SPS Main Profile (0x4D), constraints 0x00, Level 4.1 (0x29) -> elevado para 0x2A
+    const spsMain = new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x67, 0x4d, 0x00, 0x29, 0xaa]);
+    expect(extractH264CodecFromAnnexB(spsMain)).toBe("avc1.4D002A");
+    expect(webCodecsCodecString("h264", spsMain)).toBe("avc1.4D002A");
+
+    // SPS High Profile (0x64), constraints 0x00, Level 5.1 (0x33) -> preservado
+    const spsHigh = new Uint8Array([0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x33, 0xaa]);
+    expect(extractH264CodecFromAnnexB(spsHigh)).toBe("avc1.640033");
   });
 });

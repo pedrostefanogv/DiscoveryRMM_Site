@@ -33,6 +33,7 @@ import {
   buildAgentRtpTitle,
   buildPipelineLabel,
   buildPipelineTitle,
+  computeDisplayDimensions,
   resolveActiveFps,
   resolveVideoFpsDelta,
   resolveVideoPath,
@@ -88,6 +89,8 @@ interface RemoteScreenViewerProps {
   onMetrics?: (metrics: AgentMetrics | null) => void;
   /** Notifica que a sessão foi encerrada/erro no agent (para o pai exibir aviso/reconectar). */
   onSessionEnded?: (reason: string) => void;
+  /** Callback do pai para criar uma nova sessão ao clicar em Reconectar no overlay de sessão encerrada. */
+  onReconnect?: () => void;
   /** Escala controlada externamente ('fit' | '100%'). Se omitido, gerencia internamente. */
   scale?: 'fit' | '100%';
   /** Callback para alternar o fullscreen (o pai controla o estado). */
@@ -186,6 +189,8 @@ const SHARED_TEXT_ENCODER = new TextEncoder();
 const SHARED_TEXT_DECODER = new TextDecoder();
 const MAX_JUMBO_FRAME_BYTES = 16 * 1024 * 1024;
 const WEBRTC_FRAG_MAGIC = 0x46524147; // "FRAG"
+const NATS_FRAG_V2_MAGIC = 0x44465232; // "DFR2"
+const FRAG_STALE_TIMEOUT_MS = 2000;
 
 // Tempo máximo para o agent confirmar uma tecla especial no .event antes de o
 // viewer avisar que o agent pode não suportar o evento "keycombo" (agent
@@ -227,6 +232,34 @@ export function parseWebRtcFragHeader(buf: ArrayBuffer): WebRtcFragHeader | null
   };
 }
 
+/**
+ * Faz o parse de fragmentos NATS `.frame.frag`:
+ *  - v2 ("DFR2", 20B): [magic:4][frameSeq:4][totalLen:4][offset:4][fragIdx:2][fragCnt:2]
+ *  - legado (12B):     [totalLen:4][offset:4][fragIdx:2][fragCnt:2] (frameSeq = 0)
+ */
+export function parseNatsFragHeader(buf: ArrayBuffer): WebRtcFragHeader | null {
+  if (buf.byteLength < 12) return null;
+  const view = new DataView(buf);
+  if (buf.byteLength >= 20 && view.getUint32(0, false) === NATS_FRAG_V2_MAGIC) {
+    return {
+      frameSeq: view.getUint32(4, false),
+      totalLen: view.getUint32(8, false),
+      offset: view.getUint32(12, false),
+      fragIdx: view.getUint16(16, false),
+      fragCnt: view.getUint16(18, false),
+      payloadOffset: 20,
+    };
+  }
+  return {
+    frameSeq: 0,
+    totalLen: view.getUint32(0, false),
+    offset: view.getUint32(4, false),
+    fragIdx: view.getUint16(8, false),
+    fragCnt: view.getUint16(10, false),
+    payloadOffset: 12,
+  };
+}
+
 function findCrlf(data: Uint8Array<ArrayBufferLike>, fromIndex = 0): number {
   for (let index = fromIndex; index <= data.length - CRLF.length; index++) {
     if (data[index] === CRLF[0] && data[index + 1] === CRLF[1]) return index;
@@ -258,6 +291,7 @@ export default function RemoteScreenViewer({
   onMonitors,
   onMetrics,
   onSessionEnded,
+  onReconnect,
   scale: controlledScale,
   onToggleFullscreen,
   isFullscreen,
@@ -329,9 +363,15 @@ export default function RemoteScreenViewer({
     };
   }, []);
   const [rtt, setRtt] = useState<number>(0);
+  const [hasMeasuredRtt, setHasMeasuredRtt] = useState(false);
   const [fps, setFps] = useState<number>(0);
+  const [fpsIdle, setFpsIdle] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const diagnosticsRef = useRef<HTMLDivElement | null>(null);
   const [isPaused, setIsPaused] = useState(false);
   const [agentMetrics, setAgentMetrics] = useState<AgentMetrics | null>(null);
+  const agentMetricsRef = useRef<AgentMetrics | null>(null);
+  agentMetricsRef.current = agentMetrics;
   const [sessionEnded, setSessionEnded] = useState<string | null>(null);
   // Estado da conexão para UI (conectando/conectado/erro) + botão de reconexão.
   const [connectionState, setConnectionState] = useState<'connecting' | 'connected' | 'error'>('connecting');
@@ -403,10 +443,17 @@ export default function RemoteScreenViewer({
   const netBytesRef = useRef(0);
   const netFramesRef = useRef(0);
   const lastLatMsRef = useRef(0);
+  const measuredRttMsRef = useRef<number | null>(null);
+  const hasMeasuredRttRef = useRef(false);
+  const lastStatsPacketsReceivedRef = useRef<number | null>(null);
+  const lastStatsFramesDecodedRef = useRef<number | null>(null);
+  const natsLastFrameArrivalRef = useRef<number | null>(null);
+  const natsJitterMaxMsRef = useRef(0);
   const netDecodeMaxMsRef = useRef(0);
   const netDecodeSamplesRef = useRef(0);
-  const hvidDecodeQueueRef = useRef<number[]>([]);
+  const hvidDecodeTimeMapRef = useRef<Map<number, number>>(new Map());
   const netStatsBaselineRef = useRef<WebRtcStatsBaseline | null>(null);
+  const videoResumeSentForTransitionRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectAttemptsRef = useRef(0);
   // Stable refs para callbacks e codec — evita que re-renders do pai (RemoteSession)
@@ -415,6 +462,7 @@ export default function RemoteScreenViewer({
   const onLatencyRef = useRef(onLatency);
   const onMonitorsRef = useRef(onMonitors);
   const onSessionEndedRef = useRef(onSessionEnded);
+  const onReconnectRef = useRef(onReconnect);
   const onMetricsRef = useRef(onMetrics);
   const onInputLockStateChangeRef = useRef(onInputLockStateChange);
   onInputLockStateChangeRef.current = onInputLockStateChange;
@@ -424,9 +472,33 @@ export default function RemoteScreenViewer({
   onLatencyRef.current = onLatency;
   onMonitorsRef.current = onMonitors;
   onSessionEndedRef.current = onSessionEnded;
+  onReconnectRef.current = onReconnect;
   onMetricsRef.current = onMetrics;
   codecRef.current = codec;
   isPausedRef.current = isPaused;
+  const directVideoActive = rtpTrackPresent && videoPath === 'video' && !presentationMode && cursorMode === 'local';
+  const directVideoActiveRef = useRef(directVideoActive);
+  directVideoActiveRef.current = directVideoActive;
+  const prevDirectVideoActiveRef = useRef(directVideoActive);
+
+  // Fecha o popover de diagnósticos ao clicar fora ou pressionar Escape.
+  useEffect(() => {
+    if (!diagnosticsOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (diagnosticsRef.current && !diagnosticsRef.current.contains(e.target as Node)) {
+        setDiagnosticsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDiagnosticsOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [diagnosticsOpen]);
 
   // Restaura a região do cursor anterior a partir do snapshot do frame limpo,
   // removendo o cursor remoto antigo (evita rastro em modo tiles/dirty-rects).
@@ -460,12 +532,20 @@ export default function RemoteScreenViewer({
 
   // Troca o caminho ativo (video | canvas | suspended) de forma determinística
   // e mantém o espelho `rtpVideoActive` usado pelo input/coordenadas.
+  // Sempre que sair de 'suspended' para 'video', garante envio de 'video-resume'
+  // para evitar dessincronia com `videoDisabled = true` no agente.
   const applyVideoPath = useCallback((next: VideoPath, reason: string) => {
     const prev = videoPathRef.current;
     if (prev === next) return;
     videoPathRef.current = next;
     setVideoPath(next);
     rtpVideoActiveRef.current = next === 'video';
+    if (prev === 'suspended' && next === 'video') {
+      if (!videoResumeSentForTransitionRef.current) {
+        sendControlActionRef.current('video-resume');
+      }
+      videoResumeSentForTransitionRef.current = false;
+    }
     console.log('[RemoteScreenViewer] caminho de vídeo: ' + prev + ' → ' + next + ' (' + reason + ')');
   }, []);
 
@@ -487,26 +567,42 @@ export default function RemoteScreenViewer({
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
 
-  // Aplica o scale 'fit' definindo as dimensões CSS do canvas para que ele
-  // caiba DENTRO do container (respeita largura E altura), mantendo o aspect
-  // ratio. object-fit:contain em <canvas> não é confiável cross-browser.
-  // Usada tanto pelo renderFrame (a cada frame novo) quanto pelo ResizeObserver
-  // (quando o container redimensiona sem chegada de frame).
+  // Aplica o dimensionamento CSS para 'fit' e '100%' compensando `devicePixelRatio`
+  // em displays HiDPI (evita blur bilinear 1:1 em 125%–200% e clamp de 1px no fit).
+  // Mantém `<canvas>` e `<video>` sincronizados na mesma geometria.
   const applyFitScale = useCallback(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
-    if (!container || !canvas || canvas.width <= 0 || canvas.height <= 0) return;
-    const cssW = container.clientWidth;
-    const cssH = container.clientHeight;
-    if (cssW <= 0 || cssH <= 0) return;
-    const ratio = Math.min(cssW / canvas.width, cssH / canvas.height);
-    const w = `${Math.round(canvas.width * ratio)}px`;
-    const h = `${Math.round(canvas.height * ratio)}px`;
-    // Guarda contra style write redundante — ler/write em .style dispara
-    // layout no browser; só escreve se o valor realmente mudou.
-    if (canvas.style.width !== w || canvas.style.height !== h) {
+    const videoEl = videoRef.current;
+    if (!container) return;
+
+    const useVideoDims = directVideoActiveRef.current && videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0;
+    const srcW = useVideoDims ? videoEl.videoWidth : (canvas?.width ?? 0);
+    const srcH = useVideoDims ? videoEl.videoHeight : (canvas?.height ?? 0);
+    if (srcW <= 0 || srcH <= 0) return;
+
+    const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+      ? window.devicePixelRatio
+      : 1;
+    const dims = computeDisplayDimensions(
+      srcW,
+      srcH,
+      container.clientWidth,
+      container.clientHeight,
+      scaleRef.current,
+      dpr,
+    );
+    if (!dims) return;
+
+    const w = `${dims.width}px`;
+    const h = `${dims.height}px`;
+    if (canvas && (canvas.style.width !== w || canvas.style.height !== h)) {
       canvas.style.width = w;
       canvas.style.height = h;
+    }
+    if (videoEl && (videoEl.style.width !== w || videoEl.style.height !== h)) {
+      videoEl.style.width = w;
+      videoEl.style.height = h;
     }
   }, []);
 
@@ -701,14 +797,47 @@ export default function RemoteScreenViewer({
     //   keyframe      → força um quadro completo;
     //   video-suspend → agente volta a mandar frames de canvas (WebP/JPEG);
     //   video-resume  → agente reintroduz o track de vídeo.
+    // Resiliente a queda transitória do WebSocket NATS: usa DataChannel 'control'
+    // quando aberto.
     const sendControlAction = (action: string): boolean => {
-      const activeWs = wsRef.current;
-      if (!activeWs || activeWs.readyState !== WebSocket.OPEN || !natsSubject) return false;
       const payload = JSON.stringify({ action });
-      activeWs.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
-      return true;
+      const activeWs = wsRef.current;
+      if (activeWs && activeWs.readyState === WebSocket.OPEN && natsSubject) {
+        activeWs.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
+        return true;
+      }
+      if (webRtcPeerRef.current?.send('control', payload)) {
+        return true;
+      }
+      return false;
     };
     sendControlActionRef.current = sendControlAction;
+
+    // Medição real de RTT sem clock skew (para modo NATS ou sem track RTP):
+    // envia { type: "rtt-ping", ts } no .control / DataChannel 'control' e mede
+    // Date.now() - ts no { type: "rtt-pong", ts } retornado pelo agente.
+    const sendRttPing = (): boolean => {
+      const payload = JSON.stringify({ type: 'rtt-ping', ts: Date.now() });
+      if (webRtcPeerRef.current?.send('control', payload)) {
+        return true;
+      }
+      const activeWs = wsRef.current;
+      if (activeWs && activeWs.readyState === WebSocket.OPEN && natsSubject) {
+        activeWs.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
+        return true;
+      }
+      return false;
+    };
+
+    const handleRttPong = (ts: unknown) => {
+      if (typeof ts !== 'number' || !Number.isFinite(ts)) return;
+      const sampleMs = Math.round(Date.now() - ts);
+      if (sampleMs < 0 || sampleMs >= 60_000) return;
+      measuredRttMsRef.current = sampleMs;
+      lastLatMsRef.current = sampleMs;
+      hasMeasuredRttRef.current = true;
+      onLatencyRef.current?.(sampleMs);
+    };
 
     // video-ready: prova POSITIVA de que o caminho RTP entrega imagem. O agente
     // (novo) só mantém o vídeo ativo com prova (video_ready ou RTCP RR do
@@ -738,26 +867,33 @@ export default function RemoteScreenViewer({
     let rvfcHandle: number | null = null;
     let videoPaintTimer: number | null = null;
 
-    // ── VIEWER SEMPRE EM CANVAS ─────────────────────────────────────────────
-    // O canvas é a ÚNICA camada visível. O <video> (track RTP H.264) fica atrás
-    // dele, do mesmo tamanho, só para o browser decodificar o codec nativo; a
-    // cada quadro apresentado (requestVideoFrameCallback) copiamos o vídeo para
-    // o canvas. Antes o <video> era exibido diretamente e, no modo 'fit', só o
-    // canvas recebia o dimensionamento CSS: o vídeo ficava no tamanho natural,
-    // clipado pelo overflow-hidden do container e, quando o canvas também estava
-    // visível, os dois ficavam lado a lado no inline-flex — imagem cortada/
-    // "zoom" com uma faixa do canvas ao lado.
+    // ── RENDERIZAÇÃO DIRETA DE <video> NO CAMINHO RTP ───────────────────────
+    // Quando o caminho RTP está ativo sem apresentação/cursor remoto, o <video>
+    // é exibido diretamente pelo compositor HW do browser — sem drawImage 2D
+    // na main thread. Só copiamos para o canvas quando o cursor remoto precisa
+    // ser desenhado ou em modo apresentação.
+    let lastVideoPaintW = 0;
+    let lastVideoPaintH = 0;
     const paintVideoFrameToCanvas = () => {
-      // Aba oculta/sessão pausada: o browser já estrangula o decoder; copiar
-      // quadro para o canvas aqui é CPU jogada fora na main thread.
       if (isPausedRef.current || !activeRef.current) return;
       if (presentationModeRef.current) return;
       const videoEl = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!videoEl || !canvas) return;
+      if (!videoEl) return;
       const vw = videoEl.videoWidth;
       const vh = videoEl.videoHeight;
       if (vw <= 0 || vh <= 0) return;
+
+      if (directVideoActiveRef.current) {
+        if (vw !== lastVideoPaintW || vh !== lastVideoPaintH) {
+          lastVideoPaintW = vw;
+          lastVideoPaintH = vh;
+          applyFitScale();
+        }
+        return;
+      }
+
+      const canvas = canvasRef.current;
+      if (!canvas) return;
       const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
       if (!ctx) return;
       let dimsChanged = false;
@@ -775,7 +911,7 @@ export default function RemoteScreenViewer({
         captureBackgroundSnapshot();
         drawCursorOverlay();
       }
-      if (dimsChanged && scaleRef.current === 'fit') applyFitScale();
+      if (dimsChanged) applyFitScale();
     };
 
     const stopVideoFrameCounter = () => {
@@ -908,18 +1044,18 @@ export default function RemoteScreenViewer({
         onFrame: (videoFrame) => {
           try {
             if (cancelled || isPausedRef.current || !activeRef.current) {
-              hvidDecodeQueueRef.current.length = 0;
+              hvidDecodeTimeMapRef.current.clear();
               return;
             }
-            // A saída do VideoDecoder é ordenada (sem B-frames no pipeline). O
-            // tempo desde a chamada decode() mede fila do browser + decodificação.
-            const queuedAt = hvidDecodeQueueRef.current.shift();
+            // Rastreamento por videoFrame.timestamp: imune a reset()/descarte do
+            // VideoDecoder (antes uma fila FIFO podia dessincronizar).
+            const queuedAt = hvidDecodeTimeMapRef.current.get(videoFrame.timestamp);
             if (queuedAt !== undefined) {
+              hvidDecodeTimeMapRef.current.delete(videoFrame.timestamp);
               netDecodeMaxMsRef.current = Math.max(netDecodeMaxMsRef.current, performance.now() - queuedAt);
               netDecodeSamplesRef.current++;
             }
-            // Caminho de vídeo RTP ativo: o canvas é desenhado pelo <video>
-            // (paintVideoFrameToCanvas); HVID atrasado não sobrescreve.
+            // Caminho de vídeo RTP ativo: o <video> manda; HVID atrasado não sobrescreve.
             if (videoPathRef.current === 'video') return;
             if (presentationModeRef.current) return;
             const canvas = canvasRef.current;
@@ -946,10 +1082,13 @@ export default function RemoteScreenViewer({
             }
             // Só conta: o HUD é atualizado pelo tick de 1 Hz.
             frameCountRef.current++;
-            if (dimsChanged && scaleRef.current === 'fit') applyFitScale();
+            if (dimsChanged) applyFitScale();
           } finally {
             videoFrame.close();
           }
+        },
+        onError: () => {
+          hvidDecodeTimeMapRef.current.clear();
         },
         onKeyframeNeeded: () => {
           requestKeyframeNow();
@@ -961,6 +1100,17 @@ export default function RemoteScreenViewer({
     const enqueueOrDecode = (buffer: ArrayBuffer) => {
       if (cancelled || isPausedRef.current || !activeRef.current) return;
       const decodeWaitingSince = performance.now();
+      if (!rtpTrackPresentRef.current) {
+        const prevArrival = natsLastFrameArrivalRef.current;
+        natsLastFrameArrivalRef.current = decodeWaitingSince;
+        if (prevArrival !== null) {
+          const gapMs = decodeWaitingSince - prevArrival;
+          // Ignora pausas ociosas > 1000ms (tela estática) para não inflar jitter.
+          if (gapMs > 0 && gapMs <= 1000) {
+            natsJitterMaxMsRef.current = Math.max(natsJitterMaxMsRef.current, gapMs);
+          }
+        }
+      }
       const hdr = decodeFrameHeader(buffer);
       if (hdr && !isNewerSeq(hdr.seq, lastRenderedSeq)) {
         return;
@@ -972,15 +1122,16 @@ export default function RemoteScreenViewer({
           const dec = ensureWebCodecsDecoder();
           const seq = hdr?.seq ?? 0;
           if (dec.decode(seq, hvid)) {
-            hvidDecodeQueueRef.current.push(performance.now());
-            if (hvidDecodeQueueRef.current.length > 120) hvidDecodeQueueRef.current.shift();
+            const tsMap = hvidDecodeTimeMapRef.current;
+            tsMap.set(dec.lastTimestampUs, performance.now());
+            if (tsMap.size > 120) {
+              const firstKey = tsMap.keys().next().value;
+              if (firstKey !== undefined) tsMap.delete(firstKey);
+            }
             netBytesRef.current += buffer.byteLength;
             netFramesRef.current++;
             if (hdr) {
               lastRenderedSeq = hdr.seq;
-              const lat = computeFrameLatencyMs(hdr.ts);
-              lastLatMsRef.current = lat;
-              onLatencyRef.current?.(lat);
               sendFrameAckRef.current(hdr.seq);
             }
           }
@@ -1032,9 +1183,6 @@ export default function RemoteScreenViewer({
             return;
           }
           lastRenderedSeq = header.seq;
-          const lat = computeFrameLatencyMs(header.ts);
-          lastLatMsRef.current = lat;
-          onLatencyRef.current?.(lat);
         }
 
         if (result.kind === 'full') {
@@ -1079,12 +1227,24 @@ export default function RemoteScreenViewer({
       enqueueOrDecode(buffer);
     };
 
-    // ── Fragmentação JUMBO (NATS .frame.frag 12B e WebRTC "FRAG" 20B) ──
+    // ── Fragmentação JUMBO (NATS .frame.frag DFR2 20B / legado 12B e WebRTC "FRAG" 20B) ──
     let fragSeq = 0;
     let fragTotalLen = 0;
     let fragCount = 0;
     let fragBuffer: Uint8Array | null = null;
+    let fragStaleTimer: ReturnType<typeof setTimeout> | null = null;
     const fragReceivedSet = new Set<number>();
+
+    const clearFragBuffer = () => {
+      if (fragStaleTimer) {
+        clearTimeout(fragStaleTimer);
+        fragStaleTimer = null;
+      }
+      fragBuffer = null;
+      fragTotalLen = 0;
+      fragCount = 0;
+      fragReceivedSet.clear();
+    };
 
     const assembleFragment = (
       seq: number,
@@ -1098,11 +1258,14 @@ export default function RemoteScreenViewer({
         return;
       }
       if (seq !== fragSeq || totalLen !== fragTotalLen || fragCnt !== fragCount || !fragBuffer) {
+        clearFragBuffer();
         fragSeq = seq;
         fragTotalLen = totalLen;
         fragCount = fragCnt;
         fragBuffer = new Uint8Array(totalLen);
-        fragReceivedSet.clear();
+        fragStaleTimer = setTimeout(() => {
+          clearFragBuffer();
+        }, FRAG_STALE_TIMEOUT_MS);
       }
       if (fragReceivedSet.has(fragIdx)) return;
 
@@ -1114,21 +1277,17 @@ export default function RemoteScreenViewer({
 
       if (fragReceivedSet.size >= fragCnt) {
         const assembled = fragBuffer.buffer.slice(0, totalLen) as ArrayBuffer;
-        fragBuffer = null;
-        fragReceivedSet.clear();
+        clearFragBuffer();
         processScreenFrame(assembled);
       }
     };
 
     const processScreenFrameFrag = (frag: ArrayBuffer) => {
-      if (isPausedRef.current || frag.byteLength < 12) return;
-      const view = new DataView(frag);
-      const totalLen = view.getUint32(0, false);
-      const offset = view.getUint32(4, false);
-      const fragIdx = view.getUint16(8, false);
-      const fragCnt = view.getUint16(10, false);
-      const part = new Uint8Array(frag, 12);
-      assembleFragment(0, totalLen, offset, fragIdx, fragCnt, part);
+      if (isPausedRef.current) return;
+      const parsed = parseNatsFragHeader(frag);
+      if (!parsed) return;
+      const part = new Uint8Array(frag, parsed.payloadOffset);
+      assembleFragment(parsed.frameSeq, parsed.totalLen, parsed.offset, parsed.fragIdx, parsed.fragCnt, part);
     };
 
     const processWebRtcMediaMessage = (buf: ArrayBuffer) => {
@@ -1152,6 +1311,25 @@ export default function RemoteScreenViewer({
     const processEventMessage = (payloadText: string) => {
       try {
         const data = JSON.parse(payloadText);
+        if (data?.type === 'rtt-pong') {
+          handleRttPong(data.ts);
+          return;
+        }
+        if ((data?.eventType === 'rtt-pong' || data?.eventType === 'rtt_pong') && data?.data) {
+          handleRttPong(data.data.ts);
+          return;
+        }
+        if (data?.eventType === 'video_suspended') {
+          // Agente suspendeu o vídeo (ex.: watchdog de egresso): alterna
+          // imediatamente para 'suspended'/'canvas' para não descartar frames
+          // WebP/JPEG de fallback enquanto espera o watchdog local.
+          stallSuspendedRef.current = true;
+          rtpStalledRef.current = true;
+          videoReadySentRef.current = false;
+          applyVideoPath('suspended', 'agente suspendeu vídeo (video_suspended)');
+          requestKeyframeNow();
+          return;
+        }
         if (data?.eventType === 'metrics' && data?.data) {
           const m = data.data as AgentMetrics;
           setAgentMetrics(m);
@@ -1484,6 +1662,14 @@ export default function RemoteScreenViewer({
                 playoutDelayHintMs: webrtcRef.current.playoutDelayMaxMs ?? 0,
                 onVideoTrack: (stream) => {
                   if (cancelled) return;
+                  const videoTrack = stream.getVideoTracks()[0];
+                  if (videoTrack && 'contentHint' in videoTrack) {
+                    try {
+                      (videoTrack as MediaStreamTrack & { contentHint: string }).contentHint = 'detail';
+                    } catch {
+                      // best-effort
+                    }
+                  }
                   const videoEl = videoRef.current;
                   if (videoEl) {
                     // Track presente: o <video> já pode ser exibido. O canvas
@@ -1492,8 +1678,12 @@ export default function RemoteScreenViewer({
                     // o <video> só aparecia quando totalVideoFrames crescia.
                     rtpTrackPresentRef.current = true;
                     setRtpTrackPresent(true);
-                    // Track novo ainda não tem prova: rearma o video-ready.
+                    // Track novo ainda não tem prova: rearma o video-ready e
+                    // garante que nenhum timer/rVFC anterior vaze em renegociação.
                     videoReadySentRef.current = false;
+                    lastStatsPacketsReceivedRef.current = null;
+                    lastStatsFramesDecodedRef.current = null;
+                    stopVideoFrameCounter();
                     startVideoFrameCounter();
                     let lastDecodedFrames = 0;
                     const activateIfReady = (fromTimeUpdate: boolean) => {
@@ -1524,14 +1714,21 @@ export default function RemoteScreenViewer({
                       });
                       applyVideoPath(decision.path, decision.reason);
                       if (decision.path === 'video') {
+                        applyFitScale();
                         markVideoReady(
                           { totalDecodedFrames },
                           'primeiro quadro do track',
                         );
                       }
                     };
-                    videoEl.onloadeddata = () => activateIfReady(false);
-                    videoEl.onresize = () => activateIfReady(false);
+                    videoEl.onloadeddata = () => {
+                      applyFitScale();
+                      activateIfReady(false);
+                    };
+                    videoEl.onresize = () => {
+                      applyFitScale();
+                      activateIfReady(false);
+                    };
                     videoEl.ontimeupdate = () => activateIfReady(true);
                     videoEl.srcObject = stream;
                     // NÃO engolir o erro: play() bloqueado (autoplay/política do
@@ -1552,6 +1749,15 @@ export default function RemoteScreenViewer({
                   if (label === 'media') {
                     reconnectAttemptsRef.current = 0;
                     processWebRtcMediaMessage(buf);
+                  } else if (label === 'control') {
+                    try {
+                      const msg = JSON.parse(SHARED_TEXT_DECODER.decode(buf));
+                      if (msg?.type === 'rtt-pong') {
+                        handleRttPong(msg.ts);
+                      }
+                    } catch {
+                      // ignora mensagens de controle não-JSON
+                    }
                   }
                 },
                 onStateChange: (state) => {
@@ -1679,10 +1885,7 @@ export default function RemoteScreenViewer({
       hasBaseFrame = false;
       lastMissingBaseKeyframeAt = 0;
       fragSeq = 0;
-      fragTotalLen = 0;
-      fragCount = 0;
-      fragBuffer = null;
-      fragReceivedSet.clear();
+      clearFragBuffer();
       setConnectionState('connecting');
 
       // FIX 2026-09-17 (viewer 1006): navegadores NAO seguem redirects HTTP no
@@ -1792,16 +1995,13 @@ export default function RemoteScreenViewer({
       ? videoRef.current.getVideoPlaybackQuality().totalVideoFrames
       : 0;
     let hudTickBusy = false;
+    let hudTickCount = 0;
     const hudTick = async () => {
       if (cancelled) return;
       if (isPausedRef.current || !activeRef.current) {
         // Aba oculta/inativa: o browser estrangula rAF e decoders — não mede.
         frameCountRef.current = 0;
-        // Zera também o contador POR JANELA do vídeo: qualquer frame que tenha
-        // sido contado antes de pausar não pode virar um pico no próximo tick.
         videoFrameCountRef.current = 0;
-        // Reancora a base do Δ: sem isso, ao voltar para a aba o primeiro tick
-        // veria o acumulado do período oculto como delta de 1 s (pico de FPS).
         const pausedVideo = videoRef.current;
         if (pausedVideo && typeof pausedVideo.getVideoPlaybackQuality === 'function') {
           lastRtpTotalFrames = pausedVideo.getVideoPlaybackQuality().totalVideoFrames;
@@ -1811,16 +2011,59 @@ export default function RemoteScreenViewer({
         return;
       }
 
+      hudTickCount += 1;
+      const hasTrack = rtpTrackPresentRef.current;
+
+      // ── Estatísticas WebRTC RTP (1 Hz) ──
+      // Coletadas ANTES de resolveVideoFpsDelta e do watchdog para termos
+      // ΔframesDecoded, ΔpacketsReceived e roundTripMs reais nesta mesma janela.
+      let decodedFromStats: number | null = null;
+      let statsFramesDecodedDelta = 0;
+      let packetsReceivedDelta: number | null = null;
+      if (hasTrack) {
+        try {
+          const stats = await webRtcPeerRef.current?.getVideoStats();
+          if (cancelled) return;
+          if (typeof stats?.framesDecoded === 'number') {
+            decodedFromStats = stats.framesDecoded;
+            if (lastStatsFramesDecodedRef.current !== null && stats.framesDecoded >= lastStatsFramesDecodedRef.current) {
+              statsFramesDecodedDelta = stats.framesDecoded - lastStatsFramesDecodedRef.current;
+            }
+            lastStatsFramesDecodedRef.current = stats.framesDecoded;
+          }
+          if (typeof stats?.packetsReceived === 'number') {
+            if (lastStatsPacketsReceivedRef.current !== null && stats.packetsReceived >= lastStatsPacketsReceivedRef.current) {
+              packetsReceivedDelta = stats.packetsReceived - lastStatsPacketsReceivedRef.current;
+            } else {
+              packetsReceivedDelta = 0;
+            }
+            lastStatsPacketsReceivedRef.current = stats.packetsReceived;
+          }
+          if (typeof stats?.roundTripMs === 'number' && Number.isFinite(stats.roundTripMs)) {
+            lastLatMsRef.current = stats.roundTripMs;
+            measuredRttMsRef.current = stats.roundTripMs;
+            hasMeasuredRttRef.current = true;
+            onLatencyRef.current?.(stats.roundTripMs);
+          }
+        } catch {
+          decodedFromStats = null;
+        }
+      } else {
+        lastStatsPacketsReceivedRef.current = null;
+        lastStatsFramesDecodedRef.current = null;
+        // Em modo NATS (sem track RTP), mede RTT real via ping/pong a cada 2s
+        // no canal de controle em vez de subtrair relógios de parede.
+        if (hudTickCount % 2 === 1) {
+          sendRttPing();
+        }
+      }
+
       // ── Amostra 1: frames decodificados (caminho RTP) ──
       const videoEl = videoRef.current;
       const quality = videoEl && typeof videoEl.getVideoPlaybackQuality === 'function'
         ? videoEl.getVideoPlaybackQuality()
         : null;
       const totalDecodedFrames = quality ? quality.totalVideoFrames : rtpFallbackFramesRef.current;
-      // Frames de vídeo apresentados NA JANELA (contados pelo rVFC/intervalo).
-      // Fonte primária: não depende de baseline e não é afetada por callbacks
-      // do elemento (era o que zerava o FPS em modo vídeo). A regra vive em
-      // resolveVideoFpsDelta (pura, testada) — ver regressão do 0 FPS.
       const videoWindowFrames = videoFrameCountRef.current;
       videoFrameCountRef.current = 0;
       const usesRvfc = !!videoEl && typeof (videoEl as VideoFrameCallbackVideo).requestVideoFrameCallback === 'function';
@@ -1829,6 +2072,7 @@ export default function RemoteScreenViewer({
         windowFrames: videoWindowFrames,
         totalDecodedFrames,
         lastTotalFrames: lastRtpTotalFrames,
+        statsFramesDecodedDelta,
       });
       const rtpDelta = fpsDelta.delta;
       const decodedFramesGrew = rtpDelta > 0;
@@ -1838,29 +2082,27 @@ export default function RemoteScreenViewer({
       const canvasDelta = frameCountRef.current;
       frameCountRef.current = 0;
 
-      const hasTrack = rtpTrackPresentRef.current;
       if (hasTrack && rtpDelta > 0) netFramesRef.current += rtpDelta;
 
-      // ── Watchdog: framesDecoded (getVideoStats) parado = track inutilizável ──
+      // ── Watchdog: só conta stall com evidência de pacotes/amostras sem decode ──
       if (hasTrack && !stallSuspendedRef.current) {
-        let decodedFromStats: number | null = null;
-        try {
-          const stats = await webRtcPeerRef.current?.getVideoStats();
-          if (typeof stats?.framesDecoded === 'number') decodedFromStats = stats.framesDecoded;
-        } catch {
-          decodedFromStats = null;
-        }
-        if (cancelled) return;
         if (decodedFromStats !== null) {
           rtpStatsSeenRef.current = true;
         } else if (!rtpStatsSeenRef.current && rtpFallbackFramesRef.current > 0) {
-          // Sem framesDecoded na estatística (browser limitado): usa o contador
-          // de frames apresentados, que é monotônico como o do RTP.
           decodedFromStats = rtpFallbackFramesRef.current;
         }
-        // Prova positiva de recebimento para o agente (uma vez por track).
         markVideoReady({ totalDecodedFrames, statsFramesDecoded: decodedFromStats }, 'getVideoStats/totalVideoFrames');
-        const action = rtpWatchdogRef.current?.sample(decodedFromStats, Date.now()) ?? 'none';
+        const agentMetricsSnapshot = agentMetricsRef.current;
+        const agentRtpSamples =
+          typeof agentMetricsSnapshot?.rtpSamples === 'number'
+            ? agentMetricsSnapshot.rtpSamples
+            : typeof agentMetricsSnapshot?.rtpPackets === 'number'
+              ? agentMetricsSnapshot.rtpPackets
+              : null;
+        const action = rtpWatchdogRef.current?.sample(decodedFromStats, Date.now(), {
+          packetsReceivedDelta,
+          agentRtpSamples,
+        }) ?? 'none';
         if (action !== 'none') rtpStalledRef.current = true;
         if (action === 'keyframe') {
           console.warn('[RemoteScreenViewer] RTP sem frames decodificados por ~2s; pedindo keyframe');
@@ -1868,7 +2110,6 @@ export default function RemoteScreenViewer({
         } else if (action === 'suspend') {
           console.warn('[RemoteScreenViewer] RTP sem frames decodificados por ~4s; enviando video-suspend');
           stallSuspendedRef.current = true;
-          // Nova prova (video-ready) será exigida se o vídeo voltar.
           videoReadySentRef.current = false;
           sendControlAction('video-suspend');
         }
@@ -1877,17 +2118,16 @@ export default function RemoteScreenViewer({
         rtpStalledRef.current = false;
       }
 
-      // Frames voltaram a crescer: o track se recuperou (ou o agente ignorou o
-      // video-suspend). Limpa o estado para o watchdog poder armar de novo.
       if (decodedFramesGrew) {
-        // Voltou a chegar quadro: o stall acabou (mesmo antes de suspender).
         rtpStalledRef.current = false;
       }
       if (decodedFramesGrew && stallSuspendedRef.current) {
         stallSuspendedRef.current = false;
         rtpWatchdogRef.current?.reset();
         videoReadySentRef.current = false;
-        console.log('[RemoteScreenViewer] frames RTP voltaram a crescer; retomando o vídeo');
+        videoResumeSentForTransitionRef.current = true;
+        sendControlAction('video-resume');
+        console.log('[RemoteScreenViewer] frames RTP voltaram a crescer; enviando video-resume e retomando vídeo');
         markVideoReady({ totalDecodedFrames }, 'frames voltaram a crescer');
       }
 
@@ -1903,19 +2143,29 @@ export default function RemoteScreenViewer({
       userWantsVideoRef.current = false;
       applyVideoPath(decision.path, decision.reason);
 
-      // ── FPS do caminho ATIVO (nunca 0 com frames decodificados) ──
+      // Tela legitimamente estática: já decodificou quadros e 0 pacotes novos.
+      const isStaticIdle =
+        hasTrack &&
+        !rtpStalledRef.current &&
+        totalDecodedFrames > 0 &&
+        rtpDelta === 0 &&
+        (packetsReceivedDelta === null || packetsReceivedDelta === 0);
+
+      // ── FPS do caminho ATIVO ──
       const fpsResult = resolveActiveFps({
         path: videoPathRef.current,
         rtpDelta,
         canvasDelta,
         totalDecodedFrames,
         lastFps: lastNonZeroFpsRef.current,
-        // Stall confirmado (o watchdog já pediu keyframe há ≥2 s): não segurar
-        // o último FPS — seria mostrar frames que não estão chegando.
         rtpStalled: rtpStalledRef.current,
+        isStaticIdle,
       });
       if (fpsResult.fps > 0) lastNonZeroFpsRef.current = fpsResult.fps;
+      const isIdleNow = fpsResult.source === 'idle';
+      setFpsIdle((current) => (current === isIdleNow ? current : isIdleNow));
       setFps((current) => (current === fpsResult.fps ? current : fpsResult.fps));
+      setHasMeasuredRtt((current) => (current === hasMeasuredRttRef.current ? current : hasMeasuredRttRef.current));
       setRtt((current) => (current === lastLatMsRef.current ? current : lastLatMsRef.current));
     };
     const hudTimer = setInterval(() => {
@@ -1930,6 +2180,14 @@ export default function RemoteScreenViewer({
       cancelled = true;
       clearInterval(hudTimer);
       stopVideoFrameCounter();
+      clearFragBuffer();
+      hvidDecodeTimeMapRef.current.clear();
+      lastStatsPacketsReceivedRef.current = null;
+      lastStatsFramesDecodedRef.current = null;
+      measuredRttMsRef.current = null;
+      hasMeasuredRttRef.current = false;
+      natsLastFrameArrivalRef.current = null;
+      natsJitterMaxMsRef.current = 0;
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -2003,16 +2261,15 @@ export default function RemoteScreenViewer({
     canvas.focus();
 
     const getFrameCoords = (clientX: number, clientY: number): { x: number; y: number } | null => {
-      if (!canvas) return null;
-      // Viewer sempre em canvas: mesmo o quadro do <video> RTP é copiado para o
-      // canvas (paintVideoFrameToCanvas), então a geometria/letterbox é SEMPRE
-      // a do canvas (canvas.width/height e o rect do canvas).
-      const rect = canvas.getBoundingClientRect();
-      // canvas CSS size
+      const videoEl = videoRef.current;
+      const useVideo = directVideoActiveRef.current && videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0;
+      const targetEl = useVideo ? videoEl : canvas;
+      if (!targetEl) return null;
+      const rect = targetEl.getBoundingClientRect();
       const cssW = rect.width;
       const cssH = rect.height;
-      const bmpW = canvas.width;
-      const bmpH = canvas.height;
+      const bmpW = useVideo ? videoEl.videoWidth : canvas.width;
+      const bmpH = useVideo ? videoEl.videoHeight : canvas.height;
       if (cssW <= 0 || cssH <= 0 || bmpW <= 0 || bmpH <= 0) return null;
 
       const ratio = Math.min(cssW / bmpW, cssH / bmpH);
@@ -2045,8 +2302,9 @@ export default function RemoteScreenViewer({
       // fora do canvas, e o scroll/botões parariam de funcionar no remoto.
       if (opts?.requireCoords && hasCoords && !frameCoords) return;
 
-      const frameW = canvas?.width ?? 1920;
-      const frameH = canvas?.height ?? 1080;
+      const activeVideo = directVideoActiveRef.current ? videoRef.current : null;
+      const frameW = (activeVideo && activeVideo.videoWidth > 0 ? activeVideo.videoWidth : canvas?.width) ?? 1920;
+      const frameH = (activeVideo && activeVideo.videoHeight > 0 ? activeVideo.videoHeight : canvas?.height) ?? 1080;
 
       const payload = JSON.stringify({
         type,
@@ -2069,12 +2327,15 @@ export default function RemoteScreenViewer({
       wsRef.current.send(`PUB ${natsSubject}.input ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
     };
 
+    const hasControlTransport = () =>
+      webRtcPeerRef.current?.isChannelOpen('control') === true ||
+      wsRef.current?.readyState === WebSocket.OPEN;
+
     // Teclas especiais (Ctrl+Alt+Del, Win+L, Alt+Tab...): valida o id contra a
-    // allow-list do agent e publica o evento "keycombo" no .input. Combinações
-    // digitadas no viewer NÃO servem para estes casos — o SO local as captura
-    // antes do navegador (ver specialKeys.ts).
+    // allow-list do agent e publica o evento "keycombo" no DataChannel 'control'
+    // ou no NATS .input.
     sendSpecialKeyRef.current = (combo: string) => {
-      if (wsRef.current?.readyState !== WebSocket.OPEN || !natsSubject) {
+      if (!hasControlTransport() || !natsSubject) {
         toast.error('Sessão de tela não está conectada.');
         return;
       }
@@ -2132,7 +2393,7 @@ export default function RemoteScreenViewer({
 
     const onMouseDown = (e: MouseEvent) => {
       if (annotatingRef.current) return;
-      canvas.focus();
+      (directVideoActiveRef.current ? videoRef.current : canvas)?.focus();
       sendInput('mousedown', { button: e.button, x: e.clientX, y: e.clientY }, { requireCoords: true });
     };
     // mouseup é registrado no DOCUMENT (não no canvas) e enviado SEM coordenadas:
@@ -2260,12 +2521,10 @@ export default function RemoteScreenViewer({
     document.addEventListener('keyup', onKeyUp);
 
     // ── netstats (2s): evidência de congestão para o Auto do agent ──
-    // recvKbps/recvFrames continuam para telemetria, mas NÃO são a política.
-    // v2 envia perda/jitter/RTT reais do RTP e a fila local chegada→decode.
-    // Sem evidência suficiente a janela não é enviada: o agent mantém a
-    // qualidade em vez de interpretar silêncio como zero perda.
+    // Funciona tanto em WebRTC (DataChannel 'control' mesmo se WS NATS oscilar)
+    // quanto em NATS puro (com RTT real via rtt-ping/rtt-pong e jitter de chegada).
     const netstatsTimer = setInterval(() => {
-      if (wsRef.current?.readyState !== WebSocket.OPEN || !natsSubject) return;
+      if (!hasControlTransport() || !natsSubject) return;
       const bytes = netBytesRef.current;
       const frames = netFramesRef.current;
       netBytesRef.current = 0;
@@ -2275,16 +2534,28 @@ export default function RemoteScreenViewer({
       const queueSamples = netDecodeSamplesRef.current;
       netDecodeMaxMsRef.current = 0;
       netDecodeSamplesRef.current = 0;
+      const natsJitterMs = Math.round(natsJitterMaxMsRef.current);
+      natsJitterMaxMsRef.current = 0;
       const base = { recvKbps, recvFrames: frames };
       const hasRtpTrack = rtpTrackPresentRef.current && typeof webRtcPeerRef.current?.getVideoStats === 'function';
       if (!hasRtpTrack) {
-        if (queueSamples > 0) {
-          sendInput('netstats', { ...base, feedbackVersion: 2, lossPct: 0, jitterMs: 0, frameAgeMs: queueAge, rttMs: 0, samples: queueSamples });
+        const measuredRtt = measuredRttMsRef.current ?? 0;
+        const sampleCount = queueSamples > 0 ? queueSamples : (hasMeasuredRttRef.current ? 1 : 0);
+        if (sampleCount > 0) {
+          sendInput('netstats', {
+            ...base,
+            feedbackVersion: 2,
+            lossPct: 0,
+            jitterMs: natsJitterMs,
+            frameAgeMs: Math.round(queueAge),
+            rttMs: measuredRtt,
+            samples: sampleCount,
+          });
         }
         return;
       }
       void webRtcPeerRef.current?.getVideoStats().then((stats) => {
-        if (wsRef.current?.readyState !== WebSocket.OPEN || !natsSubject) return;
+        if (!hasControlTransport() || !natsSubject) return;
         const { sample, baseline } = buildWebRtcCongestionSample(stats, netStatsBaselineRef.current);
         netStatsBaselineRef.current = baseline;
         if (!sample) return; // primeira amostra ou contadores sem avanço
@@ -2312,7 +2583,7 @@ export default function RemoteScreenViewer({
       document.removeEventListener('keyup', onKeyUp);
       if (moveThrottle) clearTimeout(moveThrottle);
       clearInterval(netstatsTimer);
-      hvidDecodeQueueRef.current.length = 0;
+      hvidDecodeTimeMapRef.current.clear();
       sendSpecialKeyRef.current = () => {};
       sendInputLockRef.current = () => {};
       sendAnnotationRef.current = () => false;
@@ -2371,10 +2642,18 @@ export default function RemoteScreenViewer({
       resizeObs = new ResizeObserver(() => {
         infoOverlayRectRef.current = null;
         if (container.clientWidth > 0 && container.clientHeight > 0 && !firstResize) {
+          // Suprime pedido de keyframe ao redimensionar o container quando o
+          // caminho RTP H.264/AV1 já está ativo (o <video> escala no browser).
+          if (videoPathRef.current === 'video') {
+            firstResize = false;
+            return;
+          }
           if (resizeKeyframeTimer) clearTimeout(resizeKeyframeTimer);
           resizeKeyframeTimer = setTimeout(() => {
             resizeKeyframeTimer = null;
-            requestKeyframe();
+            if (videoPathRef.current !== 'video') {
+              requestKeyframe();
+            }
           }, 150);
         }
         firstResize = false;
@@ -2399,32 +2678,61 @@ export default function RemoteScreenViewer({
     ws.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(payload).length}\r\n${payload}\r\n`);
   }, [active, natsSubject]);
 
-  // Fit scale: recalcula as dimensões CSS do canvas quando o container redimensiona
-  // (ex.: resize da janela do navegador, toggle de painéis laterais). O cálculo
-  // principal ocorre em renderFrame a cada novo frame; este observer cobre os
-  // casos em que o container muda de tamanho sem que um novo frame chegue.
-  useEffect(() => {
-    if (scale !== 'fit') return;
-    const container = containerRef.current;
+  // Ao alternar directVideoActive (<video> ↔ <canvas>):
+  // 1. Se saiu de directVideoActive (true → false), copia imediatamente o quadro
+  //    atual do <video> para o <canvas> (evita canvas preto/obsoleto em modo
+  //    apresentação, cursor remoto ou video_suspended).
+  // 2. Se o elemento anterior tinha foco de teclado, transfere o foco para o
+  //    elemento recém-visível para não derrubar a captura de teclado.
+  useLayoutEffect(() => {
+    const prev = prevDirectVideoActiveRef.current;
+    prevDirectVideoActiveRef.current = directVideoActive;
+    if (prev === directVideoActive) return;
+
+    const videoEl = videoRef.current;
     const canvas = canvasRef.current;
+
+    if (prev && !directVideoActive && videoEl && canvas && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+      const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+      if (ctx) {
+        if (canvas.width !== videoEl.videoWidth || canvas.height !== videoEl.videoHeight) {
+          canvas.width = videoEl.videoWidth;
+          canvas.height = videoEl.videoHeight;
+        }
+        try {
+          ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+        } catch {
+          // best-effort snapshot
+        }
+        applyFitScale();
+      }
+    }
+
+    const prevEl = prev ? videoEl : canvas;
+    const nextEl = directVideoActive ? videoEl : canvas;
+    if (prevEl && nextEl && document.activeElement === prevEl) {
+      nextEl.focus();
+    }
+  }, [directVideoActive, applyFitScale]);
+
+  // Dimensionamento HiDPI: aplica escala tanto em 'fit' quanto em '100%'
+  // (compensando window.devicePixelRatio para 1:1 nítido sem blur bilinear).
+  useEffect(() => {
+    const container = containerRef.current;
     if (!container) return;
 
     const recalc = () => applyFitScale();
 
-    const observer = new ResizeObserver(recalc);
-    observer.observe(container);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recalc) : null;
+    observer?.observe(container);
+    window.addEventListener('resize', recalc);
     recalc();
 
     return () => {
-      observer.disconnect();
-      // Ao sair do modo fit, limpa os estilos inline para que o CSS (1:1)
-      // reassuma o controle das dimensões do canvas.
-      if (canvas) {
-        canvas.style.width = '';
-        canvas.style.height = '';
-      }
+      observer?.disconnect();
+      window.removeEventListener('resize', recalc);
     };
-  }, [scale, applyFitScale]);
+  }, [scale, directVideoActive, applyFitScale]);
 
   // Toggle fullscreen — o pai (RemoteSession) controla o fullscreen: delega a
   // alternância para ele, que chama fullscreenApi no container correto e
@@ -2460,7 +2768,9 @@ export default function RemoteScreenViewer({
     rtpStalledRef.current = false;
     rtpWatchdogRef.current?.reset();
     userWantsVideoRef.current = true;
+    videoResumeSentForTransitionRef.current = true;
     if (!sendControlActionRef.current('video-resume')) {
+      videoResumeSentForTransitionRef.current = false;
       toast.error('Sessão de tela não está conectada.');
     }
   }, []);
@@ -2625,14 +2935,20 @@ export default function RemoteScreenViewer({
     sendAnnotationRef.current(buildUndoAnnotationCommand(id));
   }, [syncAnnotationHistory]);
 
-  // Salva a captura atual (canvas do viewer, já com o que está sendo exibido —
-  // inclusive as anotações, que o overlay do agente desenha na tela remota e
-  // portanto entram no quadro capturado).
+  // Salva a captura atual (suporta exibição direta de <video> RTP ou <canvas>).
   const handleSaveScreenshot = useCallback(() => {
-    const c = canvasRef.current;
-    if (!c || typeof c.toBlob !== 'function') return;
+    let sourceCanvas = canvasRef.current;
+    const videoEl = videoRef.current;
+    if (directVideoActiveRef.current && videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+      const offscreen = document.createElement('canvas');
+      offscreen.width = videoEl.videoWidth;
+      offscreen.height = videoEl.videoHeight;
+      offscreen.getContext('2d')?.drawImage(videoEl, 0, 0, offscreen.width, offscreen.height);
+      sourceCanvas = offscreen;
+    }
+    if (!sourceCanvas || typeof sourceCanvas.toBlob !== 'function') return;
     try {
-      c.toBlob((blob) => {
+      sourceCanvas.toBlob((blob) => {
         if (!blob) return;
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -2835,22 +3151,20 @@ export default function RemoteScreenViewer({
           autoPlay
           muted
           playsInline
-          aria-hidden="true"
-          tabIndex={-1}
-          // VIEWER SEMPRE EM CANVAS: o <video> é só o decodificador nativo do
-          // track RTP, posicionado ATRÁS do canvas (que é opaco). Fica fora do
-          // fluxo (absolute) para não disputar espaço/escala com o canvas.
-          className={`pointer-events-none absolute left-0 top-0 h-full w-full object-contain ${rtpTrackPresent ? 'block' : 'hidden'} ${scale === 'fit' ? 'max-w-full max-h-full' : ''}`}
+          aria-hidden={!directVideoActive}
+          tabIndex={directVideoActive ? 0 : -1}
+          // Exibição direta no caminho RTP ativo (sem re-blit 2D na main thread);
+          // em fallback/anotação/cursor remoto, fica atrás do canvas como decoder.
+          className={
+            directVideoActive
+              ? `block object-contain cursor-default ${scale === 'fit' ? 'max-w-full max-h-full' : ''}`
+              : `pointer-events-none absolute left-0 top-0 h-full w-full object-contain ${rtpTrackPresent ? 'block' : 'hidden'} ${scale === 'fit' ? 'max-w-full max-h-full' : ''}`
+          }
         />
-        {/* O canvas vem DEPOIS do video no DOM: com o track RTP presente e ainda
-            sem quadro decodificado ele fica POR CIMA do video (que já está
-            visível por baixo) — nunca mais uma tela congelada sem explicação. */}
         <canvas
           ref={canvasRef}
-          // SEMPRE visível: única camada de exibição do viewer (vídeo, HVID e
-          // WebP são todos desenhados aqui, com uma única escala/letterbox).
-          className={`block ${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
-          tabIndex={0}
+          className={`${directVideoActive ? 'hidden' : 'block'} ${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
+          tabIndex={directVideoActive ? -1 : 0}
         />
         <AnnotationCanvas
           active={annotating}
@@ -2890,32 +3204,41 @@ export default function RemoteScreenViewer({
         />
       )}
 
-      {/* Info overlay — telemetria compacta em 1 linha (FPS, RTT e, com
-           agentMetrics, resolução/qualidade). Ao passar o mouse sobre a
-           região, o estado infoHovered (detectado via coordenadas do
-           mousemove já capturado pelo componente) deixa o card quase
-           transparente, para não obstruir a visualização da tela remota.
-           O card NÃO expande no hover (era o que cobria a tela remota). A
-           linha compacta mantém FPS, RTT, resolução e qualidade; os detalhes
-           extras do agent seguem nos titles dos indicadores — como o overlay é
-           pointer-events-none, o tooltip nativo não abre, mas os dados ficam
-           disponíveis caso o card ganhe interação no futuro.
-           pointer-events-none preservado: o overlay nunca bloqueia cliques. */}
+      {/* Info overlay — telemetria compacta em 1 linha.
+           pointer-events-none na barra inteira; somente o botão (i) e seu
+           popover diagnóstico têm pointer-events-auto para inspeção sob demanda. */}
       <div
         ref={infoOverlayRef}
-        className={`absolute top-2 right-2 flex flex-col gap-1 text-xs bg-surface/70 rounded px-2 py-1.5 backdrop-blur-sm pointer-events-none transition-all duration-300 ${infoHovered ? '!opacity-[0.12] !bg-transparent !backdrop-blur-none' : ''}`}
+        className={`absolute top-2 right-2 flex flex-col items-end gap-1 text-xs bg-surface/75 rounded px-2 py-1.5 backdrop-blur-sm pointer-events-none transition-all duration-300 ${infoHovered && !diagnosticsOpen ? '!opacity-[0.12] !bg-transparent !backdrop-blur-none' : ''}`}
       >
-        <div className="flex max-w-[420px] flex-wrap items-center gap-x-3 gap-y-0.5">
-          <span className="text-success font-medium">{fps} FPS</span>
-          {/* O QUE está na tela: codec nativo (e se é HW), ou pipeline de
-              frames, e qual captura. Sem este rótulo o operador só via
-              "0 FPS" e não sabia distinguir decode por hardware de software. */}
+        <div className="flex max-w-[460px] flex-wrap items-center gap-x-3 gap-y-0.5">
+          {fpsIdle ? (
+            <span className="text-muted-foreground font-medium" title="Tela remota estática (sem alterações)">
+              Idle
+            </span>
+          ) : (
+            <span
+              className={`font-medium ${
+                fps >= 15
+                  ? 'text-success'
+                  : fps >= 5
+                    ? 'text-warning'
+                    : fps > 0
+                      ? 'text-danger'
+                      : 'text-muted-foreground'
+              }`}
+            >
+              {fps} FPS
+            </span>
+          )}
           {pipelineLabel && (
             <span className="text-muted-foreground" title={pipelineTitle ?? undefined}>
               {pipelineLabel}
             </span>
           )}
-          <span className="text-muted-foreground">{rtt}ms</span>
+          <span className="text-muted-foreground" title={hasMeasuredRtt ? 'Latência RTT medida' : 'Aguardando medição de RTT'}>
+            {hasMeasuredRtt ? `${rtt}ms` : '—'}
+          </span>
           {connectionState === 'connecting' && <span className="text-warning animate-pulse">conectando…</span>}
           {connectionState === 'error' && <span className="text-danger">desconectado</span>}
           {isPaused && <span className="text-warning">⏸</span>}
@@ -2929,23 +3252,98 @@ export default function RemoteScreenViewer({
           )}
           {agentMetrics && (
             <>
-              {/* Sem emoji aqui: o ícone ao lado da resolução confundia com
-                  indicador de qualidade. Rótulos explícitos e curtos. Os
-                  detalhes do agent vão nos titles, para o card continuar
-                  compacto e não precisar expandir no hover. */}
               <span
                 title={buildAgentFpsTitle(agentMetrics)}
                 className="text-muted-foreground"
               >
                 Res. {agentMetrics.resolution}
               </span>
-              <span
-                title={agentVideoQualityActive
-                  ? `Vídeo ${(agentMetrics.videoCodec ?? '').toUpperCase()} ${agentMetrics.videoHW ? 'hardware' : 'software'} · alvo ${agentMetrics.videoBitrateTargetKbps ?? '?'} kbps · aplicado ${agentMetrics.videoBitrateAppliedKbps ?? 0} kbps · limitador ${agentMetrics.videoRateLimiter ?? '?'} · encode ${agentMetrics.avgEncodeMs?.toFixed(1)}ms · frames (5s) ${agentMetrics.framesSent5s} enviados / ${agentMetrics.framesSkipped5s} pulados${agentMetrics.videoRateError ? ` · erro ${agentMetrics.videoRateError}` : ''}${agentRtpTitle ? ` · ${agentRtpTitle}` : ''}`
-                  : `Qualidade de imagem ${agentMetrics.imageQuality}% (fallback JPEG/WebP) · compressão ${agentMetrics.compressionRatio?.toFixed(1)}:1 · encode ${agentMetrics.avgEncodeMs?.toFixed(1)}ms · frames (5s) ${agentMetrics.framesSent5s} enviados / ${agentMetrics.framesSkipped5s} pulados${agentRtpTitle ? ` · ${agentRtpTitle}` : ''}`}
-              >
+              <span className="font-medium text-foreground" data-testid="metrics-quality-badge">
                 {buildAgentQualityBadge(agentMetrics)}
               </span>
+              <div ref={diagnosticsRef} className="relative pointer-events-auto">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDiagnosticsOpen((open) => !open);
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  aria-label="Detalhes técnicos da transmissão"
+                  aria-expanded={diagnosticsOpen}
+                  aria-haspopup="dialog"
+                  title="Detalhes técnicos (bitrate, limitador, encode, RTP)"
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-border/80 bg-surface/80 text-[10px] font-semibold text-muted-foreground hover:border-border-strong hover:text-foreground"
+                >
+                  i
+                </button>
+                {diagnosticsOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Diagnóstico técnico da transmissão"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    className="pointer-events-auto absolute right-0 top-full z-30 mt-1.5 w-72 space-y-1.5 rounded-lg border border-border bg-surface p-2.5 text-[11px] text-foreground shadow-xl"
+                  >
+                    <div className="flex items-center justify-between border-b border-border/60 pb-1">
+                      <span className="font-semibold">Diagnóstico da transmissão</span>
+                      <button
+                        type="button"
+                        onClick={() => setDiagnosticsOpen(false)}
+                        aria-label="Fechar diagnóstico"
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    {pipelineTitle && (
+                      <div className="text-muted-foreground break-words">{pipelineTitle}</div>
+                    )}
+                    <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                      <span className="text-muted-foreground">Qualidade atual</span>
+                      <span className="text-right font-medium">{buildAgentQualityBadge(agentMetrics)}</span>
+                      {agentVideoQualityActive && (
+                        <>
+                          <span className="text-muted-foreground">Bitrate alvo</span>
+                          <span className="text-right font-mono">{agentMetrics.videoBitrateTargetKbps ?? '—'} kbps</span>
+                          <span className="text-muted-foreground">Bitrate aplicado</span>
+                          <span className="text-right font-mono">{agentMetrics.videoBitrateAppliedKbps ?? 0} kbps</span>
+                          <span className="text-muted-foreground">Limitador</span>
+                          <span className="text-right">{agentMetrics.videoRateLimiter ?? '—'}</span>
+                        </>
+                      )}
+                      {!agentVideoQualityActive && (
+                        <>
+                          <span className="text-muted-foreground">Compressão</span>
+                          <span className="text-right font-mono">{agentMetrics.compressionRatio?.toFixed(1) ?? '—'}:1</span>
+                        </>
+                      )}
+                      <span className="text-muted-foreground">Encode médio</span>
+                      <span className="text-right font-mono">{agentMetrics.avgEncodeMs?.toFixed(1) ?? '—'} ms</span>
+                      <span className="text-muted-foreground">Frames (5s)</span>
+                      <span className="text-right font-mono">
+                        {agentMetrics.framesSent5s} env / {agentMetrics.framesSkipped5s} pul
+                      </span>
+                      {typeof agentMetrics.videoSkips === 'number' && (
+                        <>
+                          <span className="text-muted-foreground">Video skips</span>
+                          <span className="text-right font-mono">{agentMetrics.videoSkips}</span>
+                        </>
+                      )}
+                      {typeof agentMetrics.videoIdr === 'number' && (
+                        <>
+                          <span className="text-muted-foreground">Keyframes IDR</span>
+                          <span className="text-right font-mono">{agentMetrics.videoIdr}</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="border-t border-border/60 pt-1 text-[10px] text-muted-foreground break-words">
+                      {buildAgentFpsTitle(agentMetrics)}
+                      {agentRtpTitle ? ` · ${agentRtpTitle}` : ''}
+                      {agentMetrics.videoRateError ? ` · erro: ${agentMetrics.videoRateError}` : ''}
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
         </div>
@@ -2963,9 +3361,13 @@ export default function RemoteScreenViewer({
             className="mt-1 inline-flex items-center gap-1 bg-slate-700 hover:bg-slate-600 text-white rounded px-3 py-1.5 text-xs font-medium"
             onClick={() => {
               setSessionEnded(null);
-              handleReconnect();
+              if (onReconnectRef.current) {
+                onReconnectRef.current();
+              } else {
+                handleReconnect();
+              }
             }}
-            title="Reiniciar a sessão remota"
+            title="Iniciar uma nova sessão remota"
           >
             <Icon name="refresh" className="h-3.5 w-3.5" aria-hidden />
             Reconectar

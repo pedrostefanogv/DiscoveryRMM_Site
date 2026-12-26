@@ -24,17 +24,25 @@ export const RTP_STALL_SUSPEND_MS = 4000;
 
 export type RtpWatchdogAction = 'none' | 'keyframe' | 'suspend';
 
+export interface RtpWatchdogSampleContext {
+  /** Δ de packetsReceived (de getVideoStats) nesta janela. */
+  packetsReceivedDelta?: number | null;
+  /** Total de rtpSamples/rtpPackets enviados pelo agente (de agentMetrics). */
+  agentRtpSamples?: number | null;
+}
+
 /**
  * Watchdog de stall do caminho RTP (WebRTC).
  *
  * Amostrado a cada 1 s com `framesDecoded` de getVideoStats():
- *  - 2 s sem crescimento  → 'keyframe' (uma vez por episódio de stall);
- *  - 4 s sem crescimento  → 'suspend' (uma vez por episódio de stall);
+ *  - Só conta stall quando há evidência de mídia enviada sem decodificação:
+ *    (ΔpacketsReceived > 0 && ΔframesDecoded === 0) OU
+ *    (framesDecoded === 0 && agentMetrics.rtpSamples > 0).
+ *  - Tela parada legítima (framesDecoded > 0 && ΔpacketsReceived === 0) NÃO é
+ *    stall (idle): reancora o relógio e nunca pede keyframe nem video-suspend.
+ *  - 2 s de stall real → 'keyframe' (uma vez por episódio de stall);
+ *  - 4 s de stall real → 'suspend' (uma vez por episódio de stall);
  *  - frames voltaram a crescer → estado limpo (pode armar de novo).
- *
- * Nunca repete em loop: cada ação é emitida no máximo uma vez até que haja
- * crescimento. `framesDecoded === null` (peer sem estatística) NÃO conta como
- * stall — ausência de dados não é prova de congelamento.
  */
 export class RtpStallWatchdog {
   private lastFrames: number | null = null;
@@ -54,7 +62,11 @@ export class RtpStallWatchdog {
     return this.suspendRequested;
   }
 
-  sample(framesDecoded: number | null, nowMs: number = Date.now()): RtpWatchdogAction {
+  sample(
+    framesDecoded: number | null,
+    nowMs: number = Date.now(),
+    ctx?: RtpWatchdogSampleContext,
+  ): RtpWatchdogAction {
     if (framesDecoded === null || !Number.isFinite(framesDecoded)) return 'none';
 
     const grew = this.lastFrames === null || framesDecoded > this.lastFrames;
@@ -64,6 +76,24 @@ export class RtpStallWatchdog {
       this.lastGrowthMs = nowMs;
       this.keyframeRequested = false;
       this.suspendRequested = false;
+      return 'none';
+    }
+
+    // ΔframesDecoded === 0: verifica se há evidência real de stall (pacotes
+    // chegando sem decodificar ou agente enviando amostras sem 1º quadro).
+    const packetsDelta = ctx?.packetsReceivedDelta;
+    const packetsArriving = typeof packetsDelta === 'number' && Number.isFinite(packetsDelta) && packetsDelta > 0;
+    const agentSamples = ctx?.agentRtpSamples;
+    const agentSentWithoutDecode =
+      framesDecoded === 0 &&
+      typeof agentSamples === 'number' &&
+      Number.isFinite(agentSamples) &&
+      agentSamples > 0;
+
+    if (!packetsArriving && !agentSentWithoutDecode) {
+      // Tela estática (idle legítimo) ou sem evidência de pacotes chegando:
+      // reancora o timestamp para que tempo ocioso não vire stall futuro.
+      this.lastGrowthMs = nowMs;
       return 'none';
     }
 
@@ -138,60 +168,87 @@ export function resolveVideoPath(input: VideoPathInput): VideoPathDecision {
 }
 
 /**
- * VIEWER SEMPRE EM CANVAS (2026-12-18): o <video> NÃO é mais camada de exibição.
- * Ele existe apenas como decodificador nativo do track RTP, absoluto e ATRÁS do
- * canvas (que é opaco e cobre tudo). Exibir os dois lado a lado no inline-flex
- * quebrava o layout (overflow-hidden clipando o vídeo em tamanho natural).
- * Mantida a função para compatibilidade da API de política.
+ * Exibição direta do `<video>` no caminho RTP ativo (sem re-blit 2D na main thread).
+ * Quando o caminho é 'video' e há track RTP, o `<video>` é a camada principal;
+ * em 'canvas' ou 'suspended', o `<canvas>` assume (fallback WebP/JPEG/WebCodecs).
  */
-export function isVideoLayerVisible(_path: VideoPath, _hasTrack: boolean): boolean {
-  return false;
+export function isVideoLayerVisible(path: VideoPath, hasTrack: boolean): boolean {
+  return hasTrack && path === 'video';
 }
 
-/** O canvas é SEMPRE a única camada visível do viewer. */
-export function isCanvasLayerVisible(_path: VideoPath): boolean {
-  return true;
+/** O canvas é visível quando o vídeo RTP direto não está ativo. */
+export function isCanvasLayerVisible(path: VideoPath): boolean {
+  return path !== 'video';
+}
+
+export interface DisplayDimensions {
+  width: number;
+  height: number;
+}
+
+/**
+ * Calcula dimensões CSS (px) para renderização HiDPI limpa em modo 'fit' ou '100%'.
+ *  - 'fit': cabe dentro do container sem arredondamento que ultrapasse 1px em um eixo.
+ *  - '100%': compensa `devicePixelRatio` para mapeamento 1:1 em pixels físicos.
+ */
+export function computeDisplayDimensions(
+  srcWidth: number,
+  srcHeight: number,
+  containerWidth: number,
+  containerHeight: number,
+  scale: 'fit' | '100%',
+  devicePixelRatio: number = 1,
+): DisplayDimensions | null {
+  if (srcWidth <= 0 || srcHeight <= 0) return null;
+  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+
+  if (scale === '100%') {
+    return {
+      width: Math.max(1, Math.round((srcWidth / dpr) * 100) / 100),
+      height: Math.max(1, Math.round((srcHeight / dpr) * 100) / 100),
+    };
+  }
+
+  if (containerWidth <= 0 || containerHeight <= 0) return null;
+  const ratio = Math.min(containerWidth / srcWidth, containerHeight / srcHeight);
+  // Alinha à grade de pixels físicos sem exceder o container (evita clamp em 1 eixo).
+  const rawW = Math.floor(srcWidth * ratio * dpr) / dpr;
+  const rawH = Math.floor(srcHeight * ratio * dpr) / dpr;
+  return {
+    width: Math.max(1, Math.min(containerWidth, rawW)),
+    height: Math.max(1, Math.min(containerHeight, rawH)),
+  };
 }
 
 export interface ActiveFpsInput {
   path: VideoPath;
-  /** Δ de getVideoPlaybackQuality().totalVideoFrames na última janela de 1 s. */
+  /** Δ de frames de vídeo na última janela de 1 s. */
   rtpDelta: number;
   /** Frames de canvas/HVID pintados na última janela de 1 s. */
   canvasDelta: number;
   totalDecodedFrames: number;
-  /** Último FPS não-zero exibido (para não piscar 0 com frames decodificados). */
+  /** Último FPS não-zero exibido (para não piscar 0 em micro-intervalos). */
   lastFps: number;
-  /**
-   * O watchdog de stall já confirmou que o RTP parou (≥2 s sem crescimento).
-   * Com stall confirmado NÃO seguramos mais o último FPS: exibir um número
-   * de frames que não chegam é mentir para o operador.
-   */
+  /** O watchdog de stall já confirmou que o RTP parou (≥2 s sem decodificar com pacotes chegando). */
   rtpStalled?: boolean;
+  /** Tela legitimamente estática (framesDecoded > 0 && ΔpacketsReceived === 0). */
+  isStaticIdle?: boolean;
 }
 
 export interface ActiveFpsResult {
   fps: number;
-  source: 'rtp' | 'canvas' | 'held';
+  source: 'rtp' | 'canvas' | 'held' | 'idle';
 }
 
-/**
- * FPS do caminho ATIVO, medido na janela de 1 s.
- *
- * - 'video': Δ de totalVideoFrames. Se a amostra der 0 mas já houver frames
- *   decodificados (totalVideoFrames > 0), mantém o último valor não-zero — o
- *   HUD nunca imprime 0 FPS com frames decodificados (o stall real é tratado
- *   pelo watchdog, que troca o caminho em ~4 s).
- * - 'canvas'/'suspended': contador de frames de canvas/HVID; se ele zerar mas o
- *   RTP estiver decodificando, usa o Δ do RTP (nunca 0 FPS com frames vivos).
- */
 export function resolveActiveFps(input: ActiveFpsInput): ActiveFpsResult {
   const { path, rtpDelta, canvasDelta, totalDecodedFrames, lastFps } = input;
   const rtpStalled = input.rtpStalled === true;
+  const isStaticIdle = input.isStaticIdle === true;
   if (path === 'video') {
     if (rtpDelta > 0) return { fps: rtpDelta, source: 'rtp' };
-    // Segura o último valor só enquanto o stall NÃO foi confirmado (evita
-    // piscar 0 em intervalos curtos sem novo quadro).
+    if (!rtpStalled && isStaticIdle && totalDecodedFrames > 0) {
+      return { fps: 0, source: 'idle' };
+    }
     if (!rtpStalled && totalDecodedFrames > 0 && lastFps > 0) {
       return { fps: lastFps, source: 'held' };
     }
@@ -211,34 +268,33 @@ export interface VideoFpsDeltaInput {
   totalDecodedFrames: number;
   /** Base anterior do Δ acumulado. */
   lastTotalFrames: number;
+  /** Δ de stats.framesDecoded (getVideoStats) na janela de 1 s, quando disponível. */
+  statsFramesDecodedDelta?: number;
 }
 
 export interface VideoFpsDeltaResult {
   /** Quadros de vídeo no último segundo (Δ do HUD). */
   delta: number;
-  /** Nova base acumulada a guardar para o próximo tile. */
+  /** Nova base acumulada a guardar para o próximo tick. */
   nextLastTotalFrames: number;
 }
 
 /**
  * Calcula o Δ de quadros de vídeo da janela de 1 s do HUD.
- *
- * REGRESSÃO (bug do "0 FPS em modo vídeo", 2026-12-18): o Δ era sempre
- * `totalVideoFrames − lastTotalFrames`, e o `ontimeupdate` (~4×/s) reescrevia
- * `lastTotalFrames`. O tick de 1 Hz media então só os quadros desde o último
- * timeupdate → quase sempre 0 com o vídeo fluindo.
- * Com rVFC, o Δ vem do contador POR JANELA e é imune a quem mexe na base
- * acumulada. Sem rVFC (Safari), cai no Δ acumulado.
+ * Com rVFC ativo, combina `Math.max(windowFrames, ΔtotalVideoFrames, ΔframesDecoded)`
+ * para resistir a estrangulamento de rVFC quando o compositor pausa callbacks.
  */
 export function resolveVideoFpsDelta(input: VideoFpsDeltaInput): VideoFpsDeltaResult {
+  const totalDelta = Math.max(0, input.totalDecodedFrames - input.lastTotalFrames);
+  const statsDelta = Math.max(0, input.statsFramesDecodedDelta ?? 0);
   if (input.usesRvfc) {
     return {
-      delta: Math.max(0, input.windowFrames),
+      delta: Math.max(0, input.windowFrames, totalDelta, statsDelta),
       nextLastTotalFrames: input.totalDecodedFrames,
     };
   }
   return {
-    delta: Math.max(0, input.totalDecodedFrames - input.lastTotalFrames),
+    delta: Math.max(totalDelta, statsDelta),
     nextLastTotalFrames: input.totalDecodedFrames,
   };
 }
@@ -364,7 +420,7 @@ export function buildPipelineLabel(m: PipelineInfoLike): string | null {
   return null;
 }
 
-/** Selo curto de qualidade: vídeo mostra taxa; só o fallback mostra percentual. */
+/** Selo curto de qualidade: exibe exclusivamente o percentual de qualidade atual. */
 export interface AgentQualityBadgeLike {
   videoCodec?: string;
   videoHW?: boolean;
@@ -375,11 +431,11 @@ export interface AgentQualityBadgeLike {
 }
 
 export function buildAgentQualityBadge(m: AgentQualityBadgeLike): string {
-  if (hasActiveAgentVideoQuality(m)) {
-    const kbps = typeof m.videoBitrateTargetKbps === 'number' ? m.videoBitrateTargetKbps : 0;
-    return `${(m.videoCodec ?? '').toUpperCase()} ${m.videoHW ? 'HW' : 'SW'} · ${kbps} kbps`;
-  }
-  return `Qual. ${m.imageQuality}%`;
+  const raw = typeof m.imageQuality === 'number' && Number.isFinite(m.imageQuality)
+    ? Math.round(m.imageQuality)
+    : 0;
+  const q = Math.max(0, Math.min(100, raw));
+  return `Qual. ${q}%`;
 }
 
 export function hasActiveAgentVideoQuality(m: AgentQualityBadgeLike): boolean {

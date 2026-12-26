@@ -26,6 +26,12 @@ export const SUPPORT_CALL_HUD_STORAGE_KEY = 'discovery.supportCall.hudPosition';
 /** Margem mínima entre o HUD e a borda do contêiner. */
 export const SUPPORT_CALL_HUD_MARGIN = 12;
 
+/**
+ * Deslocamento vertical padrão no canto superior direito para não colidir com
+ * o card de métricas da tela remota (`top-2 right-2`, ~36px de altura).
+ */
+export const SUPPORT_CALL_HUD_TOP_OFFSET = 52;
+
 function safeMargin(margin: number): number {
   return Number.isFinite(margin) && margin >= 0 ? margin : SUPPORT_CALL_HUD_MARGIN;
 }
@@ -69,9 +75,9 @@ export function clampHudPosition(
 }
 
 /**
- * Posição inicial: canto superior direito, com margem. O canto superior é
- * menos disputado que a parte inferior no Windows remoto (menu Iniciar e barra
- * de tarefas). Em contêiner ainda não medido, ancora na margem esquerda/topo.
+ * Posição inicial: canto superior direito, abaixo do card de métricas da tela
+ * remota (para não sobrepor o overlay em `top-2 right-2`) e livre da barra de
+ * tarefas remota. Em contêiner pequeno ou ainda não medido, respeita os limites.
  */
 export function defaultHudPosition(
   bounds: HudBounds,
@@ -83,9 +89,12 @@ export function defaultHudPosition(
   if (containerW <= 0 || containerH <= 0) return { x: edge, y: edge };
 
   const hudW = finiteSize(bounds.hudWidth);
+  const hudH = finiteSize(bounds.hudHeight);
+  const maxY = Math.max(edge, containerH - hudH - edge);
+  const preferredY = Math.max(edge, SUPPORT_CALL_HUD_TOP_OFFSET);
   return {
     x: Math.max(edge, containerW - hudW - edge),
-    y: edge,
+    y: Math.min(maxY, preferredY),
   };
 }
 

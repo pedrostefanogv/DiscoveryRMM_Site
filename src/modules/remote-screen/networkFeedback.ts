@@ -6,6 +6,8 @@ export interface WebRtcStatsBaseline {
   packetsLost: number;
   framesDecoded: number;
   framesDropped: number;
+  jitterBufferDelay?: number;
+  jitterBufferEmittedCount?: number;
 }
 
 export interface WebRtcCongestionSample {
@@ -40,6 +42,12 @@ export function buildWebRtcCongestionSample(
     packetsLost: counter(stats.packetsLost),
     framesDecoded: counter(stats.framesDecoded),
     framesDropped: counter(stats.framesDropped),
+    jitterBufferDelay: typeof stats.jitterBufferDelay === 'number' && Number.isFinite(stats.jitterBufferDelay) && stats.jitterBufferDelay >= 0
+      ? stats.jitterBufferDelay
+      : undefined,
+    jitterBufferEmittedCount: typeof stats.jitterBufferEmittedCount === 'number' && Number.isFinite(stats.jitterBufferEmittedCount) && stats.jitterBufferEmittedCount >= 0
+      ? stats.jitterBufferEmittedCount
+      : undefined,
   };
   if (!previous) return { sample: null, baseline };
 
@@ -52,6 +60,26 @@ export function buildWebRtcCongestionSample(
   const samples = packetSamples > 0 ? packetSamples : frameSamples;
   if (samples <= 0) return { sample: null, baseline };
 
+  // Calcula jitterBufferDelayMs por delta da janela do chamador (evita
+  // interferência entre hudTick 1Hz e netstatsTimer 2s).
+  let frameAgeMs: number;
+  if (
+    baseline.jitterBufferDelay !== undefined &&
+    baseline.jitterBufferEmittedCount !== undefined &&
+    previous.jitterBufferDelay !== undefined &&
+    previous.jitterBufferEmittedCount !== undefined &&
+    baseline.jitterBufferEmittedCount > previous.jitterBufferEmittedCount &&
+    baseline.jitterBufferDelay >= previous.jitterBufferDelay
+  ) {
+    const dDelay = baseline.jitterBufferDelay - previous.jitterBufferDelay;
+    const dEmitted = baseline.jitterBufferEmittedCount - previous.jitterBufferEmittedCount;
+    frameAgeMs = Math.max(0, Math.round((dDelay / dEmitted) * 1000));
+  } else {
+    frameAgeMs = typeof stats.jitterBufferDelayMs === 'number' && Number.isFinite(stats.jitterBufferDelayMs)
+      ? Math.max(0, stats.jitterBufferDelayMs)
+      : 0;
+  }
+
   const lossPct = packetSamples > 0
     ? (lost * 100) / packetSamples
     : frameSamples > 0 ? (dropped * 100) / frameSamples : 0;
@@ -60,7 +88,7 @@ export function buildWebRtcCongestionSample(
     sample: {
       lossPct: Math.max(0, Math.min(100, lossPct)),
       jitterMs: typeof stats.jitterMs === 'number' && Number.isFinite(stats.jitterMs) ? Math.max(0, stats.jitterMs) : 0,
-      frameAgeMs: typeof stats.jitterBufferDelayMs === 'number' && Number.isFinite(stats.jitterBufferDelayMs) ? Math.max(0, stats.jitterBufferDelayMs) : 0,
+      frameAgeMs,
       rttMs: typeof stats.roundTripMs === 'number' && Number.isFinite(stats.roundTripMs) ? Math.max(0, stats.roundTripMs) : 0,
       samples,
     },

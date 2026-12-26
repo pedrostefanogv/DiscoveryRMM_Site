@@ -101,7 +101,7 @@ describe('SupportCallHud — posição, layout e persistência', () => {
     render(<Harness />);
     const hud = screen.getByTestId('support-call-hud');
     expect(hud.getAttribute('aria-label')).toBe('HUD da chamada de suporte');
-    expect(transformOf(hud)).toBe('translate3d(668px, 12px, 0)');
+    expect(transformOf(hud)).toBe('translate3d(668px, 52px, 0)');
     expect(hud.style.visibility).toBe('visible');
   });
 
@@ -141,11 +141,11 @@ describe('SupportCallHud — posição, layout e persistência', () => {
   it('mantém o HUD no canto padrão quando o contêiner cresce e não há preferência', () => {
     render(<Harness />);
     const hud = screen.getByTestId('support-call-hud');
-    expect(transformOf(hud)).toBe('translate3d(668px, 12px, 0)');
+    expect(transformOf(hud)).toBe('translate3d(668px, 52px, 0)');
 
     setContainerSize(800, 500);
     dispatchResize();
-    expect(transformOf(hud)).toBe('translate3d(468px, 12px, 0)');
+    expect(transformOf(hud)).toBe('translate3d(468px, 52px, 0)');
   });
 
   it('reclampa quando o HUD cresce (mini-grade), sem perder a posição desejada', () => {
@@ -284,7 +284,7 @@ describe('SupportCallHud — arraste por Pointer Capture', () => {
     fireEvent.pointerUp(handle, { pointerId: 3, clientX: 50, clientY: 50 });
     expect(readStoredHudPosition()).toBeNull();
     expect(transformOf(screen.getByTestId('support-call-hud'))).toBe(
-      'translate3d(668px, 12px, 0)',
+      'translate3d(668px, 52px, 0)',
     );
   });
 });
@@ -303,7 +303,7 @@ describe('SupportCallHud — teclado e isolamento de eventos', () => {
     expect(readStoredHudPosition()).toEqual({ x: 108, y: 132 });
 
     fireEvent.keyDown(handle, { key: 'Home' });
-    expect(transformOf(hud)).toBe('translate3d(668px, 12px, 0)');
+    expect(transformOf(hud)).toBe('translate3d(668px, 52px, 0)');
     expect(readStoredHudPosition()).toBeNull();
   });
 
@@ -313,7 +313,7 @@ describe('SupportCallHud — teclado e isolamento de eventos', () => {
     const hud = screen.getByTestId('support-call-hud');
     expect(transformOf(hud)).toBe('translate3d(250px, 150px, 0)');
     fireEvent.doubleClick(screen.getByTestId('support-call-hud-drag-handle'));
-    expect(transformOf(hud)).toBe('translate3d(668px, 12px, 0)');
+    expect(transformOf(hud)).toBe('translate3d(668px, 52px, 0)');
     expect(readStoredHudPosition()).toBeNull();
   });
 

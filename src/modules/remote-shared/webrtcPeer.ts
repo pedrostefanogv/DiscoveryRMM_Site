@@ -35,7 +35,12 @@ export interface WebRtcPeerConfig {
 export interface WebRtcVideoStats {
   codecMimeType?: string;
   decoderImplementation?: string;
+  /** Média acumulada (ms) quando disponível; para janelas independentes usar jitterBufferDelay/EmittedCount. */
   jitterBufferDelayMs?: number;
+  /** Soma cumulativa (em segundos) do tempo em jitter buffer (inbound-rtp.jitterBufferDelay). */
+  jitterBufferDelay?: number;
+  /** Contagem cumulativa de quadros emitidos pelo jitter buffer (inbound-rtp.jitterBufferEmittedCount). */
+  jitterBufferEmittedCount?: number;
   framesDecoded?: number;
   framesDropped?: number;
   bytesReceived?: number;
@@ -269,6 +274,13 @@ export class RemoteWebRtcPeer {
         } catch {
           // Propriedade opcional dependendo do browser.
         }
+        if ("contentHint" in ev.track) {
+          try {
+            (ev.track as MediaStreamTrack & { contentHint: string }).contentHint = "detail";
+          } catch {
+            // Propriedade opcional dependendo do browser.
+          }
+        }
         const stream = ev.streams?.[0] ?? new MediaStream([ev.track]);
         this.options.onVideoTrack?.(stream, ev.receiver);
       };
@@ -482,12 +494,16 @@ export class RemoteWebRtcPeer {
         }
       });
       if (!inbound) return null;
-      const emitted = typeof inbound.jitterBufferEmittedCount === "number" ? inbound.jitterBufferEmittedCount : 0;
-      const jbDelay = typeof inbound.jitterBufferDelay === "number" ? inbound.jitterBufferDelay : 0;
+      const emitted = typeof inbound.jitterBufferEmittedCount === "number" ? inbound.jitterBufferEmittedCount : undefined;
+      const jbDelay = typeof inbound.jitterBufferDelay === "number" ? inbound.jitterBufferDelay : undefined;
       return {
         codecMimeType: codecId ? codecs.get(codecId) : undefined,
         decoderImplementation: typeof inbound.decoderImplementation === "string" ? inbound.decoderImplementation : undefined,
-        jitterBufferDelayMs: emitted > 0 ? Math.round((jbDelay / emitted) * 1000) : undefined,
+        jitterBufferDelayMs: emitted !== undefined && jbDelay !== undefined && emitted > 0
+          ? Math.round((jbDelay / emitted) * 1000)
+          : undefined,
+        jitterBufferDelay: jbDelay,
+        jitterBufferEmittedCount: emitted,
         framesDecoded: typeof inbound.framesDecoded === "number" ? inbound.framesDecoded : undefined,
         framesDropped: typeof inbound.framesDropped === "number" ? inbound.framesDropped : undefined,
         bytesReceived: typeof inbound.bytesReceived === "number" ? inbound.bytesReceived : undefined,
@@ -548,6 +564,8 @@ export class RemoteWebRtcPeer {
         this.pc.onicecandidate = null;
         this.pc.onconnectionstatechange = null;
         this.pc.onicegatheringstatechange = null;
+        this.pc.ontrack = null;
+        this.pc.ondatachannel = null;
         this.pc.close();
       } catch {
         // best-effort

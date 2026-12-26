@@ -100,6 +100,14 @@ const BANDWIDTH_PRESETS_FALLBACK: BandwidthPreset[] = [
   { id: 'unlimited', label: 'Sem limite', kbps: 0 },
 ];
 
+/** Teto máximo opcional dentro do modo Auto (não desativa a adaptação 10–90%). */
+const AUTO_BANDWIDTH_CAP_OPTIONS = [
+  { kbps: 0, label: 'Sem limite' },
+  { kbps: 4000, label: 'Até 4 Mbps' },
+  { kbps: 2000, label: 'Até 2 Mbps' },
+  { kbps: 1000, label: 'Até 1 Mbps' },
+];
+
 // Sessão ativa de uma aba específica. Cada aba inicia sua própria sessão
 // sob demanda (botão "Conectar") — nada é iniciado automaticamente ao abrir.
 interface TabSession {
@@ -645,15 +653,25 @@ export default function RemoteSession() {
   const [qualityChanging, setQualityChanging] = useState(false);
 
   // ── Teto de banda (kbps) ──
-  // A banda NÃO é mais um controle independente: ela DERIVA do modo de tela.
-  //   - Tela Auto   → banda automática (o agent ajusta o teto pelo bitrate);
+  //   - Tela Auto   → banda automática (com teto máximo opcional p/ 4G/VPN);
   //   - Tela HD     → sem teto (a imagem em HD não pode ser estrangulada);
-  //   - Tela Manual → preset escolhido nos Ajustes finos, padrão Sem limite.
-  // Por isso não há seletor de banda na barra: em Auto/HD ele nem aparece.
-  const [bandwidthPresetId, setBandwidthPresetId] = useState<string>('unlimited');
+  //   - Tela Manual → preset escolhido nos Ajustes finos (padrão ManualDefaultKbps = 8000).
+  const [bandwidthPresetId, setBandwidthPresetId] = useState<string>('high');
+  const bandwidthPresetUserChosenRef = useRef(false);
+  const [autoBandwidthCapKbps, setAutoBandwidthCapKbps] = useState<number>(0);
   const [bandwidthChanging, setBandwidthChanging] = useState(false);
   // Política configurada no servidor (presets e limites). Ausente = defaults.
   const [bandwidthPolicy, setBandwidthPolicy] = useState<BandwidthPolicy | null>(null);
+  const bandwidthStateRef = useRef({
+    presetId: bandwidthPresetId,
+    autoCapKbps: autoBandwidthCapKbps,
+    policy: bandwidthPolicy,
+  });
+  bandwidthStateRef.current = {
+    presetId: bandwidthPresetId,
+    autoCapKbps: autoBandwidthCapKbps,
+    policy: bandwidthPolicy,
+  };
   // Snapshot sempre atualizado do modo/parâmetros de qualidade. Usado por
   // operações assíncronas longas (start da sessão, consentimento, troca de
   // monitor) para NÃO aplicar valores capturados no clique original.
@@ -823,12 +841,10 @@ export default function RemoteSession() {
   // (.registry.* vs .proc.*).
   const registrySession = sessions.registry;
 
-  // O popover de ajustes finos só existe com sessão de tela em modo Manual.
-  // Fecha o estado quando a sessão cai/é encerrada para não reabrir sozinho
-  // numa recriação automática.
+  // Fecha o popover de ajustes quando muda para HD (sem ajustes de banda/FPS).
   useEffect(() => {
-    if (!screenSession || qualityMode !== 'manual') setQualitySettingsOpen(false);
-  }, [screenSession, qualityMode]);
+    if (qualityMode === 'hd') setQualitySettingsOpen(false);
+  }, [qualityMode]);
 
   const CODECS: { value: NonNullable<ChangeQualityRequest['codec']>; label: string }[] = [
     { value: 'webp', label: 'WebP (fallback)' },
@@ -1030,46 +1046,46 @@ export default function RemoteSession() {
 
   /**
    * Aplica a política de TETO DE BANDA (kbps) ao agente.
-   *
-   * A banda deriva do MODO DE TELA (ver estados acima); esta função só envia
-   * o modo/preset derivado:
-   *   - 'auto'   → o agente ajusta o teto sozinho pelo bitrate recebido;
-   *   - 'hd'     → sem teto;
-   *   - 'manual' → teto fixo do preset escolhido (padrão Sem limite).
-   *
-   * Sem sessão de tela ainda: apenas guarda a escolha de preset (aplicada no
-   * próximo "Conectar" por applyBandwidthToSession).
+   * Relança erros para permitir rollback em `handleQualityModeChange`.
    */
-  const applyBandwidthMode = useCallback(async (mode: BandwidthMode, presetId?: string) => {
-    const preset = bandwidthPolicy?.manualPresets.find((p) => p.id === (presetId ?? bandwidthPresetId));
-    const ceiling = preset ? preset.kbps : (bandwidthPolicy?.manualDefaultKbps ?? 0);
+  const applyBandwidthMode = useCallback(async (mode: BandwidthMode, presetId?: string, autoCapOverride?: number) => {
+    const bw = bandwidthStateRef.current;
+    const targetPresetId = presetId ?? bw.presetId;
+    const presets = bw.policy?.manualPresets ?? BANDWIDTH_PRESETS_FALLBACK;
+    const preset = presets.find((p) => p.id === targetPresetId);
+    const ceiling = preset ? preset.kbps : (bw.policy?.manualDefaultKbps ?? 8000);
+    const effectiveAutoCap = autoCapOverride ?? bw.autoCapKbps;
 
-    if (presetId) setBandwidthPresetId(presetId);
+    if (presetId) {
+      bandwidthPresetUserChosenRef.current = true;
+      setBandwidthPresetId(presetId);
+    }
+    if (autoCapOverride !== undefined) {
+      setAutoBandwidthCapKbps(autoCapOverride);
+    }
 
     if (!screenSession) return;
 
     setBandwidthChanging(true);
     try {
-      // Mesmo retry do caminho de connect: o agent pode ainda não ter registrado
-      // a sessão quando o comando chega. Aqui o erro é reportado ao operador
-      // (ação explícita no seletor), nunca silencioso.
       await sendBandwidthWithRetry(screenSession.sessionId, {
         mode,
         ceilingKbps: mode === 'manual' ? ceiling : undefined,
+        autoMaxKbps: mode === 'auto' && effectiveAutoCap > 0 ? effectiveAutoCap : undefined,
       });
     } catch (err) {
       console.error('Falha ao alterar teto de banda:', err);
       toast.error('Não foi possível aplicar o limite de banda.');
+      throw err;
     } finally {
       setBandwidthChanging(false);
     }
-  }, [agentId, screenSession, bandwidthPolicy, bandwidthPresetId, sendBandwidthWithRetry]);
+  }, [screenSession, sendBandwidthWithRetry]);
 
   /**
-   * Modo de banda DERIVADO do modo de tela. É o único lugar que define a
-   * relação entre os dois controles:
-   *   - tela 'auto'   → banda 'auto'   (o agent ajusta — sem seletor na UI);
-   *   - tela 'hd'     → banda 'hd'     (sem teto: HD não pode ser estrangulado);
+   * Modo de banda DERIVADO do modo de tela:
+   *   - tela 'auto'   → banda 'auto'   (adaptativa, com teto máximo opcional);
+   *   - tela 'hd'     → banda 'hd'     (sem teto);
    *   - tela 'manual' → banda 'manual' (preset dos Ajustes finos).
    */
   const bandwidthModeForQuality = useCallback((mode: QualityMode): BandwidthMode => {
@@ -1080,15 +1096,20 @@ export default function RemoteSession() {
 
   /**
    * Aplica o teto de banda derivado do modo de tela a uma sessão recém-criada.
-   * Tenta 1 reaplicação porque o agent pode ainda não ter registrado a sessão
-   * quando o comando chega (mesmo padrão de applyQualityModeToSession).
+   * Lê sempre `qualityStateRef.current` e `bandwidthStateRef.current` para não
+   * sofrer com closure obsoleta durante `waitForConsent`.
    */
   const applyBandwidthToSession = useCallback(async (sessionId: string) => {
-    const mode = bandwidthModeForQuality(qualityMode);
+    const qs = qualityStateRef.current;
+    const bw = bandwidthStateRef.current;
+    const mode = bandwidthModeForQuality(qs.mode);
     const payload: ChangeBandwidthRequest = { mode };
     if (mode === 'manual') {
-      const preset = bandwidthPolicy?.manualPresets.find((p) => p.id === bandwidthPresetId);
-      payload.ceilingKbps = preset ? preset.kbps : (bandwidthPolicy?.manualDefaultKbps ?? 0);
+      const presets = bw.policy?.manualPresets ?? BANDWIDTH_PRESETS_FALLBACK;
+      const preset = presets.find((p) => p.id === bw.presetId);
+      payload.ceilingKbps = preset ? preset.kbps : (bw.policy?.manualDefaultKbps ?? 8000);
+    } else if (mode === 'auto' && bw.autoCapKbps > 0) {
+      payload.autoMaxKbps = bw.autoCapKbps;
     }
     try {
       await sendBandwidthWithRetry(sessionId, payload);
@@ -1096,7 +1117,7 @@ export default function RemoteSession() {
     } catch {
       return false;
     }
-  }, [agentId, qualityMode, bandwidthPolicy, bandwidthPresetId, bandwidthModeForQuality, sendBandwidthWithRetry]);
+  }, [bandwidthModeForQuality, sendBandwidthWithRetry]);
 
   // ── Inicia a sessão de uma aba sob demanda ──
   // `force` permite sobrepor uma sessão ativa existente do mesmo agent (o
@@ -1131,42 +1152,9 @@ export default function RemoteSession() {
     }
 
     const run = async (useForce: boolean) => {
-      // O loop de "stop das outras abas" SÓ roda para conexão EXPLÍCITA do
-      // operador (force=false). A auto-recuperação de liveness usa force=true
-      // e NÃO pode derrubar sessões vivas de outras abas (a recuperação é da
-      // SESSÃO desta aba; o force=true do backend já sobrepõe apenas a sessão
-      // em conflito no agent).
-      if (!useForce) {
-        // Com MaxConcurrentSessionsPerAgent=1, abrir uma nova aba substitui a
-        // sessão ativa de OUTRA aba: encerra a anterior explicitamente (stop no
-        // agent + limpa estado) antes de iniciar a nova — comportamento "a aba
-        // ativa substitui", sem orfãs e sem force silencioso no backend.
-        // Processos/Serviços compartilham sessão: a aba irmã não é encerrada
-        // (será sobrescrita com a nova sessão do mesmo kind abaixo).
-        const sibling = tab === 'processes' ? 'services' : tab === 'services' ? 'processes' : null;
-        const others = (Object.entries(sessions) as [Tab, TabSession | undefined][])
-          .filter(([k]) => k !== tab && k !== sibling)
-          .map(([, s]) => s)
-          .filter((s): s is TabSession => !!s);
-        // Stops em PARALELO (backlog 2026-10-27): cada stop é um POST ao
-        // servidor; em série somavam RTTs no caminho crítico de troca de aba.
-        await Promise.allSettled(
-          others.map((other) => remoteSessionsApi.stopSession(agentId, other.sessionId)),
-        );
-        if (others.length > 0) {
-          setSessions((prev) => {
-            const next = { ...prev };
-            for (const other of others) {
-              const key = (Object.entries(prev) as [Tab, TabSession | undefined][]).find(([, s]) => s?.sessionId === other.sessionId)?.[0];
-              if (key) next[key] = undefined;
-            }
-            return next;
-          });
-        }
-      }
-
-      // 'services' comparte a mesma sessão/subject de 'processes' (backend
-      // RemoteSessionKind.Processes). Enviamos o kind 'processes' no request.
+      // 'services' compartilha a mesma sessão/subject de 'processes' (backend
+      // RemoteSessionKind.Processes). Sessões de kinds distintos (ex.: Tela +
+      // Terminal + Arquivos) coexistem simultaneamente sem derrubar outras abas.
       const kind = tab === 'screen' ? 'screen' : tab === 'services' ? 'processes' : tab; // screen | terminal | files | processes | proxy
       // Aguarda a configuração efetiva do site (com timeout curto) antes de
       // decidir o transporte, evitando corrida no clique imediato em "Conectar".
@@ -1176,12 +1164,21 @@ export default function RemoteSession() {
           new Promise<void>((resolve) => setTimeout(resolve, 2500)),
         ]);
       }
-      // Sessão de tela nasce já no perfil do modo escolhido (HD = ultra/WebP;
-      // Auto/Manual preservam o perfil padrão do viewer). Lê o snapshot ATUAL:
-      // o run pode ter começado antes de o usuário trocar o modo.
+      // Sessão de tela nasce já com os parâmetros reais de qualidade e banda
+      // (sem corrida entre start auto=true e PUT /quality posterior).
       const qs = qualityStateRef.current;
+      const bw = bandwidthStateRef.current;
       const startQuality = tab === 'screen' && qs.mode === 'hd' ? 'ultra' : qs.quality;
       const startCodec = tab === 'screen' && qs.mode === 'hd' ? 'webp' : qs.codec;
+      const startBwMode = bandwidthModeForQuality(qs.mode);
+      const startPresets = bw.policy?.manualPresets ?? BANDWIDTH_PRESETS_FALLBACK;
+      const startPreset = startPresets.find((p) => p.id === bw.presetId);
+      const startBwMaxKbps =
+        startBwMode === 'manual'
+          ? (startPreset ? startPreset.kbps : (bw.policy?.manualDefaultKbps ?? 8000))
+          : startBwMode === 'auto' && bw.autoCapKbps > 0
+            ? bw.autoCapKbps
+            : 0;
       const session = await remoteSessionsApi.startSession(agentId, {
         agentId,
         kind: kind as StartRemoteSessionRequest['kind'],
@@ -1191,11 +1188,23 @@ export default function RemoteSession() {
         codec: startCodec as StartRemoteSessionRequest['codec'],
         durationMinutes: 30,
         ...(ticketId ? { ticketId } : {}),
-        // force=false (default): não mata outras sessões silenciosamente. As
-        // sessões concorrentes já foram encerradas acima com stop explícito.
-        // force=true: sobrepõe uma sessão ativa existente do mesmo agent.
         force: useForce,
-        ...(tab === 'screen' ? { monitorIndex } : {}),
+        ...(tab === 'screen'
+          ? {
+              monitorIndex,
+              auto: qs.mode === 'auto',
+              ...(qs.mode === 'hd'
+                ? { imageQuality: HD_IMAGE_QUALITY, maxFps: HD_MAX_FPS }
+                : qs.mode === 'manual'
+                  ? {
+                      ...(qs.imageQuality !== null ? { imageQuality: qs.imageQuality } : {}),
+                      maxFps: qs.maxFps,
+                    }
+                  : {}),
+              bandwidthMode: startBwMode,
+              ...(startBwMode === 'manual' || startBwMaxKbps > 0 ? { bandwidthMaxKbps: startBwMaxKbps } : {}),
+            }
+          : {}),
         // Terminal nasce do tamanho certo: usa as dims do último fit do
         // terminal (0,0 na primeira abertura → agent usa o default 120×40 e o
         // fit do viewer corrige em seguida via term.in resize).
@@ -1542,11 +1551,12 @@ export default function RemoteSession() {
 
   // ── Controles de qualidade (screen) ──
   const handleImageQualityChange = useCallback(async (newImageQ: number) => {
-    if (qualityChanging || !screenSession) return;
+    if (qualityChanging) return;
     const prevImageQ = liveImageQuality;
-    setQualityChanging(true);
     setLiveImageQuality(newImageQ);
     setQualityMode('manual');
+    if (!screenSession) return;
+    setQualityChanging(true);
     try {
       await remoteSessionsApi.changeQuality(agentId, screenSession.sessionId, {
         quality: liveQuality as ChangeQualityRequest['quality'],
@@ -1563,11 +1573,12 @@ export default function RemoteSession() {
   }, [qualityChanging, screenSession, agentId, liveQuality, liveImageQuality, liveMaxFps]);
 
   const handleFpsChange = useCallback(async (newFps: number) => {
-    if (qualityChanging || !screenSession) return;
+    if (qualityChanging) return;
     const prevFps = liveMaxFps;
-    setQualityChanging(true);
     setLiveMaxFps(newFps);
     setQualityMode('manual');
+    if (!screenSession) return;
+    setQualityChanging(true);
     try {
       await remoteSessionsApi.changeQuality(agentId, screenSession.sessionId, {
         quality: liveQuality as ChangeQualityRequest['quality'],
@@ -1583,19 +1594,22 @@ export default function RemoteSession() {
     }
   }, [qualityChanging, screenSession, agentId, liveQuality, liveImageQuality, liveMaxFps]);
 
+  // Fallback de imagem (WebP/JPEG): desacoplado de qualityMode — alterar o
+  // codec de fallback NÃO força sair do modo Auto.
   const handleCodecChange = useCallback(async (newCodec: NonNullable<ChangeQualityRequest['codec']>) => {
-    if (qualityChanging || !screenSession) return;
+    if (qualityChanging) return;
     const previousCodec = liveCodec;
-    setQualityChanging(true);
     setLiveCodec(newCodec);
-    setQualityMode('manual');
+    if (!screenSession) return;
+    const isAuto = qualityStateRef.current.mode === 'auto';
+    setQualityChanging(true);
     try {
       await remoteSessionsApi.changeQuality(agentId, screenSession.sessionId, {
         quality: liveQuality as ChangeQualityRequest['quality'],
         codec: newCodec,
-        imageQuality: liveImageQuality ?? undefined,
-        maxFps: liveMaxFps,
-        auto: false,
+        imageQuality: isAuto ? undefined : (liveImageQuality ?? undefined),
+        maxFps: isAuto ? undefined : liveMaxFps,
+        auto: isAuto,
       });
     } catch (err) {
       setLiveCodec(previousCodec);
@@ -1613,6 +1627,7 @@ export default function RemoteSession() {
   const handleQualityModeChange = useCallback(async (newMode: QualityMode) => {
     if (qualityChanging || newMode === qualityMode) return;
     const prevMode = qualityMode;
+    const prevQuality = liveQuality;
     const prevCodec = liveCodec;
     const prevImageQ = liveImageQuality;
     const prevMaxFps = liveMaxFps;
@@ -1620,7 +1635,7 @@ export default function RemoteSession() {
     // restaurá-lo ao voltar para Auto. Manual mantém o perfil corrente.
     if (newMode === 'hd') profileBeforeHdRef.current = liveQuality;
     setQualityMode(newMode);
-    if (newMode !== 'manual') setQualitySettingsOpen(false);
+    if (newMode === 'hd') setQualitySettingsOpen(false);
 
     // Sem sessão de tela ainda: a escolha é aplicada no próximo "Conectar".
     // Espelha desde já os valores do modo nos selects de ajuste fino, para que
@@ -1686,6 +1701,7 @@ export default function RemoteSession() {
       await applyBandwidthMode(bandwidthModeForQuality(newMode));
     } catch (err) {
       setQualityMode(prevMode);
+      setLiveQuality(prevQuality);
       setLiveCodec(prevCodec);
       setLiveImageQuality(prevImageQ);
       setLiveMaxFps(prevMaxFps);
@@ -1712,6 +1728,12 @@ export default function RemoteSession() {
         // visível. Prefere "Sem limite" (padrão do modo Manual); sem ele, o
         // primeiro preset da lista.
         setBandwidthPresetId((prev) => {
+          if (bandwidthPresetUserChosenRef.current && policy.manualPresets.some((p) => p.id === prev)) {
+            return prev;
+          }
+          // Inicializa Manual com ManualDefaultKbps (ex.: 8000 kbps).
+          const byDefaultKbps = policy.manualPresets.find((p) => p.kbps === policy.manualDefaultKbps);
+          if (byDefaultKbps) return byDefaultKbps.id;
           if (policy.manualPresets.some((p) => p.id === prev)) return prev;
           if (policy.manualPresets.some((p) => p.id === 'unlimited')) return 'unlimited';
           return policy.manualPresets[0]?.id ?? prev;
@@ -1723,20 +1745,30 @@ export default function RemoteSession() {
     return () => { cancelled = true; };
   }, []);
 
-  // Troca de monitor — reinicia a sessão de tela com o monitor selecionado.
+  // Troca de monitor — antes de conectar apenas guarda o índice; conectado,
+  // reinicia a sessão de tela aguardando consentimento quando exigido.
   const handleMonitorChange = useCallback(async (newMonitor: number) => {
     if (monitorChanging || !agentId) return;
-    setMonitorChanging(true);
     setMonitorIndex(newMonitor);
+    if (!screenSession) return;
+    setMonitorChanging(true);
     setAnnotating(false);
 
-    // Encerra a sessão de tela atual (se houver) antes de iniciar a nova.
-    if (screenSession) {
-      try { await remoteSessionsApi.stopSession(agentId, screenSession.sessionId); } catch { /* best-effort */ }
-    }
+    // Encerra a sessão de tela atual antes de iniciar a nova.
+    try { await remoteSessionsApi.stopSession(agentId, screenSession.sessionId); } catch { /* best-effort */ }
 
     const startNew = async (useForce: boolean) => {
       const qs = qualityStateRef.current;
+      const bw = bandwidthStateRef.current;
+      const startBwMode = bandwidthModeForQuality(qs.mode);
+      const startPresets = bw.policy?.manualPresets ?? BANDWIDTH_PRESETS_FALLBACK;
+      const startPreset = startPresets.find((p) => p.id === bw.presetId);
+      const startBwMaxKbps =
+        startBwMode === 'manual'
+          ? (startPreset ? startPreset.kbps : (bw.policy?.manualDefaultKbps ?? 8000))
+          : startBwMode === 'auto' && bw.autoCapKbps > 0
+            ? bw.autoCapKbps
+            : 0;
       const session = await remoteSessionsApi.startSession(agentId, {
         agentId,
         kind: 'screen',
@@ -1747,9 +1779,23 @@ export default function RemoteSession() {
         ...(ticketId ? { ticketId } : {}),
         force: useForce,
         monitorIndex: newMonitor,
+        auto: qs.mode === 'auto',
+        ...(qs.mode === 'hd'
+          ? { imageQuality: HD_IMAGE_QUALITY, maxFps: HD_MAX_FPS }
+          : qs.mode === 'manual'
+            ? {
+                ...(qs.imageQuality !== null ? { imageQuality: qs.imageQuality } : {}),
+                maxFps: qs.maxFps,
+              }
+            : {}),
+        bandwidthMode: startBwMode,
+        ...(startBwMode === 'manual' || startBwMaxKbps > 0 ? { bandwidthMaxKbps: startBwMaxKbps } : {}),
       });
       if (!session.natsSubject) {
         throw new Error('Sessão criada sem subject NATS.');
+      }
+      if (session.consentRequired && session.consentStatus === 'pending') {
+        await waitForConsent(session);
       }
       let jwt: string | undefined;
       let nkeySeed: string | undefined;
@@ -1817,7 +1863,7 @@ export default function RemoteSession() {
     } finally {
       setMonitorChanging(false);
     }
-  }, [monitorChanging, agentId, screenSession, transportForKind, applyQualityModeToSession, applyBandwidthToSession]);
+  }, [monitorChanging, agentId, screenSession, transportForKind, bandwidthModeForQuality, waitForConsent, applyQualityModeToSession, applyBandwidthToSession]);
 
   // Timer de expiração removido — a sessão gerencia a própria expiração e o
   // backend encerra quando necessário (viewer recebe onSessionEnded).
@@ -2169,10 +2215,9 @@ export default function RemoteSession() {
         </button>
 
         <div className="hidden flex-wrap items-center justify-end gap-2 lg:flex">
-          {/* Modo de qualidade da tela: Auto (adaptativo) / HD / Manual.
-              Só aparece DEPOIS que a sessão de tela está conectada: antes disso
-              não há stream para ajustar (o start usa o padrão Auto). */}
-          {activeTab === 'screen' && screenSession && (
+          {/* Modo de qualidade da tela e monitor: visíveis ANTES e DEPOIS de conectar
+              para que HD/Manual/Monitor sejam aplicados já no POST start. */}
+          {activeTab === 'screen' && (
             <>
               <div className="flex items-center gap-0.5">
                 <Icon name="tune" className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
@@ -2190,21 +2235,19 @@ export default function RemoteSession() {
                 </select>
               </div>
 
-
-              {/* A banda NÃO tem seletor na barra: ela deriva do modo de tela
-                  (Auto → automática · HD → sem teto · Manual → preset nos
-                  Ajustes finos, padrão Sem limite). Ver bandwidthModeForQuality. */}
-              {qualityMode === 'manual' && (
+              {(qualityMode === 'auto' || qualityMode === 'manual') && (
                 <div ref={qualitySettingsRef} className="relative">
-                  {/* Ajustes finos em popover: evita 3 selects extras na barra
-                      (que estouravam a largura em janelas de 1024px). */}
                   <button
                     type="button"
                     className="inline-flex items-center justify-center px-2 py-0.5 rounded bg-surface border border-border text-muted-foreground hover:text-foreground"
                     onClick={() => setQualitySettingsOpen((open) => !open)}
                     aria-expanded={qualitySettingsOpen}
                     aria-haspopup="dialog"
-                    title="Ajustes finos de imagem (codec, compressão, FPS e banda)"
+                    title={
+                      qualityMode === 'auto'
+                        ? 'Ajustes do modo Auto (teto máximo de banda opcional e fallback de imagem)'
+                        : 'Ajustes finos de imagem (compressão, FPS, banda e fallback)'
+                    }
                     aria-label="Ajustes finos de imagem"
                   >
                     <Icon name="settings" className="h-3.5 w-3.5" aria-hidden />
@@ -2212,83 +2255,118 @@ export default function RemoteSession() {
                   {qualitySettingsOpen && (
                     <div
                       role="dialog"
-                      aria-label="Ajustes finos de imagem (codec, compressão, FPS e banda)"
+                      aria-label={
+                        qualityMode === 'auto'
+                          ? 'Ajustes do modo Auto'
+                          : 'Ajustes finos de imagem (compressão, FPS, banda e fallback)'
+                      }
                       className="absolute right-0 top-full z-50 mt-1 w-64 space-y-2 rounded border border-border bg-surface p-2 text-xs shadow-lg"
                     >
-                      <label className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-muted-foreground">
-                          <Icon name="movie" className="h-3.5 w-3.5" aria-hidden /> Fallback de imagem
-                        </span>
-                        <select
-                          className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
-                          value={liveCodec}
-                          disabled={qualityChanging}
-                          onChange={(e) => handleCodecChange(e.target.value as NonNullable<ChangeQualityRequest['codec']>)}
-                          title="Codec do fallback quando o vídeo RTP não está ativo"
-                        >
-                          {CODECS.map((c) => (
-                            <option key={c.value} value={c.value}>{c.label}</option>
-                          ))}
-                        </select>
-                      </label>
+                      {qualityMode === 'auto' && (
+                        <label className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-muted-foreground">
+                            <Icon name="speed" className="h-3.5 w-3.5" aria-hidden /> Teto banda (Auto)
+                          </span>
+                          <select
+                            className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
+                            value={autoBandwidthCapKbps}
+                            disabled={bandwidthChanging || connectingTab === 'screen'}
+                            onChange={(e) => {
+                              const nextCap = Number(e.target.value);
+                              void applyBandwidthMode('auto', undefined, nextCap).catch(() => {});
+                            }}
+                            title="Teto máximo opcional dentro do modo Auto (não desativa a adaptação 10–90%)"
+                            aria-label="Teto máximo de banda no modo Auto"
+                          >
+                            {AUTO_BANDWIDTH_CAP_OPTIONS.map((opt) => (
+                              <option key={opt.kbps} value={opt.kbps}>{opt.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
 
-                      <label className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-muted-foreground">
-                          <Icon name="image" className="h-3.5 w-3.5" aria-hidden /> Compressão
-                        </span>
-                        <select
-                          className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
-                          value={liveImageQuality ?? ''}
-                          disabled={qualityChanging}
-                          onChange={(e) => handleImageQualityChange(Number(e.target.value))}
-                          title="Qualidade da imagem (compressão)"
-                        >
-                          {liveImageQuality === null && (
-                            <option value="" disabled>Perfil</option>
-                          )}
-                          {IMAGE_QUALITY_PRESETS.map((iq) => (
-                            <option key={iq.value} value={iq.value}>{iq.label}</option>
-                          ))}
-                        </select>
-                      </label>
+                      {qualityMode === 'manual' && (
+                        <>
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-muted-foreground">
+                              <Icon name="image" className="h-3.5 w-3.5" aria-hidden /> Compressão
+                            </span>
+                            <select
+                              className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
+                              value={liveImageQuality ?? ''}
+                              disabled={qualityChanging}
+                              onChange={(e) => { void handleImageQualityChange(Number(e.target.value)); }}
+                              title="Qualidade da imagem (compressão)"
+                            >
+                              {liveImageQuality === null && (
+                                <option value="" disabled>Perfil</option>
+                              )}
+                              {IMAGE_QUALITY_PRESETS.map((iq) => (
+                                <option key={iq.value} value={iq.value}>{iq.label}</option>
+                              ))}
+                            </select>
+                          </label>
 
-                      <label className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-muted-foreground">
-                          <Icon name="speed" className="h-3.5 w-3.5" aria-hidden /> FPS
-                        </span>
-                        <select
-                          className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
-                          value={liveMaxFps}
-                          disabled={qualityChanging}
-                          onChange={(e) => handleFpsChange(Number(e.target.value))}
-                          title="Taxa máxima de quadros por segundo"
-                        >
-                          {FPS_PRESETS.map((f) => (
-                            <option key={f.value} value={f.value}>{f.label} FPS</option>
-                          ))}
-                        </select>
-                      </label>
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-muted-foreground">
+                              <Icon name="speed" className="h-3.5 w-3.5" aria-hidden /> FPS
+                            </span>
+                            <select
+                              className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
+                              value={liveMaxFps}
+                              disabled={qualityChanging}
+                              onChange={(e) => { void handleFpsChange(Number(e.target.value)); }}
+                              title="Taxa máxima de quadros por segundo"
+                            >
+                              {FPS_PRESETS.map((f) => (
+                                <option key={f.value} value={f.value}>{f.label} FPS</option>
+                              ))}
+                            </select>
+                          </label>
 
-                      {/* Limite de banda: vive aqui porque SÓ existe no modo
-                          Manual (nos modos Auto e HD o teto é definido pelo
-                          próprio modo — automático e sem limite). Padrão:
-                          Sem limite. */}
-                      <label className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-muted-foreground">
-                          <Icon name="speed" className="h-3.5 w-3.5" aria-hidden /> Banda
-                        </span>
-                        <select
-                          className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
-                          value={bandwidthPresetId}
-                          disabled={bandwidthChanging || connectingTab === 'screen'}
-                          onChange={(e) => { void applyBandwidthMode('manual', e.target.value); }}
-                          title="Limite de banda do stream (Sem limite por padrão)"
-                        >
-                          {(bandwidthPolicy?.manualPresets ?? BANDWIDTH_PRESETS_FALLBACK).map((preset) => (
-                            <option key={preset.id} value={preset.id}>{preset.label}</option>
-                          ))}
-                        </select>
-                      </label>
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-muted-foreground">
+                              <Icon name="speed" className="h-3.5 w-3.5" aria-hidden /> Banda
+                            </span>
+                            <select
+                              className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
+                              value={bandwidthPresetId}
+                              disabled={bandwidthChanging || connectingTab === 'screen'}
+                              onChange={(e) => {
+                                void applyBandwidthMode('manual', e.target.value).catch(() => {});
+                              }}
+                              title="Limite de banda do stream no modo Manual"
+                            >
+                              {(bandwidthPolicy?.manualPresets ?? BANDWIDTH_PRESETS_FALLBACK).map((preset) => (
+                                <option key={preset.id} value={preset.id}>{preset.label}</option>
+                              ))}
+                            </select>
+                          </label>
+                        </>
+                      )}
+
+                      <div className="border-t border-border/60 pt-2">
+                        <p className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                          Avançado
+                        </p>
+                        <label className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-muted-foreground">
+                            <Icon name="movie" className="h-3.5 w-3.5" aria-hidden /> Fallback de imagem
+                          </span>
+                          <select
+                            className="w-28 bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
+                            value={liveCodec}
+                            disabled={qualityChanging}
+                            onChange={(e) => { void handleCodecChange(e.target.value as NonNullable<ChangeQualityRequest['codec']>); }}
+                            title="Codec do fallback quando o vídeo RTP não está ativo (não desativa o modo Auto)"
+                            aria-label="Fallback de imagem"
+                          >
+                            {CODECS.map((c) => (
+                              <option key={c.value} value={c.value}>{c.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2300,8 +2378,9 @@ export default function RemoteSession() {
                   className="max-w-[11rem] bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
                   value={monitorIndex}
                   disabled={monitorChanging}
-                  onChange={(e) => handleMonitorChange(Number(e.target.value))}
-                  title="Monitor capturado (0 = primário). Trocar reinicia a sessão de tela."
+                  onChange={(e) => { void handleMonitorChange(Number(e.target.value)); }}
+                  title="Monitor capturado (0 = primário). Quando conectado, trocar reinicia a sessão de tela."
+                  aria-label="Monitor capturado"
                 >
                   {monitors.length > 0 ? (
                     monitors.map((m) => (
@@ -2413,6 +2492,9 @@ export default function RemoteSession() {
                   setInputLockState(null);
                   setAnnotating(false);
                   setErrorMsg(`Sessão encerrada: ${reason}`);
+                }}
+                onReconnect={() => {
+                  void handleReconnect('screen');
                 }}
                 onInputLockStateChange={setInputLockState}
                 annotating={annotating}
@@ -3604,7 +3686,7 @@ export default function RemoteSession() {
                       className="min-h-9 w-36 rounded-lg border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-50"
                       value={bandwidthPresetId}
                       disabled={bandwidthChanging || connectingTab === 'screen'}
-                      onChange={(e) => { void applyBandwidthMode('manual', e.target.value); }}
+                      onChange={(e) => { void applyBandwidthMode('manual', e.target.value).catch(() => {}); }}
                     >
                       {(bandwidthPolicy?.manualPresets ?? BANDWIDTH_PRESETS_FALLBACK).map((preset) => (
                         <option key={preset.id} value={preset.id}>{preset.label}</option>
@@ -3761,11 +3843,21 @@ export default function RemoteSession() {
         </div>
       )}
 
-      {/* Error toast */}
+      {/* Error toast — posicionado no topo central para não cobrir Reconectar/Retomar vídeo (bottom-2 right-2) nem o card de métricas (top-2 right-2). */}
       {errorMsg && (
-        <div className="absolute bottom-4 right-4 bg-danger/80 text-white px-4 py-2 rounded text-sm max-w-sm z-50">
-          {errorMsg}
-          <button className="ml-2 text-white/70 hover:text-white" onClick={() => setErrorMsg(null)}>✕</button>
+        <div
+          role="alert"
+          className="absolute top-14 left-1/2 -translate-x-1/2 bg-danger/90 text-white px-4 py-2 rounded text-sm max-w-md shadow-lg z-50 flex items-center gap-2"
+        >
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            aria-label="Fechar aviso de erro"
+            className="text-white/70 hover:text-white shrink-0"
+            onClick={() => setErrorMsg(null)}
+          >
+            ✕
+          </button>
         </div>
       )}
       {/* HUD de chamada de suporte: mesmo rootRef que entra em fullscreen e

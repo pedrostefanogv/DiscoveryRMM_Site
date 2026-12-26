@@ -30,20 +30,50 @@ describe('buildWebRtcCongestionSample', () => {
     expect(r.sample?.samples).toBe(22);
     expect(r.sample?.lossPct).toBeCloseTo((2 / 22) * 100, 5);
   });
+
+  it('calcula frameAgeMs por delta de jitterBufferDelay/EmittedCount na janela própria (isolado de hudTick)', () => {
+    const s1 = buildWebRtcCongestionSample(
+      { packetsReceived: 500, packetsLost: 0, framesDecoded: 100, framesDropped: 0, jitterBufferDelay: 1.0, jitterBufferEmittedCount: 100, jitterBufferDelayMs: 10 },
+      null,
+    );
+    expect(s1.sample).toBeNull();
+
+    // Pico: +1.0s em +10 quadros = 100ms (média acumulada seria apenas ~18ms)
+    const s2 = buildWebRtcCongestionSample(
+      { packetsReceived: 550, packetsLost: 0, framesDecoded: 110, framesDropped: 0, jitterBufferDelay: 2.0, jitterBufferEmittedCount: 110, jitterBufferDelayMs: 18 },
+      s1.baseline,
+    );
+    expect(s2.sample?.frameAgeMs).toBe(100);
+
+    // Recuperação: +0.05s em +10 quadros = 5ms
+    const s3 = buildWebRtcCongestionSample(
+      { packetsReceived: 600, packetsLost: 0, framesDecoded: 120, framesDropped: 0, jitterBufferDelay: 2.05, jitterBufferEmittedCount: 120, jitterBufferDelayMs: 17 },
+      s2.baseline,
+    );
+    expect(s3.sample?.frameAgeMs).toBe(5);
+  });
 });
 
 describe('buildAgentQualityBadge', () => {
-  it('mostra bitrate no H.264 e não chama 10% de qualidade efetiva do vídeo', () => {
-    const badge = buildAgentQualityBadge({ videoCodec: 'h264', videoHW: true, videoBitrateTargetKbps: 622, imageQuality: 10 });
-    expect(badge).toBe('H264 HW · 622 kbps');
-    expect(badge).not.toContain('10%');
+  it('exibe exclusivamente o percentual de qualidade mesmo em vídeo H.264 HW/SW (sem codec, modo ou kbps)', () => {
+    const badgeHw = buildAgentQualityBadge({ videoCodec: 'h264', videoHW: true, videoBitrateTargetKbps: 622, imageQuality: 10 });
+    expect(badgeHw).toBe('Qual. 10%');
+    expect(badgeHw).not.toContain('H264');
+    expect(badgeHw).not.toContain('kbps');
+    expect(badgeHw).not.toContain('Auto');
+
+    const badgeSw = buildAgentQualityBadge({ videoCodec: 'h264', videoHW: false, videoBitrateTargetKbps: 2370, imageQuality: 60 });
+    expect(badgeSw).toBe('Qual. 60%');
   });
 
-  it('mantém o percentual somente no fallback JPEG/WebP', () => {
+  it('mantém o percentual no fallback JPEG/WebP e sanitiza limites', () => {
     expect(buildAgentQualityBadge({ imageQuality: 90 })).toBe('Qual. 90%');
+    expect(buildAgentQualityBadge({ imageQuality: 120 })).toBe('Qual. 100%');
+    expect(buildAgentQualityBadge({ imageQuality: -5 })).toBe('Qual. 0%');
+    expect(buildAgentQualityBadge({ imageQuality: Number.NaN })).toBe('Qual. 0%');
   });
 
-  it('não mostra bitrate H.264 quando o vídeo foi suspenso e o fallback está ativo', () => {
+  it('mantém o percentual quando o vídeo foi suspenso e o fallback está ativo', () => {
     const badge = buildAgentQualityBadge({
       videoCodec: 'h264', videoHW: true, videoBitrateTargetKbps: 9331, imageQuality: 90,
       videoDisabled: true, videoStreamPath: 'frames-suspended',
