@@ -81,15 +81,27 @@ export default function PublicTicketReviewPage() {
         const res = await fetch(`${API_BASE}/${encodeURIComponent(token)}`, {
           credentials: "include",
         });
-        if (!res.ok) throw new Error("invalid_link");
+        if (!res.ok) {
+          const errPayload = await res.json().catch(() => null) as { error?: string; message?: string } | null;
+          if (res.status === 404) {
+            throw new Error(errPayload?.error ?? "Este link de acompanhamento é inválido, expirou ou foi revogado.");
+          }
+          throw new Error(errPayload?.error ?? errPayload?.message ?? "Não foi possível carregar o chamado no momento.");
+        }
         const data = (await res.json()) as LinkMeta;
         if (!active) return;
         setMeta(data);
         if (data.unlocked) {
           await loadTimeline();
         }
-      } catch {
-        if (active) setError("Este link de acompanhamento é inválido, expirou ou foi revogado.");
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error && err.message
+              ? err.message
+              : "Este link de acompanhamento é inválido, expirou ou foi revogado.",
+          );
+        }
       } finally {
         if (active) setLoading(false);
       }
