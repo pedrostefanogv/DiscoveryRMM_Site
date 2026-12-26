@@ -164,7 +164,7 @@ export function useSessionLiveness(options: UseSessionLivenessOptions) {
         // `instanceof` acoplaria o hook ao modulo @/api, que nao pode ser
         // mockado nos testes do console.
         const status = (error as { status?: number } | null | undefined)?.status;
-        if (status === 400 || status === 403 || status === 404) {
+        if (status === 400 || status === 401 || status === 403 || status === 404 || status === 410) {
           finished = true;
           setStatusSafe("expired");
           optionsRef.current.onExpired?.("sessao-nao-encontrada");

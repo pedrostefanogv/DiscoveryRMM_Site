@@ -145,6 +145,14 @@ export function PortalHostGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!shouldProbeHost) return;
+    try {
+      if (window.sessionStorage.getItem(`discovery.portal.host:${hostname}`) === 'console') {
+        setChecking(false);
+        return;
+      }
+    } catch {
+      // ignore
+    }
     let cancelled = false;
 
     void portalAuthApi
