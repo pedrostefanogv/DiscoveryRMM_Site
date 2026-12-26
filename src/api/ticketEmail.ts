@@ -16,6 +16,7 @@ export interface TicketEmailSettingsDto {
   smartFallbackQuietMinutes: number;
   contentMode: TicketEmailContentMode;
   aiOutboundSummaryPrompt?: string | null;
+  aiSummaryIncludePrivateLink: boolean;
   aiSummaryFallbackMode: TicketEmailAiSummaryFallback;
   deliveryMode: TicketEmailDeliveryMode;
   digestQuietWindowMinutes: number;
@@ -47,6 +48,7 @@ export interface TicketEmailSettingsDto {
 
 export interface EmailInboundSettingsDto {
   enabled: boolean;
+  usePrimaryEmailCredentials: boolean;
   host?: string | null;
   port: number;
   useSsl: boolean;
@@ -58,12 +60,25 @@ export interface EmailInboundSettingsDto {
   useSubAddressing: boolean;
 }
 
+export interface PrimaryEmailSummaryDto {
+  enabled: boolean;
+  smtpHost?: string | null;
+  derivedImapHost?: string | null;
+  fromAddress?: string | null;
+  replyTo?: string | null;
+  usernameConfigured: boolean;
+  passwordConfigured: boolean;
+}
+
 export interface ServerTicketEmailConfigResponse {
   ticketEmail: TicketEmailSettingsDto;
   inbound: EmailInboundSettingsDto;
   defaultSummaryPrompt: string;
   inboundUsernameConfigured: boolean;
   inboundPasswordConfigured: boolean;
+  detectedPublicBaseUrl?: string | null;
+  detectedPublicBaseUrlSource?: string | null;
+  primaryEmailSummary?: PrimaryEmailSummaryDto | null;
 }
 
 export interface ScopedTicketEmailConfigResponse {
@@ -75,8 +90,12 @@ export interface ScopedTicketEmailConfigResponse {
   };
   overrideTicketEmail?: Partial<TicketEmailSettingsDto> | null;
   overrideInbound?: Partial<EmailInboundSettingsDto> | null;
+  defaultSummaryPrompt?: string;
   inboundUsernameConfigured: boolean;
   inboundPasswordConfigured: boolean;
+  detectedPublicBaseUrl?: string | null;
+  detectedPublicBaseUrlSource?: string | null;
+  primaryEmailSummary?: PrimaryEmailSummaryDto | null;
 }
 
 export interface EmailInboundLogItem {
@@ -150,15 +169,27 @@ export async function updateSiteTicketEmailConfig(
 }
 
 export async function testImapConnection(payload: {
-  host: string;
+  host?: string;
   port: number;
   useSsl: boolean;
   mailboxFolder: string;
   username?: string;
   password?: string;
+  clientId?: string;
+  siteId?: string;
 }): Promise<{ ok: boolean; message?: string; error?: string }> {
   return api.post<{ ok: boolean; message?: string; error?: string }>(
     `${BASE}/inbound/test`,
+    payload,
+  );
+}
+
+export async function previewOutboundAiSummary(payload: {
+  customPrompt?: string | null;
+  siteId?: string;
+}): Promise<{ ok: boolean; summary?: string; actionRequired?: boolean; error?: string }> {
+  return api.post<{ ok: boolean; summary?: string; actionRequired?: boolean; error?: string }>(
+    `${BASE}/outbound/preview-summary`,
     payload,
   );
 }

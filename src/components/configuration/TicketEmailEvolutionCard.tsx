@@ -5,12 +5,14 @@ import {
   getServerTicketEmailConfig,
   getSiteTicketEmailConfig,
   listInboundEmailLogs,
+  previewOutboundAiSummary,
   testImapConnection,
   updateClientTicketEmailConfig,
   updateServerTicketEmailConfig,
   updateSiteTicketEmailConfig,
   type EmailInboundLogItem,
   type EmailInboundSettingsDto,
+  type PrimaryEmailSummaryDto,
   type TicketEmailAiImportMode,
   type TicketEmailAiSummaryFallback,
   type TicketEmailContentMode,
@@ -45,9 +47,14 @@ export function TicketEmailEvolutionCard({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [previewingAi, setPreviewingAi] = useState(false);
+  const [aiPreview, setAiPreview] = useState<{ ok: boolean; text: string; actionRequired?: boolean } | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [defaultPrompt, setDefaultPrompt] = useState("");
+  const [detectedUrl, setDetectedUrl] = useState<string | null>(null);
+  const [detectedUrlSource, setDetectedUrlSource] = useState<string | null>(null);
+  const [primarySummary, setPrimarySummary] = useState<PrimaryEmailSummaryDto | null>(null);
   const [inboundUserConfigured, setInboundUserConfigured] = useState(false);
   const [inboundPassConfigured, setInboundPassConfigured] = useState(false);
   const [inboundUsername, setInboundUsername] = useState("");
@@ -68,6 +75,10 @@ export function TicketEmailEvolutionCard({
         const cfg = await getClientTicketEmailConfig(scopeId);
         setTicketEmail(cfg.effective.ticketEmail);
         setInbound(cfg.effective.inbound);
+        if (cfg.defaultSummaryPrompt) setDefaultPrompt(cfg.defaultSummaryPrompt);
+        setDetectedUrl(cfg.detectedPublicBaseUrl ?? null);
+        setDetectedUrlSource(cfg.detectedPublicBaseUrlSource ?? null);
+        setPrimarySummary(cfg.primaryEmailSummary ?? null);
         setInboundUserConfigured(cfg.inboundUsernameConfigured);
         setInboundPassConfigured(cfg.inboundPasswordConfigured);
         setLogs([]);
@@ -75,6 +86,10 @@ export function TicketEmailEvolutionCard({
         const cfg = await getSiteTicketEmailConfig(scopeId);
         setTicketEmail(cfg.effective.ticketEmail);
         setInbound(cfg.effective.inbound);
+        if (cfg.defaultSummaryPrompt) setDefaultPrompt(cfg.defaultSummaryPrompt);
+        setDetectedUrl(cfg.detectedPublicBaseUrl ?? null);
+        setDetectedUrlSource(cfg.detectedPublicBaseUrlSource ?? null);
+        setPrimarySummary(cfg.primaryEmailSummary ?? null);
         setInboundUserConfigured(cfg.inboundUsernameConfigured);
         setInboundPassConfigured(cfg.inboundPasswordConfigured);
         setLogs([]);
@@ -83,6 +98,9 @@ export function TicketEmailEvolutionCard({
         setTicketEmail(cfg.ticketEmail);
         setInbound(cfg.inbound);
         setDefaultPrompt(cfg.defaultSummaryPrompt);
+        setDetectedUrl(cfg.detectedPublicBaseUrl ?? null);
+        setDetectedUrlSource(cfg.detectedPublicBaseUrlSource ?? null);
+        setPrimarySummary(cfg.primaryEmailSummary ?? null);
         setInboundUserConfigured(cfg.inboundUsernameConfigured);
         setInboundPassConfigured(cfg.inboundPasswordConfigured);
         const recent = await listInboundEmailLogs(20).catch(() => []);
@@ -149,15 +167,40 @@ export function TicketEmailEvolutionCard({
         mailboxFolder: inbound.mailboxFolder,
         username: inboundUsername.trim() || undefined,
         password: inboundPassword || undefined,
+        clientId: mode === "client" ? scopeId : undefined,
+        siteId: mode === "site" ? scopeId : undefined,
       });
       setTestResult({
         ok: res.ok,
         text: res.ok ? res.message ?? "Conexão IMAP validada." : res.error ?? "Falha na conexão IMAP.",
       });
-    } catch {
-      setTestResult({ ok: false, text: "Erro ao testar conexão IMAP." });
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message : "Erro ao testar conexão IMAP.";
+      setTestResult({ ok: false, text: detail });
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function handlePreviewAiSummary() {
+    if (!ticketEmail) return;
+    setPreviewingAi(true);
+    setAiPreview(null);
+    try {
+      const res = await previewOutboundAiSummary({
+        customPrompt: ticketEmail.aiOutboundSummaryPrompt ?? undefined,
+        siteId: mode === "site" ? scopeId : undefined,
+      });
+      setAiPreview({
+        ok: res.ok,
+        text: res.ok ? res.summary ?? "" : res.error ?? "Não foi possível gerar o preview.",
+        actionRequired: res.actionRequired,
+      });
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message : "Erro ao testar prompt de resumo.";
+      setAiPreview({ ok: false, text: detail });
+    } finally {
+      setPreviewingAi(false);
     }
   }
 
@@ -339,16 +382,45 @@ export function TicketEmailEvolutionCard({
 
           {ticketEmail.contentMode === 2 && (
             <div className="space-y-2 rounded-md border border-border bg-muted/20 p-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold">Prompt do Resumo (LLM)</span>
-                <button
-                  type="button"
-                  className="text-xs text-primary hover:underline"
-                  onClick={() => setTicketEmail({ ...ticketEmail, aiOutboundSummaryPrompt: defaultPrompt })}
-                >
-                  Restaurar padrão
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={previewingAi}
+                    className="text-xs font-medium text-primary hover:underline disabled:opacity-50"
+                    onClick={() => void handlePreviewAiSummary()}
+                  >
+                    {previewingAi ? "Gerando preview..." : "Testar prompt (Preview)"}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-xs text-muted hover:text-foreground hover:underline"
+                    onClick={() => setTicketEmail({ ...ticketEmail, aiOutboundSummaryPrompt: defaultPrompt })}
+                  >
+                    Restaurar padrão
+                  </button>
+                </div>
               </div>
+              {aiPreview && (
+                <div
+                  className={`rounded-md border p-2.5 text-xs ${
+                    aiPreview.ok
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-foreground"
+                      : "border-red-500/30 bg-red-500/10 text-red-500"
+                  }`}
+                >
+                  <div className="mb-1 font-semibold">
+                    {aiPreview.ok ? "Preview do resumo (exemplo de chamado):" : "Preview indisponível:"}
+                  </div>
+                  <div className="whitespace-pre-wrap">{aiPreview.text}</div>
+                  {aiPreview.ok && aiPreview.actionRequired && (
+                    <div className="mt-1 font-medium text-amber-600 dark:text-amber-400">
+                      Sinalizado como: ação solicitada ao usuário.
+                    </div>
+                  )}
+                </div>
+              )}
               <textarea
                 rows={4}
                 maxLength={2000}
@@ -358,6 +430,16 @@ export function TicketEmailEvolutionCard({
                 onChange={(e) => setTicketEmail({ ...ticketEmail, aiOutboundSummaryPrompt: e.target.value })}
               />
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={ticketEmail.aiSummaryIncludePrivateLink}
+                    onChange={(e) =>
+                      setTicketEmail({ ...ticketEmail, aiSummaryIncludePrivateLink: e.target.checked })
+                    }
+                  />
+                  Incluir link privado/seguro do chamado junto ao resumo
+                </label>
                 <span className="text-muted">
                   {(ticketEmail.aiOutboundSummaryPrompt ?? "").length}/2000 caracteres · Notas internas nunca são enviadas à IA.
                 </span>
@@ -401,12 +483,25 @@ export function TicketEmailEvolutionCard({
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-xs text-muted">URL pública base do painel</span>
+              <span className="text-xs text-muted">URL pública base (opcional — automática se vazio)</span>
               <Input
-                placeholder="https://rmm.suaempresa.com.br"
+                placeholder={detectedUrl ?? window.location.origin}
                 value={ticketEmail.publicBaseUrl ?? ""}
                 onChange={(e) => setTicketEmail({ ...ticketEmail, publicBaseUrl: e.target.value })}
               />
+              <span className="block text-[11px] text-muted">
+                {ticketEmail.publicBaseUrl?.trim()
+                  ? "Usando URL customizada informada acima."
+                  : `Detectada automaticamente (${
+                      detectedUrlSource === "client_custom_domain"
+                        ? "domínio customizado SSO/Portal do cliente"
+                        : detectedUrlSource === "portal_wildcard"
+                          ? "subdomínio Portal do cliente"
+                          : detectedUrlSource === "portal_config"
+                            ? "URL configurada do Portal"
+                            : "origem do painel"
+                    }): ${detectedUrl ?? window.location.origin}`}
+              </span>
             </label>
             {ticketEmail.linkMode === 2 && (
               <label className="space-y-1">
@@ -477,11 +572,31 @@ export function TicketEmailEvolutionCard({
             </label>
           </div>
 
+          <div className="rounded-md border border-border bg-muted/20 p-3 space-y-2 text-xs">
+            <label className="flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={inbound.usePrimaryEmailCredentials}
+                onChange={(e) => setInbound({ ...inbound, usePrimaryEmailCredentials: e.target.checked })}
+              />
+              Usar a mesma conta de e-mail cadastrada acima (SMTP geral)
+            </label>
+            {inbound.usePrimaryEmailCredentials && (
+              <p className="text-muted">
+                {primarySummary?.fromAddress || primarySummary?.smtpHost
+                  ? `Reutilizando conta ${primarySummary.fromAddress ?? "(usuário SMTP)"} · Reply-To: ${primarySummary.replyTo ?? "padrão"} · Host IMAP sugerido: ${primarySummary.derivedImapHost ?? "informe abaixo"}`
+                  : "Reutilizará usuário, senha e Reply-To do cadastro geral de E-mail/SMTP acima assim que configurado."}
+              </p>
+            )}
+          </div>
+
           <div className="grid gap-3 md:grid-cols-3">
             <label className="space-y-1">
-              <span className="text-xs text-muted">Host IMAP</span>
+              <span className="text-xs text-muted">
+                Host IMAP {inbound.usePrimaryEmailCredentials ? "(automático se vazio)" : ""}
+              </span>
               <Input
-                placeholder="imap.seuprovedor.com.br"
+                placeholder={primarySummary?.derivedImapHost ?? "imap.seuprovedor.com.br"}
                 value={inbound.host ?? ""}
                 onChange={(e) => setInbound({ ...inbound, host: e.target.value })}
               />
@@ -495,41 +610,48 @@ export function TicketEmailEvolutionCard({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-xs text-muted">Endereço Reply-To</span>
-              <Input
-                placeholder="suporte@suaempresa.com.br"
-                value={inbound.replyToAddress ?? ""}
-                onChange={(e) => setInbound({ ...inbound, replyToAddress: e.target.value })}
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-xs text-muted">
-                Usuário IMAP {inboundUserConfigured ? "(configurado)" : ""}
-              </span>
-              <Input
-                placeholder={inboundUserConfigured ? "Manter usuário salvo" : "suporte@suaempresa.com.br"}
-                value={inboundUsername}
-                onChange={(e) => setInboundUsername(e.target.value)}
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-xs text-muted">
-                Senha IMAP {inboundPassConfigured ? "(configurada)" : ""}
-              </span>
-              <Input
-                type="password"
-                placeholder={inboundPassConfigured ? "••••••••" : "Senha ou senha de app"}
-                value={inboundPassword}
-                onChange={(e) => setInboundPassword(e.target.value)}
-              />
-            </label>
-            <label className="space-y-1">
               <span className="text-xs text-muted">Pasta monitorada</span>
               <Input
                 value={inbound.mailboxFolder}
                 onChange={(e) => setInbound({ ...inbound, mailboxFolder: e.target.value })}
               />
             </label>
+
+            {!inbound.usePrimaryEmailCredentials && (
+              <>
+                <label className="space-y-1">
+                  <span className="text-xs text-muted">Endereço Reply-To</span>
+                  <Input
+                    placeholder="suporte@suaempresa.com.br"
+                    value={inbound.replyToAddress ?? ""}
+                    onChange={(e) => setInbound({ ...inbound, replyToAddress: e.target.value })}
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs text-muted">
+                    Usuário IMAP {inboundUserConfigured ? "(configurado)" : ""}
+                  </span>
+                  <Input
+                    autoComplete="off"
+                    placeholder={inboundUserConfigured ? "Manter usuário salvo" : "suporte@suaempresa.com.br"}
+                    value={inboundUsername}
+                    onChange={(e) => setInboundUsername(e.target.value)}
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs text-muted">
+                    Senha IMAP {inboundPassConfigured ? "(configurada)" : ""}
+                  </span>
+                  <Input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={inboundPassConfigured ? "••••••••" : "Senha ou senha de app"}
+                    value={inboundPassword}
+                    onChange={(e) => setInboundPassword(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
