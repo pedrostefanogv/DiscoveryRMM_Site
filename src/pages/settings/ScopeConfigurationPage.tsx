@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { ApiError } from "@/api";
 import type { ConfigurationValue, ResolvedConfiguration } from "@/api";
 import { EmailSettingsCard } from "@/components/configuration/EmailSettingsCard";
+import { TicketEmailEvolutionCard } from "@/components/configuration/TicketEmailEvolutionCard";
 import {
   BackgroundProcessingCard,
   ConfigurationFieldEditor,
@@ -878,6 +879,15 @@ function ClientScopePanel({
               }}
             />
           </ConfigurationSectionCard>
+
+          <ConfigurationSectionCard
+            title="Chamados por E-mail, Link Seguro e Recebimento IMAP"
+            subtitle="Sobrescreva as políticas de notificação de chamados, resumo por IA, link seguro e IMAP apenas neste cliente."
+            icon={<Icon name="send" className="h-4 w-4" />}
+            iconClassName={tintedIcon.purple}
+          >
+            <TicketEmailEvolutionCard mode="client" scopeId={clientId} bare />
+          </ConfigurationSectionCard>
         </>
       )}
     </div>
@@ -1433,6 +1443,15 @@ function SiteScopePanel({
                 await localSiteQuery.refetch();
               }}
             />
+          </ConfigurationSectionCard>
+
+          <ConfigurationSectionCard
+            title="Chamados por E-mail, Link Seguro e Recebimento IMAP"
+            subtitle="Sobrescreva as políticas de notificação de chamados, resumo por IA, link seguro e IMAP apenas neste site."
+            icon={<Icon name="send" className="h-4 w-4" />}
+            iconClassName={tintedIcon.purple}
+          >
+            <TicketEmailEvolutionCard mode="site" scopeId={siteId} bare />
           </ConfigurationSectionCard>
         </>
       )}

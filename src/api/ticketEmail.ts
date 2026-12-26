@@ -1,5 +1,7 @@
 import { api } from "@/api/client";
 
+const BASE = "/api/v1/ticket-email";
+
 export type TicketEmailTriggerScope = 0 | 1 | 2 | 3; // 0=Never, 1=OnlyWithoutAgent, 2=SmartAgentFallback, 3=Always
 export type TicketEmailContentMode = 0 | 1 | 2; // 0=NotificationWithLinkOnly, 1=FullUpdateContent, 2=AiSummary
 export type TicketEmailAiSummaryFallback = 0 | 1; // 0=NotificationWithLinkOnly, 1=FullUpdateContent
@@ -64,6 +66,19 @@ export interface ServerTicketEmailConfigResponse {
   inboundPasswordConfigured: boolean;
 }
 
+export interface ScopedTicketEmailConfigResponse {
+  clientId?: string;
+  siteId?: string;
+  effective: {
+    ticketEmail: TicketEmailSettingsDto;
+    inbound: EmailInboundSettingsDto;
+  };
+  overrideTicketEmail?: Partial<TicketEmailSettingsDto> | null;
+  overrideInbound?: Partial<EmailInboundSettingsDto> | null;
+  inboundUsernameConfigured: boolean;
+  inboundPasswordConfigured: boolean;
+}
+
 export interface EmailInboundLogItem {
   id: string;
   ticketId?: string | null;
@@ -94,18 +109,44 @@ export interface TicketAccessLinkItem {
   createdAtUtc: string;
 }
 
-export async function getServerTicketEmailConfig(): Promise<ServerTicketEmailConfigResponse> {
-  return api.get<ServerTicketEmailConfigResponse>("/ticket-email/settings/server");
-}
-
-export async function updateServerTicketEmailConfig(payload: {
+export interface UpdateTicketEmailConfigPayload {
   ticketEmail: Partial<TicketEmailSettingsDto>;
   inbound: Partial<EmailInboundSettingsDto>;
   inboundUsername?: string;
   inboundPassword?: string;
   clearInboundPassword?: boolean;
-}): Promise<ServerTicketEmailConfigResponse> {
-  return api.put<ServerTicketEmailConfigResponse>("/ticket-email/settings/server", payload);
+}
+
+export async function getServerTicketEmailConfig(): Promise<ServerTicketEmailConfigResponse> {
+  return api.get<ServerTicketEmailConfigResponse>(`${BASE}/settings/server`);
+}
+
+export async function updateServerTicketEmailConfig(
+  payload: UpdateTicketEmailConfigPayload,
+): Promise<ServerTicketEmailConfigResponse> {
+  return api.put<ServerTicketEmailConfigResponse>(`${BASE}/settings/server`, payload);
+}
+
+export async function getClientTicketEmailConfig(clientId: string): Promise<ScopedTicketEmailConfigResponse> {
+  return api.get<ScopedTicketEmailConfigResponse>(`${BASE}/settings/client/${clientId}`);
+}
+
+export async function updateClientTicketEmailConfig(
+  clientId: string,
+  payload: UpdateTicketEmailConfigPayload,
+): Promise<ScopedTicketEmailConfigResponse> {
+  return api.put<ScopedTicketEmailConfigResponse>(`${BASE}/settings/client/${clientId}`, payload);
+}
+
+export async function getSiteTicketEmailConfig(siteId: string): Promise<ScopedTicketEmailConfigResponse> {
+  return api.get<ScopedTicketEmailConfigResponse>(`${BASE}/settings/site/${siteId}`);
+}
+
+export async function updateSiteTicketEmailConfig(
+  siteId: string,
+  payload: UpdateTicketEmailConfigPayload,
+): Promise<ScopedTicketEmailConfigResponse> {
+  return api.put<ScopedTicketEmailConfigResponse>(`${BASE}/settings/site/${siteId}`, payload);
 }
 
 export async function testImapConnection(payload: {
@@ -117,13 +158,13 @@ export async function testImapConnection(payload: {
   password?: string;
 }): Promise<{ ok: boolean; message?: string; error?: string }> {
   return api.post<{ ok: boolean; message?: string; error?: string }>(
-    "/ticket-email/inbound/test",
+    `${BASE}/inbound/test`,
     payload,
   );
 }
 
 export async function listInboundEmailLogs(take = 30, ticketId?: string): Promise<EmailInboundLogItem[]> {
-  const data = await api.get<{ items: EmailInboundLogItem[] }>("/ticket-email/inbound/logs", {
+  const data = await api.get<{ items: EmailInboundLogItem[] }>(`${BASE}/inbound/logs`, {
     take,
     ticketId,
   });
@@ -134,14 +175,14 @@ export async function createTicketAccessLink(
   ticketId: string,
   recipientEmail?: string,
 ): Promise<{ id: string; url: string; recipientEmail: string; requireOtp: boolean; expiresAtUtc: string }> {
-  return api.post(`/ticket-email/tickets/${ticketId}/links`, { recipientEmail });
+  return api.post(`${BASE}/tickets/${ticketId}/links`, { recipientEmail });
 }
 
 export async function listTicketAccessLinks(ticketId: string): Promise<TicketAccessLinkItem[]> {
-  const data = await api.get<{ items: TicketAccessLinkItem[] }>(`/ticket-email/tickets/${ticketId}/links`);
+  const data = await api.get<{ items: TicketAccessLinkItem[] }>(`${BASE}/tickets/${ticketId}/links`);
   return data.items ?? [];
 }
 
 export async function revokeTicketAccessLink(ticketId: string, linkId: string): Promise<void> {
-  await api.del(`/ticket-email/tickets/${ticketId}/links/${linkId}`);
+  await api.del(`${BASE}/tickets/${ticketId}/links/${linkId}`);
 }

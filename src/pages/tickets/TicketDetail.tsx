@@ -2815,6 +2815,23 @@ function CommentsPanel({
                     />
                   )}
                   <span className="text-xs text-muted">{formatDateTime(c.createdAt)}</span>
+                  {(c as unknown as { sourceChannel?: string }).sourceChannel === 'email_inbound' && (
+                    <Badge color="primary">Via E-mail</Badge>
+                  )}
+                  {(c as unknown as { sourceChannel?: string }).sourceChannel === 'magic_link' && (
+                    <Badge color="primary">Link Público</Badge>
+                  )}
+                  {(() => {
+                    const raw = (c as unknown as { aiAnalysisJson?: string | null }).aiAnalysisJson;
+                    if (!raw) return null;
+                    try {
+                      const parsed = JSON.parse(raw) as { PromptInjectionSuspected?: boolean; promptInjectionSuspected?: boolean };
+                      if (parsed.PromptInjectionSuspected || parsed.promptInjectionSuspected) {
+                        return <Badge color="warning">Alerta Prompt Injection</Badge>;
+                      }
+                    } catch { /* ignore */ }
+                    return null;
+                  })()}
                   {c.isInternal && <Badge color="warning"><Icon name="lock" className="mr-1 h-3 w-3" />Interno</Badge>}
                   {deleted && (
                     <Badge color="danger">

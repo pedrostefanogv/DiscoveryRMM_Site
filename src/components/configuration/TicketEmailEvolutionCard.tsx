@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
 import { Button, Card, CardHeader, Input } from "@/components/ui";
 import {
+  getClientTicketEmailConfig,
   getServerTicketEmailConfig,
+  getSiteTicketEmailConfig,
   listInboundEmailLogs,
   testImapConnection,
+  updateClientTicketEmailConfig,
   updateServerTicketEmailConfig,
+  updateSiteTicketEmailConfig,
   type EmailInboundLogItem,
   type EmailInboundSettingsDto,
   type TicketEmailAiImportMode,
@@ -17,6 +21,12 @@ import {
   type TicketEmailTriggerScope,
 } from "@/api/ticketEmail";
 
+export interface TicketEmailEvolutionCardProps {
+  mode?: "server" | "client" | "site";
+  scopeId?: string;
+  bare?: boolean;
+}
+
 const STATUS_LABELS: Record<string, string> = {
   imported: "Importado",
   ignored_auto_reply: "Auto-resposta ignorada",
@@ -26,8 +36,13 @@ const STATUS_LABELS: Record<string, string> = {
   failed: "Falha",
 };
 
-export function TicketEmailEvolutionCard() {
+export function TicketEmailEvolutionCard({
+  mode = "server",
+  scopeId,
+  bare = false,
+}: TicketEmailEvolutionCardProps = {}) {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -43,21 +58,39 @@ export function TicketEmailEvolutionCard() {
 
   useEffect(() => {
     void loadAll();
-  }, []);
+  }, [mode, scopeId]);
 
   async function loadAll() {
     setLoading(true);
+    setLoadError(null);
     try {
-      const cfg = await getServerTicketEmailConfig();
-      setTicketEmail(cfg.ticketEmail);
-      setInbound(cfg.inbound);
-      setDefaultPrompt(cfg.defaultSummaryPrompt);
-      setInboundUserConfigured(cfg.inboundUsernameConfigured);
-      setInboundPassConfigured(cfg.inboundPasswordConfigured);
-      const recent = await listInboundEmailLogs(20).catch(() => []);
-      setLogs(recent);
-    } catch {
-      setMessage({ kind: "err", text: "Não foi possível carregar as políticas de e-mail de chamados." });
+      if (mode === "client" && scopeId) {
+        const cfg = await getClientTicketEmailConfig(scopeId);
+        setTicketEmail(cfg.effective.ticketEmail);
+        setInbound(cfg.effective.inbound);
+        setInboundUserConfigured(cfg.inboundUsernameConfigured);
+        setInboundPassConfigured(cfg.inboundPasswordConfigured);
+        setLogs([]);
+      } else if (mode === "site" && scopeId) {
+        const cfg = await getSiteTicketEmailConfig(scopeId);
+        setTicketEmail(cfg.effective.ticketEmail);
+        setInbound(cfg.effective.inbound);
+        setInboundUserConfigured(cfg.inboundUsernameConfigured);
+        setInboundPassConfigured(cfg.inboundPasswordConfigured);
+        setLogs([]);
+      } else {
+        const cfg = await getServerTicketEmailConfig();
+        setTicketEmail(cfg.ticketEmail);
+        setInbound(cfg.inbound);
+        setDefaultPrompt(cfg.defaultSummaryPrompt);
+        setInboundUserConfigured(cfg.inboundUsernameConfigured);
+        setInboundPassConfigured(cfg.inboundPasswordConfigured);
+        const recent = await listInboundEmailLogs(20).catch(() => []);
+        setLogs(recent);
+      }
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message : "Erro ao comunicar com a API.";
+      setLoadError(`Não foi possível carregar as políticas de e-mail de chamados (${detail}).`);
     } finally {
       setLoading(false);
     }
@@ -68,21 +101,37 @@ export function TicketEmailEvolutionCard() {
     setSaving(true);
     setMessage(null);
     try {
-      const updated = await updateServerTicketEmailConfig({
+      const payload = {
         ticketEmail,
         inbound,
         inboundUsername: inboundUsername.trim() || undefined,
         inboundPassword: inboundPassword || undefined,
-      });
-      setTicketEmail(updated.ticketEmail);
-      setInbound(updated.inbound);
-      setInboundUserConfigured(updated.inboundUsernameConfigured);
-      setInboundPassConfigured(updated.inboundPasswordConfigured);
+      };
+      if (mode === "client" && scopeId) {
+        const updated = await updateClientTicketEmailConfig(scopeId, payload);
+        setTicketEmail(updated.effective.ticketEmail);
+        setInbound(updated.effective.inbound);
+        setInboundUserConfigured(updated.inboundUsernameConfigured);
+        setInboundPassConfigured(updated.inboundPasswordConfigured);
+      } else if (mode === "site" && scopeId) {
+        const updated = await updateSiteTicketEmailConfig(scopeId, payload);
+        setTicketEmail(updated.effective.ticketEmail);
+        setInbound(updated.effective.inbound);
+        setInboundUserConfigured(updated.inboundUsernameConfigured);
+        setInboundPassConfigured(updated.inboundPasswordConfigured);
+      } else {
+        const updated = await updateServerTicketEmailConfig(payload);
+        setTicketEmail(updated.ticketEmail);
+        setInbound(updated.inbound);
+        setInboundUserConfigured(updated.inboundUsernameConfigured);
+        setInboundPassConfigured(updated.inboundPasswordConfigured);
+      }
       setInboundUsername("");
       setInboundPassword("");
       setMessage({ kind: "ok", text: "Configurações de chamados por e-mail salvas com sucesso." });
-    } catch {
-      setMessage({ kind: "err", text: "Falha ao salvar as configurações." });
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message : "Falha ao salvar as configurações.";
+      setMessage({ kind: "err", text: detail });
     } finally {
       setSaving(false);
     }
@@ -112,21 +161,43 @@ export function TicketEmailEvolutionCard() {
     }
   }
 
-  if (loading || !ticketEmail || !inbound) {
-    return (
+  if (loading) {
+    return bare ? (
+      <p className="text-xs text-muted">Carregando políticas de e-mail de chamados...</p>
+    ) : (
       <Card>
         <CardHeader title="Chamados por E-mail, Link Seguro e Recebimento IMAP" subtitle="Carregando..." />
       </Card>
     );
   }
 
-  return (
-    <Card>
-      <CardHeader
-        title="Chamados por E-mail, Link Seguro e Recebimento IMAP"
-        subtitle="Controle o envio ao solicitante, agrupamento por inatividade, resumo com IA, link de acompanhamento e importação de respostas com proteção contra prompt injection."
-      />
-      <div className="space-y-6 p-4 pt-0 text-sm">
+  if (loadError || !ticketEmail || !inbound) {
+    const errContent = (
+      <div className="space-y-3 p-4 pt-0 text-xs">
+        <p className="text-red-500">{loadError ?? "Não foi possível carregar as configurações."}</p>
+        <p className="text-muted">
+          Verifique se a API foi atualizada/reiniciada com a migration M329 aplicada e se o seu usuário possui permissão de configuração.
+        </p>
+        <Button type="button" variant="secondary" onClick={() => void loadAll()}>
+          Tentar novamente
+        </Button>
+      </div>
+    );
+    return bare ? (
+      errContent
+    ) : (
+      <Card>
+        <CardHeader
+          title="Chamados por E-mail, Link Seguro e Recebimento IMAP"
+          subtitle="Falha ao carregar configurações"
+        />
+        {errContent}
+      </Card>
+    );
+  }
+
+  const content = (
+    <div className={bare ? "space-y-6 text-sm" : "space-y-6 p-4 pt-0 text-sm"}>
         {/* 1. Outbound */}
         <section className="space-y-3 rounded-lg border border-border p-4">
           <div className="flex items-center justify-between">
@@ -601,6 +672,19 @@ export function TicketEmailEvolutionCard() {
           )}
         </div>
       </div>
+  );
+
+  if (bare) {
+    return content;
+  }
+
+  return (
+    <Card>
+      <CardHeader
+        title="Chamados por E-mail, Link Seguro e Recebimento IMAP"
+        subtitle="Controle o envio ao solicitante, agrupamento por inatividade, resumo com IA, link de acompanhamento e importação de respostas com proteção contra prompt injection."
+      />
+      {content}
     </Card>
   );
 }
