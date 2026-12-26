@@ -484,24 +484,38 @@ export function TicketEmailEvolutionCard({
             </label>
             <label className="space-y-1">
               <span className="text-xs text-muted">URL pública base (opcional — automática se vazio)</span>
-              <Input
-                placeholder={detectedUrl ?? window.location.origin}
-                value={ticketEmail.publicBaseUrl ?? ""}
-                onChange={(e) => setTicketEmail({ ...ticketEmail, publicBaseUrl: e.target.value })}
-              />
-              <span className="block text-[11px] text-muted">
-                {ticketEmail.publicBaseUrl?.trim()
-                  ? "Usando URL customizada informada acima."
-                  : `Detectada automaticamente (${
-                      detectedUrlSource === "client_custom_domain"
-                        ? "domínio customizado SSO/Portal do cliente"
-                        : detectedUrlSource === "portal_wildcard"
-                          ? "subdomínio Portal do cliente"
-                          : detectedUrlSource === "portal_config"
-                            ? "URL configurada do Portal"
-                            : "origem do painel"
-                    }): ${detectedUrl ?? window.location.origin}`}
-              </span>
+              {(() => {
+                const isBrowserLocal =
+                  window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+                const isDetectedLocal =
+                  Boolean(detectedUrl) && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(detectedUrl ?? "");
+                const effectiveDetectedUrl =
+                  !detectedUrl || (!isBrowserLocal && isDetectedLocal) ? window.location.origin : detectedUrl;
+                const effectiveSource =
+                  !detectedUrl || (!isBrowserLocal && isDetectedLocal) ? "request_origin" : detectedUrlSource;
+                return (
+                  <>
+                    <Input
+                      placeholder={effectiveDetectedUrl}
+                      value={ticketEmail.publicBaseUrl ?? ""}
+                      onChange={(e) => setTicketEmail({ ...ticketEmail, publicBaseUrl: e.target.value })}
+                    />
+                    <span className="block text-[11px] text-muted">
+                      {ticketEmail.publicBaseUrl?.trim()
+                        ? "Usando URL customizada informada acima."
+                        : `Detectada automaticamente (${
+                            effectiveSource === "client_custom_domain"
+                              ? "domínio customizado SSO/Portal do cliente"
+                              : effectiveSource === "portal_wildcard"
+                                ? "subdomínio Portal do cliente"
+                                : effectiveSource === "portal_config"
+                                  ? "URL configurada do Portal"
+                                  : "origem do painel"
+                          }): ${effectiveDetectedUrl}`}
+                    </span>
+                  </>
+                );
+              })()}
             </label>
             {ticketEmail.linkMode === 2 && (
               <label className="space-y-1">

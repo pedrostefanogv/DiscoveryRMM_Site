@@ -137,35 +137,93 @@ export interface UpdateTicketEmailConfigPayload {
 }
 
 export async function getServerTicketEmailConfig(): Promise<ServerTicketEmailConfigResponse> {
-  return api.get<ServerTicketEmailConfigResponse>(`${BASE}/settings/server`);
+  const data = await api.get<ServerTicketEmailConfigResponse>(`${BASE}/settings/server`);
+  return { ...data, ticketEmail: normalizeTicketEmailDto(data.ticketEmail) };
 }
 
 export async function updateServerTicketEmailConfig(
   payload: UpdateTicketEmailConfigPayload,
 ): Promise<ServerTicketEmailConfigResponse> {
-  return api.put<ServerTicketEmailConfigResponse>(`${BASE}/settings/server`, payload);
+  const data = await api.put<ServerTicketEmailConfigResponse>(`${BASE}/settings/server`, payload);
+  return { ...data, ticketEmail: normalizeTicketEmailDto(data.ticketEmail) };
 }
 
 export async function getClientTicketEmailConfig(clientId: string): Promise<ScopedTicketEmailConfigResponse> {
-  return api.get<ScopedTicketEmailConfigResponse>(`${BASE}/settings/client/${clientId}`);
+  const data = await api.get<ScopedTicketEmailConfigResponse>(`${BASE}/settings/client/${clientId}`);
+  return { ...data, effective: { ...data.effective, ticketEmail: normalizeTicketEmailDto(data.effective.ticketEmail) } };
 }
 
 export async function updateClientTicketEmailConfig(
   clientId: string,
   payload: UpdateTicketEmailConfigPayload,
 ): Promise<ScopedTicketEmailConfigResponse> {
-  return api.put<ScopedTicketEmailConfigResponse>(`${BASE}/settings/client/${clientId}`, payload);
+  const data = await api.put<ScopedTicketEmailConfigResponse>(`${BASE}/settings/client/${clientId}`, payload);
+  return { ...data, effective: { ...data.effective, ticketEmail: normalizeTicketEmailDto(data.effective.ticketEmail) } };
 }
 
 export async function getSiteTicketEmailConfig(siteId: string): Promise<ScopedTicketEmailConfigResponse> {
-  return api.get<ScopedTicketEmailConfigResponse>(`${BASE}/settings/site/${siteId}`);
+  const data = await api.get<ScopedTicketEmailConfigResponse>(`${BASE}/settings/site/${siteId}`);
+  return { ...data, effective: { ...data.effective, ticketEmail: normalizeTicketEmailDto(data.effective.ticketEmail) } };
 }
 
 export async function updateSiteTicketEmailConfig(
   siteId: string,
   payload: UpdateTicketEmailConfigPayload,
 ): Promise<ScopedTicketEmailConfigResponse> {
-  return api.put<ScopedTicketEmailConfigResponse>(`${BASE}/settings/site/${siteId}`, payload);
+  const data = await api.put<ScopedTicketEmailConfigResponse>(`${BASE}/settings/site/${siteId}`, payload);
+  return { ...data, effective: { ...data.effective, ticketEmail: normalizeTicketEmailDto(data.effective.ticketEmail) } };
+}
+
+function parseEnum<T extends number>(value: unknown, map: Record<string, T>, fallback: T): T {
+  if (typeof value === "number" && Number.isFinite(value)) return value as T;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed in map) return map[trimmed];
+    const asNum = Number(trimmed);
+    if (!Number.isNaN(asNum)) return asNum as T;
+  }
+  return fallback;
+}
+
+export function normalizeTicketEmailDto(raw: TicketEmailSettingsDto): TicketEmailSettingsDto {
+  return {
+    ...raw,
+    triggerScope: parseEnum<TicketEmailTriggerScope>(
+      raw.triggerScope,
+      { Never: 0, OnlyWithoutAgent: 1, SmartAgentFallback: 2, Always: 3 },
+      2,
+    ),
+    contentMode: parseEnum<TicketEmailContentMode>(
+      raw.contentMode,
+      { NotificationWithLinkOnly: 0, FullUpdateContent: 1, AiSummary: 2 },
+      0,
+    ),
+    aiSummaryFallbackMode: parseEnum<TicketEmailAiSummaryFallback>(
+      raw.aiSummaryFallbackMode,
+      { NotificationWithLinkOnly: 0, FullUpdateContent: 1 },
+      0,
+    ),
+    deliveryMode: parseEnum<TicketEmailDeliveryMode>(
+      raw.deliveryMode,
+      { Immediate: 0, CoalescedDigest: 1 },
+      1,
+    ),
+    linkMode: parseEnum<TicketEmailLinkMode>(
+      raw.linkMode,
+      { Disabled: 0, PortalSso: 1, MagicLink: 2 },
+      0,
+    ),
+    inboundSenderPolicy: parseEnum<TicketEmailInboundSenderPolicy>(
+      raw.inboundSenderPolicy,
+      { RequesterAndWatchersOnly: 0, SameClientRegisteredUsers: 1 },
+      0,
+    ),
+    aiImportMode: parseEnum<TicketEmailAiImportMode>(
+      raw.aiImportMode,
+      { Disabled: 0, EnrichOnly: 1, CleanAndEnrich: 2 },
+      0,
+    ),
+  };
 }
 
 export async function testImapConnection(payload: {
