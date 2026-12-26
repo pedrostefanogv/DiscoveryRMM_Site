@@ -36,6 +36,7 @@ export interface TicketKnowledgePanelProps {
   departmentId?: string | null;
   canManageLinks?: boolean;
   comments?: TicketCommentLike[];
+  bare?: boolean;
 }
 
 export function TicketKnowledgePanel({
@@ -48,6 +49,7 @@ export function TicketKnowledgePanel({
   departmentId,
   canManageLinks = true,
   comments = [],
+  bare = false,
 }: TicketKnowledgePanelProps) {
   const navigate = useNavigate();
   const { hasAnyPermission } = useAuthorization();
@@ -167,8 +169,8 @@ export function TicketKnowledgePanel({
     });
   };
 
-  return (
-    <Card>
+  const content = (
+    <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Icon name="menu_book" className="h-4 w-4 text-primary" />
@@ -370,6 +372,8 @@ export function TicketKnowledgePanel({
           )}
         </div>
       )}
-    </Card>
+    </div>
   );
+
+  return bare ? content : <Card>{content}</Card>;
 }

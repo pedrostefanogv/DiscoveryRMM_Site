@@ -268,51 +268,67 @@ export default function TicketDetail() {
         description={`Criado em ${formatDate(t.createdAt)}${t.closedAt ? ` · Encerrado em ${formatDate(t.closedAt)}` : ''}`}
         onBack={() => navigate('/tickets')}
       >
-        <Badge color={p.color}>{p.label}</Badge>
-        {currentState && (
-          <TicketStateBadge name={currentState.name} color={currentState.color} />
-        )}
-        {(approvalsSummary.data?.pendingCount ?? 0) > 0 && (
-          <Badge color="warning">
-            <Icon name="verified_user" className="mr-1 inline h-3.5 w-3.5" />
-            Aguardando aprovação ({approvalsSummary.data!.pendingCount})
-          </Badge>
-        )}
-        {otherViewers.length > 0 && (
-          <span title={otherViewers.map(v => v.displayName).join(', ')}>
-            <Badge color="warning">
-              <Icon name="visibility" className="mr-1 inline h-3.5 w-3.5" />
-              {otherViewers.length === 1
-                ? `${otherViewers[0].displayName} visualizando`
-                : `${otherViewers[0].displayName} +${otherViewers.length - 1} visualizando`}
-            </Badge>
-          </span>
-        )}
-        <ReopenButton
-          ticketId={t.id}
-          isClosed={Boolean(t.closedAt) || currentState?.isFinal === true}
-          canReopen={capabilities.canTreat || capabilities.isRequester}
-        />
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => {
-            void ticket.refetch();
-            void comments.refetch();
-          }}
-          disabled={ticket.isFetching || comments.isFetching}
-        >
-          <Icon name="refresh" className={`h-4 w-4 ${ticket.isFetching || comments.isFetching ? 'animate-spin' : ''}`} />
-          Atualizar
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => navigate(knowledgeUrl)}>
-          <Icon name="menu_book" className="h-4 w-4" /> Conhecimento
-        </Button>
-        {/* Excluir era renderizado INCONDICIONALMENTE: qualquer pessoa com o link
-            via o botão, inclusive quem não trata o chamado. */}
-        {capabilities.canDelete && (
-          <DeleteTicketButton ticketId={t.id} title={t.title} />
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Status & alertas */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge color={p.color}>{p.label}</Badge>
+            {currentState && (
+              <TicketStateBadge name={currentState.name} color={currentState.color} />
+            )}
+            {(approvalsSummary.data?.pendingCount ?? 0) > 0 && (
+              <Badge color="warning">
+                <Icon name="verified_user" className="mr-1 inline h-3.5 w-3.5" />
+                Aprovação ({approvalsSummary.data!.pendingCount})
+              </Badge>
+            )}
+            {otherViewers.length > 0 && (
+              <span title={otherViewers.map(v => v.displayName).join(', ')}>
+                <Badge color="warning">
+                  <Icon name="visibility" className="mr-1 inline h-3.5 w-3.5" />
+                  {otherViewers.length === 1
+                    ? `${otherViewers[0].displayName} visualizando`
+                    : `${otherViewers[0].displayName} +${otherViewers.length - 1}`}
+                </Badge>
+              </span>
+            )}
+          </div>
+
+          <span className="hidden h-5 w-px bg-border sm:inline-block" aria-hidden="true" />
+
+          {/* Barra de ações unificada */}
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 shadow-xs">
+            <ReopenButton
+              ticketId={t.id}
+              isClosed={Boolean(t.closedAt) || currentState?.isFinal === true}
+              canReopen={capabilities.canTreat || capabilities.isRequester}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                void ticket.refetch();
+                void comments.refetch();
+              }}
+              disabled={ticket.isFetching || comments.isFetching}
+              title="Atualizar dados e comentários do chamado"
+            >
+              <Icon name="refresh" className={`h-4 w-4 ${ticket.isFetching || comments.isFetching ? 'animate-spin' : ''}`} />
+              Atualizar
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => navigate(knowledgeUrl)}
+              title="Abrir catálogo da Base de Conhecimento"
+            >
+              <Icon name="menu_book" className="h-4 w-4" />
+              Base KB
+            </Button>
+            {capabilities.canDelete && (
+              <DeleteTicketButton ticketId={t.id} title={t.title} />
+            )}
+          </div>
+        </div>
       </PageHeader>
 
       {isMobileViewport && (
@@ -477,6 +493,9 @@ export default function TicketDetail() {
           />
           <TicketSummaryPanel
             ticketId={id!}
+            ticketTitle={t.title}
+            ticketDescription={t.description}
+            knowledgeComments={comments.data?.items}
             category={t.category}
             priorityLabel={p.label}
             priorityColor={p.color}
@@ -497,17 +516,6 @@ export default function TicketDetail() {
             closedAt={t.closedAt}
             templateName={t.templateName}
             currentStateId={t.workflowStateId}
-          />
-          <TicketKnowledgePanel
-            ticketId={id!}
-            ticketTitle={t.title}
-            ticketDescription={t.description}
-            ticketCategory={t.category}
-            clientId={t.clientId}
-            siteId={t.siteId}
-            departmentId={t.departmentId}
-            canManageLinks={capabilities.canTreat}
-            comments={comments.data?.items}
           />
         </div>
       </div>
@@ -1557,6 +1565,9 @@ function DeleteTicketButton({ ticketId, title }: { ticketId: string; title: stri
 }
 function TicketSummaryPanel({
   ticketId,
+  ticketTitle,
+  ticketDescription,
+  knowledgeComments,
   category,
   priorityLabel,
   priorityColor,
@@ -1579,6 +1590,9 @@ function TicketSummaryPanel({
   templateName,
 }: {
   ticketId: string;
+  ticketTitle: string;
+  ticketDescription?: string | null;
+  knowledgeComments?: Array<{ body?: string | null; isInternal?: boolean; authorName?: string | null }>;
   category: string | null;
   priorityLabel: string;
   priorityColor: 'slate' | 'success' | 'warning' | 'danger';
@@ -1907,7 +1921,7 @@ function TicketSummaryPanel({
     );
   };
 
-  const [sidebarTab, setSidebarTab] = useState<'geral' | 'pessoas' | 'gestao'>('geral');
+  const [sidebarTab, setSidebarTab] = useState<'geral' | 'pessoas' | 'gestao' | 'kb'>('geral');
 
   return (
     <Card>
@@ -1918,13 +1932,14 @@ function TicketSummaryPanel({
       <div
         role="tablist"
         aria-label="Seções do chamado"
-        className="mb-4 grid grid-cols-3 gap-1 rounded-lg bg-surface-light p-1 text-xs"
+        className="mb-4 grid grid-cols-4 gap-1 rounded-lg bg-surface-light p-1 text-xs"
       >
         {(
           [
             { id: 'geral', label: 'Geral' },
-            { id: 'pessoas', label: 'Pessoas & Acesso' },
+            { id: 'pessoas', label: 'Acesso' },
             { id: 'gestao', label: 'Gestão' },
+            { id: 'kb', label: 'Base KB' },
           ] as const
         ).map((tab) => {
           const active = sidebarTab === tab.id;
@@ -2398,6 +2413,21 @@ function TicketSummaryPanel({
             </div>
           )}
         </div>
+      )}
+
+      {sidebarTab === 'kb' && (
+        <TicketKnowledgePanel
+          bare
+          ticketId={ticketId}
+          ticketTitle={ticketTitle}
+          ticketDescription={ticketDescription}
+          ticketCategory={category}
+          clientId={clientId}
+          siteId={siteId}
+          departmentId={departmentId}
+          canManageLinks={capabilities.canTreat}
+          comments={knowledgeComments}
+        />
       )}
 
       <RequesterPickerModal
