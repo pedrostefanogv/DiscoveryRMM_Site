@@ -1907,13 +1907,49 @@ function TicketSummaryPanel({
     );
   };
 
+  const [sidebarTab, setSidebarTab] = useState<'geral' | 'pessoas' | 'gestao'>('geral');
+
   return (
     <Card>
       <CardHeader
         title="Resumo geral"
         subtitle="Detalhes do chamado e status de SLA"
       />
-      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+      <div
+        role="tablist"
+        aria-label="Seções do chamado"
+        className="mb-4 grid grid-cols-3 gap-1 rounded-lg bg-surface-light p-1 text-xs"
+      >
+        {(
+          [
+            { id: 'geral', label: 'Geral' },
+            { id: 'pessoas', label: 'Pessoas & Acesso' },
+            { id: 'gestao', label: 'Gestão' },
+          ] as const
+        ).map((tab) => {
+          const active = sidebarTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSidebarTab(tab.id)}
+              className={`rounded-md px-2 py-1.5 font-medium transition-colors ${
+                active
+                  ? 'bg-surface text-foreground shadow-sm'
+                  : 'text-muted hover:text-foreground'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {sidebarTab === 'geral' && (
+        <>
+          <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div className="sm:col-span-2">
           <dt className="text-muted">Estado</dt>
           <dd className="text-foreground">
@@ -2292,22 +2328,6 @@ function TicketSummaryPanel({
       </dl>
 
       <div className="mt-4 border-t border-border pt-4">
-        <WatchersSection ticketId={ticketId} assignedToUserId={assignedToUserId} />
-      </div>
-
-      {capabilities.canTreat && (
-        <div className="mt-4 border-t border-border pt-4">
-          <TicketAccessLinkPanel ticketId={ticketId} />
-        </div>
-      )}
-
-      {capabilities.canTreat && (
-        <div className="mt-4 border-t border-border pt-4">
-          <TicketAiAssignmentCard ticketId={ticketId} />
-        </div>
-      )}
-
-      <div className="mt-4 border-t border-border pt-4">
         <div className="mb-2 flex items-center gap-2 text-muted-foreground">
           <Icon name="schedule" className="h-4 w-4" />
           <p className="text-sm font-medium">SLA</p>
@@ -2318,43 +2338,65 @@ function TicketSummaryPanel({
       <div className="mt-4 border-t border-border pt-4">
         <TicketFieldsSection ticketId={ticketId} departmentId={departmentId} />
       </div>
+        </>
+      )}
 
-      <div className="mt-4 border-t border-border pt-4">
-        <TicketApprovalsSection
-          ticketId={ticketId}
-          canEdit={capabilities.canEdit}
-          canDelete={capabilities.canDelete}
-          currentUserId={currentUserId}
-        />
-      </div>
+      {sidebarTab === 'pessoas' && (
+        <div className="space-y-4">
+          <WatchersSection ticketId={ticketId} assignedToUserId={assignedToUserId} />
 
-      <div className="mt-4 border-t border-border pt-4">
-        <TicketWorklogsSection ticketId={ticketId} canEdit={capabilities.canEdit} />
-      </div>
-
-      <div className="mt-4 border-t border-border pt-4">
-        <TicketSubtasksSection ticketId={ticketId} canEdit={capabilities.canEdit} />
-      </div>
-
-      <div className="mt-4 border-t border-border pt-4">
-        <TicketRelationsSection ticketId={ticketId} />
-      </div>
-
-      {/* Mesclar: só para quem pode TRATAR o chamado (canMerge do backend).
-          A decisão final continua no servidor (POST /tickets/{id}/merge). */}
-      {capabilities.canMerge && (
-        <div className="mt-4 border-t border-border pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-xs font-medium uppercase tracking-wider text-muted">Mesclar chamados</p>
-              <p className="mt-0.5 text-xs text-muted">
-                Absorve chamados duplicados neste: comentários e anexos vêm para cá e as origens são encerradas.
-              </p>
+          {capabilities.canTreat && (
+            <div className="border-t border-border pt-4">
+              <TicketAccessLinkPanel ticketId={ticketId} />
             </div>
-            <Button size="sm" variant="secondary" onClick={openMergeModal}>
-              <Icon name="merge" className="h-4 w-4" /> Mesclar
-            </Button>
+          )}
+
+          {capabilities.canTreat && (
+            <div className="border-t border-border pt-4">
+              <TicketAiAssignmentCard ticketId={ticketId} />
+            </div>
+          )}
+
+          <div className="border-t border-border pt-4">
+            <TicketApprovalsSection
+              ticketId={ticketId}
+              canEdit={capabilities.canEdit}
+              canDelete={capabilities.canDelete}
+              currentUserId={currentUserId}
+            />
           </div>
+        </div>
+      )}
+
+      {sidebarTab === 'gestao' && (
+        <div className="space-y-4">
+          <TicketWorklogsSection ticketId={ticketId} canEdit={capabilities.canEdit} />
+
+          <div className="border-t border-border pt-4">
+            <TicketSubtasksSection ticketId={ticketId} canEdit={capabilities.canEdit} />
+          </div>
+
+          <div className="border-t border-border pt-4">
+            <TicketRelationsSection ticketId={ticketId} />
+          </div>
+
+          {/* Mesclar: só para quem pode TRATAR o chamado (canMerge do backend).
+              A decisão final continua no servidor (POST /tickets/{id}/merge). */}
+          {capabilities.canMerge && (
+            <div className="border-t border-border pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium uppercase tracking-wider text-muted">Mesclar chamados</p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Absorve chamados duplicados neste: comentários e anexos vêm para cá e as origens são encerradas.
+                  </p>
+                </div>
+                <Button size="sm" variant="secondary" onClick={openMergeModal}>
+                  <Icon name="merge" className="h-4 w-4" /> Mesclar
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
