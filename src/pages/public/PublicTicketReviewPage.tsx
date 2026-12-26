@@ -10,7 +10,6 @@ interface LinkMeta {
   allowComment: boolean;
   allowAttachments: boolean;
   allowReopen: boolean;
-  maskedEmail: string;
   expiresAtUtc: string;
 }
 
@@ -53,7 +52,9 @@ export default function PublicTicketReviewPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [otpSent, setOtpSent] = useState(false);
+  const [otpEmail, setOtpEmail] = useState("");
   const [otpCode, setOtpCode] = useState("");
+  const [requestingOtp, setRequestingOtp] = useState(false);
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -113,16 +114,33 @@ export default function PublicTicketReviewPage() {
   }, [token, loadTimeline]);
 
   async function handleRequestOtp() {
+    const trimmed = otpEmail.trim();
+    if (!trimmed || !trimmed.includes("@")) {
+      setError("Informe um endereço de e-mail válido.");
+      return;
+    }
+    setRequestingOtp(true);
+    setError(null);
     setFeedback(null);
-    const res = await fetch(`${API_BASE}/${encodeURIComponent(token)}/otp/request`, {
-      method: "POST",
-      credentials: "include",
-    });
-    if (res.ok) {
-      setOtpSent(true);
-      setFeedback(`Código enviado para ${meta?.maskedEmail}.`);
-    } else {
-      setError("Não foi possível enviar o código.");
+    try {
+      const res = await fetch(`${API_BASE}/${encodeURIComponent(token)}/otp/request`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: trimmed }),
+      });
+      const payload = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+      if (res.ok) {
+        setOtpSent(true);
+        setFeedback(
+          payload?.message ??
+            "Se o e-mail informado estiver vinculado a este chamado, enviaremos o código de verificação em instantes.",
+        );
+      } else {
+        setError(payload?.error ?? "Não foi possível solicitar o código.");
+      }
+    } finally {
+      setRequestingOtp(false);
     }
   }
 
@@ -254,20 +272,33 @@ export default function PublicTicketReviewPage() {
         <Card>
           <CardHeader
             title={`Chamado #${meta.shortId}`}
-            subtitle={`Por segurança, confirme o código enviado para ${meta.maskedEmail}.`}
+            subtitle="Por segurança, informe o e-mail vinculado a este chamado para receber o código de verificação."
           />
           <div className="space-y-4 p-4 pt-0">
-            <Button type="button" variant="secondary" onClick={handleRequestOtp}>
-              {otpSent ? "Reenviar código" : "Enviar código por e-mail"}
-            </Button>
+            <div className="space-y-2">
+              <Input
+                type="email"
+                placeholder="seu.email@empresa.com.br"
+                value={otpEmail}
+                onChange={(e) => setOtpEmail(e.target.value)}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={requestingOtp || !otpEmail.trim()}
+                onClick={() => void handleRequestOtp()}
+              >
+                {requestingOtp ? "Enviando..." : otpSent ? "Reenviar código" : "Enviar código por e-mail"}
+              </Button>
+            </div>
             {otpSent && (
-              <div className="space-y-2">
+              <div className="space-y-2 border-t border-border pt-3">
                 <Input
                   placeholder="Digite o código de 6 dígitos"
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value)}
                 />
-                <Button type="button" onClick={handleVerifyOtp}>
+                <Button type="button" onClick={() => void handleVerifyOtp()}>
                   Verificar e abrir chamado
                 </Button>
               </div>
