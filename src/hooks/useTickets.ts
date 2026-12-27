@@ -139,6 +139,7 @@ export function useCreateTicket() {
       qc.invalidateQueries({ queryKey: KEYS.byClients() });
       qc.invalidateQueries({ queryKey: ["ticketKpi"] });
       qc.invalidateQueries({ queryKey: ["tickets", "subtasks"] });
+      qc.invalidateQueries({ queryKey: ["service-board"] });
     },
   });
 }
@@ -156,6 +157,7 @@ export function useUpdateTicket() {
       qc.invalidateQueries({ queryKey: KEYS.byClients() });
       qc.invalidateQueries({ queryKey: ["ticketKpi"] });
       qc.invalidateQueries({ queryKey: ["tickets", "subtasks"] });
+      qc.invalidateQueries({ queryKey: ["service-board"] });
     },
   });
 }
@@ -205,6 +207,7 @@ export function useUpdateTicketWorkflow() {
       qc.invalidateQueries({ queryKey: KEYS.byClients() });
       qc.invalidateQueries({ queryKey: ["ticketKpi"] });
       qc.invalidateQueries({ queryKey: ["tickets", "subtasks"] });
+      qc.invalidateQueries({ queryKey: ["service-board"] });
     },
   });
 }
@@ -479,6 +482,7 @@ export function useCreateTicketWorklog() {
     onSuccess: (_result, vars) => {
       qc.invalidateQueries({ queryKey: ["tickets", "worklogs", vars.ticketId] });
       qc.invalidateQueries({ queryKey: KEYS.timeline(vars.ticketId) });
+      qc.invalidateQueries({ queryKey: ["service-board"] });
     },
   });
 }

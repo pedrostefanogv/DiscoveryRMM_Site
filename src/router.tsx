@@ -729,7 +729,20 @@ export const routes: RouteObject[] = [
       {
         path: 'service-board',
         element: (
-          <PermissionGate anyOf={['tickets.*', 'tickets.view', 'admin.*']}>
+          <PermissionGate
+            anyOf={[
+              'tickets.*',
+              'tickets.view',
+              'sensors.*',
+              'sensors.view',
+              'Sensors.View',
+              'patches.*',
+              'patches.read',
+              'automation.*',
+              'automation.read',
+              'admin.*',
+            ]}
+          >
             <LazyPage><ServiceBoardPage /></LazyPage>
           </PermissionGate>
         ),
