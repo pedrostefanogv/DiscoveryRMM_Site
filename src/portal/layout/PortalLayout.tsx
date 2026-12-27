@@ -8,6 +8,7 @@ import { usePortalAuth } from "@/portal/auth/PortalAuthContext";
 const NAV_ITEMS = [
   { to: "/portal/tickets", label: "Meus Chamados", icon: "confirmation_number" as const, end: true },
   { to: "/portal/tickets/new", label: "Novo Chamado", icon: "add" as const, end: true },
+  { to: "/portal/knowledge", label: "Base de Conhecimento", icon: "menu_book" as const, end: false },
   { to: "/portal/approvals", label: "Aprovações", icon: "verified_user" as const, end: false },
 ];
 

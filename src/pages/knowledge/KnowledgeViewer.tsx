@@ -133,6 +133,7 @@ export default function KnowledgeViewer() {
     if (pageId) next.set('pageId', pageId);
     else next.delete('pageId');
     setSearchParams(next, { replace: true });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const canEditArticle = hasAnyPermission(KNOWLEDGE_EDIT_PERMISSIONS);
@@ -141,6 +142,7 @@ export default function KnowledgeViewer() {
   const deleteMutation = useDeleteKnowledgeArticle();
   const reindexMutation = useReindexKnowledgeArticle();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmUnpublishOpen, setConfirmUnpublishOpen] = useState(false);
 
   // Lista linear das páginas (Home + sub-páginas em pré-ordem) para navegação Anterior/Próxima
   const orderedPages = useMemo(() => {
@@ -185,6 +187,14 @@ export default function KnowledgeViewer() {
 
     return {
       readingMinutes: estimateReadingMinutes(displayedContent),
+      tocHeadings: displayedContent
+        .split('\n')
+        .map((line) => {
+          const match = /^(#{2,3})\s+(.+)$/.exec(line.trim());
+          if (!match) return null;
+          return { level: match[1].length, text: match[2].trim() };
+        })
+        .filter((h): h is { level: number; text: string } => h !== null),
       clientName: resolveEntityName(
         clients.data,
         article.clientId,
@@ -241,11 +251,25 @@ export default function KnowledgeViewer() {
           <Badge color="warning">IA bloqueada</Badge>
         )}
         <Badge color="slate">v{article.currentVersionNumber}</Badge>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => window.print()}
+          title="Imprimir ou salvar como PDF"
+        >
+          <Icon name="print" className="h-4 w-4" /> Imprimir
+        </Button>
         {canEditArticle && (
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => navigate(`/knowledge/${article.id}/edit`)}
+            onClick={() =>
+              navigate(
+                activePage
+                  ? `/knowledge/${article.id}/edit?pageId=${encodeURIComponent(activePage.id)}`
+                  : `/knowledge/${article.id}/edit`,
+              )
+            }
           >
             <Icon name="edit_note" className="h-4 w-4" /> Editar artigo
           </Button>
@@ -255,17 +279,9 @@ export default function KnowledgeViewer() {
             variant="ghost"
             size="sm"
             loading={unpublishMutation.isPending}
-            onClick={() =>
-              unpublishMutation.mutate(
-                { id: article.id },
-                {
-                  onSuccess: () => toast.success('Artigo movido para rascunho.'),
-                  onError: () => toast.error('Falha ao despublicar artigo.'),
-                },
-              )
-            }
+            onClick={() => setConfirmUnpublishOpen(true)}
           >
-            <Icon name="edit_note" className="h-4 w-4" /> Despublicar
+            <Icon name="visibility" className="h-4 w-4 opacity-60" /> Despublicar
           </Button>
         )}
         {canDeleteArticle && (
@@ -356,6 +372,24 @@ export default function KnowledgeViewer() {
               />
             )}
           </Card>
+
+          {metadata.tocHeadings.length >= 2 && (
+            <Card>
+              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                Sumário
+              </h2>
+              <ul className="space-y-1.5 text-xs">
+                {metadata.tocHeadings.map((h, idx) => (
+                  <li
+                    key={`${h.text}-${idx}`}
+                    className={h.level === 3 ? 'pl-3 text-muted' : 'font-medium text-foreground'}
+                  >
+                    {h.text}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           <Card>
             <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
@@ -479,6 +513,31 @@ export default function KnowledgeViewer() {
           </Card>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmUnpublishOpen}
+        title="Despublicar artigo"
+        message={
+          <>
+            Deseja mover o artigo <strong>"{article.title}"</strong> para rascunho? Ele deixará de aparecer para os usuários e para a IA até ser publicado novamente.
+          </>
+        }
+        confirmLabel="Despublicar"
+        isLoading={unpublishMutation.isPending}
+        onConfirm={() =>
+          unpublishMutation.mutate(
+            { id: article.id },
+            {
+              onSuccess: () => {
+                setConfirmUnpublishOpen(false);
+                toast.success('Artigo movido para rascunho.');
+              },
+              onError: () => toast.error('Falha ao despublicar artigo.'),
+            },
+          )
+        }
+        onClose={() => setConfirmUnpublishOpen(false)}
+      />
 
       <ConfirmDialog
         open={confirmDeleteOpen}

@@ -110,6 +110,7 @@ const PortalTicketsPage = lazy(() => import('@/portal/pages/PortalTicketsPage'))
 const PortalNewTicketPage = lazy(() => import('@/portal/pages/PortalNewTicketPage'));
 const PortalTicketDetailPage = lazy(() => import('@/portal/pages/PortalTicketDetailPage'));
 const PortalApprovalsPage = lazy(() => import('@/portal/pages/PortalApprovalsPage'));
+const PortalKnowledgePage = lazy(() => import('@/portal/pages/PortalKnowledgePage'));
 
 function isLocalConsoleHost(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
@@ -299,6 +300,10 @@ export const routes: RouteObject[] = [
               {
                 path: 'approvals',
                 element: <LazyPage><PortalApprovalsPage /></LazyPage>,
+              },
+              {
+                path: 'knowledge',
+                element: <LazyPage><PortalKnowledgePage /></LazyPage>,
               },
             ],
           },

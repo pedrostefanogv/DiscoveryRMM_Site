@@ -473,7 +473,6 @@ export function useLinkTicketKnowledge() {
     }) => knowledgeApi.linkTicketKnowledge(ticketId, data),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: KEYS.ticketLinks(vars.ticketId) });
-      qc.invalidateQueries({ queryKey: ["knowledge", "ticket-suggest", vars.ticketId] });
     },
   });
 }
@@ -490,7 +489,27 @@ export function useUnlinkTicketKnowledge() {
     }) => knowledgeApi.unlinkTicketKnowledge(ticketId, linkId),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: KEYS.ticketLinks(vars.ticketId) });
-      qc.invalidateQueries({ queryKey: ["knowledge", "ticket-suggest", vars.ticketId] });
+    },
+  });
+}
+
+export function useKnowledgeAnalytics() {
+  return useQuery({
+    queryKey: ["knowledge", "analytics"] as const,
+    queryFn: () => knowledgeApi.getAnalytics(),
+    staleTime: 60_000,
+  });
+}
+
+export function useRestoreKnowledgeVersion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, versionNumber }: { id: string; versionNumber: number }) =>
+      knowledgeApi.restoreVersion(id, versionNumber),
+    onSuccess: (restored) => {
+      qc.invalidateQueries({ queryKey: KEYS.detail(restored.id) });
+      qc.invalidateQueries({ queryKey: KEYS.versions(restored.id) });
+      qc.invalidateQueries({ queryKey: KEYS.all });
     },
   });
 }

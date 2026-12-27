@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Badge, Button, Card, Icon, Input, Loading } from '@/components/ui';
+import { Badge, Button, Card, Icon, Input, Loading, Modal } from '@/components/ui';
+import { MarkdownViewer } from '@/components/ui/MarkdownViewer';
 import {
+  useKnowledgeArticle,
   useKnowledgeSearch,
   useLinkTicketKnowledge,
   useSendTicketKnowledgeFeedback,
@@ -58,6 +60,8 @@ export function TicketKnowledgePanel({
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [feedbackSent, setFeedbackSent] = useState<Record<string, boolean>>({});
+  const [previewArticleId, setPreviewArticleId] = useState<string | null>(null);
+  const previewArticleQuery = useKnowledgeArticle(previewArticleId ?? '');
 
   useEffect(() => {
     setSearchInput('');
@@ -69,7 +73,6 @@ export function TicketKnowledgePanel({
   const suggestionsQuery = useTicketKnowledgeSuggestions(
     ticketId,
     {
-      q: ticketTitle,
       clientId: clientId || undefined,
       siteId: siteId || undefined,
       departmentId: departmentId || undefined,
@@ -146,6 +149,10 @@ export function TicketKnowledgePanel({
       .filter((c) => !c.isInternal && c.body?.trim())
       .map((c) => `- ${c.body!.trim()}`)
       .slice(-3);
+    const internalNotes = comments
+      .filter((c) => c.isInternal && c.body?.trim())
+      .map((c) => `- ${c.body!.trim()}`)
+      .slice(-3);
 
     const sections = [
       `## Problema\n\n${ticketDescription?.trim() || ticketTitle}`,
@@ -153,6 +160,9 @@ export function TicketKnowledgePanel({
         ? `## Resolução\n\n${publicComments.join('\n\n')}`
         : `## Resolução\n\nDescreva aqui o procedimento aplicado para resolver o chamado.`,
     ];
+    if (internalNotes.length > 0) {
+      sections.push(`## Notas Técnicas Internas\n\n${internalNotes.join('\n\n')}`);
+    }
 
     navigate('/knowledge/new', {
       state: {
@@ -202,7 +212,7 @@ export function TicketKnowledgePanel({
         ) : (
           <ul className="space-y-2">
             {linksQuery.data?.map((link) => {
-              const sent = feedbackSent[link.articleId];
+              const sent = feedbackSent[link.articleId] ?? link.feedbackUseful ?? undefined;
               return (
                 <li
                   key={link.linkId}
@@ -216,24 +226,43 @@ export function TicketKnowledgePanel({
                       >
                         {link.articleTitle}
                       </Link>
-                      {link.category && (
-                        <Badge color="slate" className="mt-1">
-                          {link.category}
-                        </Badge>
-                      )}
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {link.category && (
+                          <Badge color="slate">
+                            {link.category}
+                          </Badge>
+                        )}
+                        {link.status === 'Internal' && (
+                          <Badge color="warning">Interno</Badge>
+                        )}
+                        {link.status === 'AiOnly' && (
+                          <Badge color="accent">Somente IA</Badge>
+                        )}
+                      </div>
                     </div>
-                    {canManageLinks && (
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => handleUnlink(link.linkId)}
-                        disabled={unlinkMutation.isPending && unlinkMutation.variables?.linkId === link.linkId}
-                        className="shrink-0 rounded p-1 text-muted hover:text-danger"
-                        title="Desvincular artigo"
-                        aria-label={`Desvincular ${link.articleTitle}`}
+                        onClick={() => setPreviewArticleId(link.articleId)}
+                        className="rounded p-1 text-muted hover:text-primary"
+                        title="Visualizar artigo sem sair do chamado"
+                        aria-label={`Visualizar ${link.articleTitle}`}
                       >
-                        <Icon name="link_off" className="h-3.5 w-3.5" />
+                        <Icon name="visibility" className="h-3.5 w-3.5" />
                       </button>
-                    )}
+                      {canManageLinks && (
+                        <button
+                          type="button"
+                          onClick={() => handleUnlink(link.linkId)}
+                          disabled={unlinkMutation.isPending && unlinkMutation.variables?.linkId === link.linkId}
+                          className="rounded p-1 text-muted hover:text-danger"
+                          title="Desvincular artigo"
+                          aria-label={`Desvincular ${link.articleTitle}`}
+                        >
+                          <Icon name="link_off" className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="mt-2 flex items-center gap-1.5 border-t border-border/60 pt-2">
@@ -292,17 +321,28 @@ export function TicketKnowledgePanel({
                 >
                   {article.title}
                 </Link>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  loading={linkMutation.isPending && linkMutation.variables?.data.articleId === article.id}
-                  onClick={() => handleLink(article.id)}
-                >
-                  <Icon name="add" className="h-3.5 w-3.5" /> Vincular
-                </Button>
-              </li>
-            ))}
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewArticleId(article.id)}
+                      className="rounded p-1 text-muted hover:text-primary"
+                      title="Visualizar artigo"
+                      aria-label={`Visualizar ${article.title}`}
+                    >
+                      <Icon name="visibility" className="h-3.5 w-3.5" />
+                    </button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      loading={linkMutation.isPending && linkMutation.variables?.data.articleId === article.id}
+                      onClick={() => handleLink(article.id)}
+                    >
+                      <Icon name="add" className="h-3.5 w-3.5" /> Vincular
+                    </Button>
+                  </div>
+                </li>
+              ))}
           </ul>
         </div>
       )}
@@ -372,6 +412,56 @@ export function TicketKnowledgePanel({
           )}
         </div>
       )}
+      <Modal
+        open={Boolean(previewArticleId)}
+        onClose={() => setPreviewArticleId(null)}
+        title={previewArticleQuery.data?.title ?? 'Visualizar Artigo'}
+        maxWidth="max-w-3xl"
+      >
+        {previewArticleQuery.isLoading ? (
+          <Loading message="Carregando artigo..." />
+        ) : previewArticleQuery.data ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {previewArticleQuery.data.category && (
+                  <Badge color="slate">{previewArticleQuery.data.category}</Badge>
+                )}
+                {previewArticleQuery.data.status === 'Internal' && (
+                  <Badge color="warning">Interno (não enviar ao cliente)</Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(previewArticleQuery.data!.content);
+                    toast.success('Conteúdo copiado para a área de transferência.');
+                  }}
+                >
+                  <Icon name="content_copy" className="h-3.5 w-3.5" /> Copiar texto
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => navigate(`/knowledge/${previewArticleQuery.data!.id}`)}
+                >
+                  Abrir completo
+                </Button>
+              </div>
+            </div>
+            <MarkdownViewer
+              source={previewArticleQuery.data.content}
+              articleId={previewArticleQuery.data.id}
+            />
+          </div>
+        ) : (
+          <p className="text-sm text-muted">Não foi possível carregar o artigo.</p>
+        )}
+      </Modal>
     </div>
   );
 

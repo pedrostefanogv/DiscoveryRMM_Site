@@ -1,6 +1,6 @@
 import { formatDateTime, formatDate } from '@/utils/format';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useBlocker } from 'react-router-dom';
 
 import { MarkdownViewer } from '@/components/ui/MarkdownViewer';
 import {
@@ -27,8 +27,10 @@ import {
   useDepartments,
   useKnowledgeArticle,
   useKnowledgeArticleVersions,
+  useLinkTicketKnowledge,
   usePublishKnowledgeArticle,
   useReindexKnowledgeArticle,
+  useRestoreKnowledgeVersion,
   useSites,
   useUnpublishKnowledgeArticle,
   useUpdateArticlePage,
@@ -119,6 +121,7 @@ export default function KnowledgeEditor() {
 
   const [showVersions, setShowVersions] = useState(false);
   const [previewVersion, setPreviewVersion] = useState<ArticleVersion | null>(null);
+  const [showVersionDiff, setShowVersionDiff] = useState(false);
   const [confirmQuickStatus, setConfirmQuickStatus] = useState<'Published' | 'Internal' | 'AiOnly' | null>(null);
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
 
@@ -157,7 +160,11 @@ export default function KnowledgeEditor() {
   const publishMutation = usePublishKnowledgeArticle();
   const unpublishMutation = useUnpublishKnowledgeArticle();
   const reindexMutation = useReindexKnowledgeArticle();
+  const restoreVersionMutation = useRestoreKnowledgeVersion();
   const uploadImageMutation = useUploadArticleImage(id ?? '');
+  const linkTicketMutation = useLinkTicketKnowledge();
+  const hydratedPageParamRef = useRef<string | null>(null);
+  const allowNavigationRef = useRef(false);
   // mutateAsync é estável no react-query v5: evita recriar o handler (e o
   // despacho interno de commandos do MDEditor) a cada render.
 
@@ -235,7 +242,12 @@ export default function KnowledgeEditor() {
 
   const isHomeDirty = useMemo(() => {
     if (!isEdit) {
-      return form.title.trim().length > 0;
+      return (
+        form.title.trim().length > 0 ||
+        form.content.trim().length > 0 ||
+        form.category.trim().length > 0 ||
+        form.tags.trim().length > 0
+      );
     }
     const article = detailQuery.data;
     if (!article) return false;
@@ -252,6 +264,43 @@ export default function KnowledgeEditor() {
     );
   }, [detailQuery.data, form, isEdit]);
 
+  // Atalho Ctrl+S / Cmd+S para salvar rapidamente a sub-página ativa (ou disparar submit do artigo).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        if (previewVersion || confirmQuickStatus) return;
+        event.preventDefault();
+        if (activePageId !== null) {
+          handleSavePage();
+        } else {
+          const formEl = document.querySelector('form');
+          formEl?.requestSubmit();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  // Bloqueio SPA (React Router) contra perda de alterações ao clicar no menu lateral.
+  const navBlocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      !allowNavigationRef.current &&
+      (isHomeDirty || isPageDirty) &&
+      currentLocation.pathname !== nextLocation.pathname,
+  );
+
+  // Proteção contra fechamento/reload da aba com alterações não salvas.
+  useEffect(() => {
+    if (!isHomeDirty && !isPageDirty) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isHomeDirty, isPageDirty]);
+
   const guardUnsavedPage = (action: () => void) => {
     if (isPageDirty) {
       setPendingNavAction(() => action);
@@ -267,6 +316,20 @@ export default function KnowledgeEditor() {
     }
     action();
   };
+
+  // Abre automaticamente a sub-página indicada em ?pageId= ao vir do KnowledgeViewer.
+  useEffect(() => {
+    if (!isEdit || !pagesQuery.data) return;
+    const requestedPageId = new URLSearchParams(location.search).get('pageId');
+    if (!requestedPageId || hydratedPageParamRef.current === requestedPageId) return;
+    const node = findPage(pagesQuery.data, requestedPageId);
+    if (!node) return;
+    hydratedPageParamRef.current = requestedPageId;
+    setActivePageId(node.id);
+    setPageTitle(node.title);
+    setPageContent(node.content ?? '');
+    setPageParentId(node.parentPageId ?? '');
+  }, [isEdit, location.search, pagesQuery.data]);
 
   // Seleciona uma sub-página para edição no editor único.
   const applySelectPage = (pageId: string) => {
@@ -351,7 +414,6 @@ export default function KnowledgeEditor() {
         {
           onSuccess: () => {
             toast.success('Página atualizada.');
-            applySelectHome();
           },
           onError: () => toast.error('Falha ao atualizar página.'),
         },
@@ -595,10 +657,12 @@ export default function KnowledgeEditor() {
                 {
                   onSuccess: () => {
                     toast.success('Artigo atualizado e movido para rascunho.');
+                    allowNavigationRef.current = true;
                     navigate(`/knowledge/${id}`);
                   },
                   onError: () => {
                     toast.error('Artigo salvo, mas falhou ao mover para rascunho.');
+                    allowNavigationRef.current = true;
                     navigate(`/knowledge/${id}`);
                   },
                 },
@@ -606,6 +670,7 @@ export default function KnowledgeEditor() {
               return;
             }
             toast.success('Artigo atualizado (rascunho).');
+            allowNavigationRef.current = true;
             navigate(`/knowledge/${id}`);
             return;
           }
@@ -623,10 +688,12 @@ export default function KnowledgeEditor() {
                   ? 'Artigo atualizado e marcado como Interno!'
                   : 'Artigo atualizado e marcado como Somente IA!',
               );
+              allowNavigationRef.current = true;
               navigate(`/knowledge/${id}`);
             },
             onError: () => {
               toast.error('Artigo salvo, mas falhou ao publicar.');
+              allowNavigationRef.current = true;
               navigate(`/knowledge/${id}`);
             },
           });
@@ -650,8 +717,16 @@ export default function KnowledgeEditor() {
 
     createMutation.mutate(payload, {
       onSuccess: (created) => {
+        if (prefill?.fromTicketId) {
+          linkTicketMutation.mutate({
+            ticketId: prefill.fromTicketId,
+            data: { articleId: created.id, note: 'Artigo criado a partir do chamado' },
+          });
+        }
+
         if (targetStatus === 'Draft') {
           toast.success(stayInEditor ? 'Rascunho criado! Agora você pode adicionar imagens e sub-páginas.' : 'Artigo criado como rascunho.');
+          allowNavigationRef.current = true;
           navigate(stayInEditor ? `/knowledge/${created.id}/edit` : `/knowledge/${created.id}`);
           return;
         }
@@ -669,10 +744,12 @@ export default function KnowledgeEditor() {
                 ? 'Artigo criado e marcado como Interno!'
                 : 'Artigo criado e marcado como Somente IA!',
             );
+            allowNavigationRef.current = true;
             navigate(`/knowledge/${created.id}`);
           },
           onError: () => {
             toast.error('Artigo criado, mas falhou ao publicar.');
+            allowNavigationRef.current = true;
             navigate(`/knowledge/${created.id}`);
           },
         });
@@ -1146,56 +1223,150 @@ export default function KnowledgeEditor() {
       />
 
       <ConfirmDialog
-        open={pendingNavAction !== null}
+        open={pendingNavAction !== null || navBlocker.state === 'blocked'}
         title="Descartar alterações não salvas?"
         message="Há alterações ainda não salvas. Deseja sair e descartar essas mudanças?"
         confirmLabel="Descartar"
         onConfirm={() => {
+          if (navBlocker.state === 'blocked') {
+            navBlocker.proceed();
+            return;
+          }
           const action = pendingNavAction;
           setPendingNavAction(null);
+          allowNavigationRef.current = true;
           action?.();
         }}
-        onClose={() => setPendingNavAction(null)}
+        onClose={() => {
+          if (navBlocker.state === 'blocked') navBlocker.reset();
+          setPendingNavAction(null);
+        }}
       />
 
       <Modal
         open={previewVersion !== null}
-        onClose={() => setPreviewVersion(null)}
+        onClose={() => {
+          setPreviewVersion(null);
+          setShowVersionDiff(false);
+        }}
         title={previewVersion ? `Versão v${previewVersion.versionNumber} — ${previewVersion.title}` : 'Versão'}
         maxWidth="max-w-3xl"
       >
         {previewVersion && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-              <Badge color="slate">{statusLabel(previewVersion.status as ArticleStatus)}</Badge>
-              <span>{formatDateTime(previewVersion.createdAt)}</span>
-              {previewVersion.editedBy && <span>por {previewVersion.editedBy}</span>}
-              {previewVersion.changeSummary && <span>— {previewVersion.changeSummary}</span>}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge color="slate">{statusLabel(previewVersion.status as ArticleStatus)}</Badge>
+                <span>{formatDateTime(previewVersion.createdAt)}</span>
+                {previewVersion.editedBy && <span>por {previewVersion.editedBy}</span>}
+                {previewVersion.changeSummary && <span>— {previewVersion.changeSummary}</span>}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setShowVersionDiff((v) => !v)}
+              >
+                {showVersionDiff ? 'Ver renderizado' : 'Comparar com atual (Diff)'}
+              </Button>
             </div>
             <div className="max-h-[55vh] overflow-y-auto rounded-lg border border-border bg-surface-light p-4">
-              <MarkdownViewer source={previewVersion.content || '_Conteúdo vazio._'} articleId={id} />
+              {showVersionDiff ? (
+                <div className="space-y-0.5 font-mono text-xs">
+                  {(() => {
+                    const oldLines = (previewVersion.content || '').split('\n');
+                    const curLines = (form.content || '').split('\n');
+                    const oldSet = new Set(oldLines);
+                    const curSet = new Set(curLines);
+                    const rows: Array<{ type: 'same' | 'removed' | 'added'; text: string }> = [];
+                    for (const line of oldLines) {
+                      rows.push({ type: curSet.has(line) ? 'same' : 'removed', text: line });
+                    }
+                    for (const line of curLines) {
+                      if (!oldSet.has(line)) rows.push({ type: 'added', text: line });
+                    }
+                    return rows.map((row, idx) => (
+                      <div
+                        key={idx}
+                        className={
+                          row.type === 'added'
+                            ? 'bg-success/15 text-success px-2 py-0.5 rounded'
+                            : row.type === 'removed'
+                            ? 'bg-danger/15 text-danger px-2 py-0.5 rounded'
+                            : 'text-muted px-2 py-0.5'
+                        }
+                      >
+                        <span className="mr-2 select-none opacity-70">
+                          {row.type === 'added' ? '+' : row.type === 'removed' ? '-' : ' '}
+                        </span>
+                        {row.text || ' '}
+                      </div>
+                    ));
+                  })()}
+                </div>
+              ) : (
+                <MarkdownViewer source={previewVersion.content || '_Conteúdo vazio._'} articleId={id} />
+              )}
             </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setPreviewVersion(null)}>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setPreviewVersion(null);
+                  setShowVersionDiff(false);
+                }}
+              >
                 Fechar
               </Button>
               <Button
+                variant="ghost"
                 onClick={() => {
-                  applySelectHome();
-                  setForm((prev) => ({
-                    ...prev,
-                    title: previewVersion.title,
-                    content: previewVersion.content,
-                    category: previewVersion.category ?? '',
-                    tags: Array.isArray(previewVersion.tags) ? previewVersion.tags.join(', ') : '',
-                  }));
-                  setPreviewVersion(null);
-                  toast.success(`Conteúdo da v${previewVersion.versionNumber} restaurado no editor — salve para aplicar.`);
+                  guardUnsavedPage(() => {
+                    applySelectHome();
+                    setForm((prev) => ({
+                      ...prev,
+                      title: previewVersion.title,
+                      content: previewVersion.content,
+                      category: previewVersion.category ?? '',
+                      tags: Array.isArray(previewVersion.tags) ? previewVersion.tags.join(', ') : '',
+                    }));
+                    setPreviewVersion(null);
+                    setShowVersionDiff(false);
+                    toast.success(`Conteúdo da v${previewVersion.versionNumber} carregado no editor — salve para aplicar.`);
+                  });
                 }}
               >
-                <Icon name="history" className="h-4 w-4" />
-                Restaurar no editor
+                Carregar no editor
               </Button>
+              {id && (
+                <Button
+                  loading={restoreVersionMutation.isPending}
+                  onClick={() => {
+                    restoreVersionMutation.mutate(
+                      { id, versionNumber: previewVersion.versionNumber },
+                      {
+                        onSuccess: (restored) => {
+                          applySelectHome();
+                          setForm((prev) => ({
+                            ...prev,
+                            title: restored.title,
+                            content: restored.content,
+                            category: restored.category ?? '',
+                            tags: Array.isArray(restored.tags) ? restored.tags.join(', ') : '',
+                          }));
+                          setPreviewVersion(null);
+                          setShowVersionDiff(false);
+                          toast.success(`Versão v${previewVersion.versionNumber} restaurada!`);
+                        },
+                        onError: () => toast.error('Falha ao restaurar versão.'),
+                      },
+                    );
+                  }}
+                >
+                  <Icon name="history" className="h-4 w-4" />
+                  Restaurar agora
+                </Button>
+              )}
             </div>
           </div>
         )}

@@ -117,6 +117,35 @@ export const knowledgeApi = {
   getVersion: (id: string, versionNumber: number) =>
     api.get<ArticleVersion>(`${BASE}/${id}/versions/${versionNumber}`),
 
+  restoreVersion: (id: string, versionNumber: number) =>
+    api.post<KnowledgeArticle>(`${BASE}/${id}/versions/${versionNumber}/restore`),
+
+  getAnalytics: () =>
+    api.get<{
+      totalArticles: number;
+      publishedCount: number;
+      draftCount: number;
+      internalCount: number;
+      aiOnlyCount: number;
+      staleCount: number;
+      aiDisabledCount: number;
+      totalTicketLinks: number;
+      usefulFeedbackCount: number;
+      notUsefulFeedbackCount: number;
+      usefulnessRate: number | null;
+      portalDeflectionsCount?: number;
+      agentUsefulFeedbackCount?: number;
+      avgMttrWithKbMinutes?: number | null;
+      avgMttrWithoutKbMinutes?: number | null;
+      topArticles: Array<{
+        articleId: string;
+        title: string;
+        linkCount: number;
+        usefulCount: number;
+        notUsefulCount: number;
+      }>;
+    }>(`${BASE}/analytics`),
+
   // ── Imagens privadas do artigo (upload em 2 passos) ──────────
   // 1) presign (PUT com TTL 15 min) -> 2) PUT direto no storage ->
   // 3) complete-upload. A leitura usa URL pré-assinada via getImageUrl; o

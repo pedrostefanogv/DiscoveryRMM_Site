@@ -76,7 +76,7 @@ export default function ArticleImagesPanel({
           Imagens do artigo
         </h3>
         <span className="text-xs text-muted">
-          {images.length} imagem{images.length === 1 ? '' : 's'}
+          {images.length} {images.length === 1 ? 'imagem' : 'imagens'}
           {unused > 0 && ` · ${unused} fora do texto`}
         </span>
       </div>
@@ -203,6 +203,13 @@ function ImageRow({
               max={KB_IMAGE_SIZE_MAX_PX}
               value={customPx}
               onChange={(event) => setCustomPx(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                const normalized = normalizeKbImageSize(customPx);
+                if (normalized) onChangeSize(image.id, normalized);
+                setCustomPx('');
+              }}
               onBlur={() => {
                 const normalized = normalizeKbImageSize(customPx);
                 if (normalized) onChangeSize(image.id, normalized);

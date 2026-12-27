@@ -38,6 +38,7 @@ import { useAuthorization } from '@/auth/authorization';
 import TicketChatHistory from './TicketChatHistory';
 import { TicketRunbookPanel } from './TicketRunbookPanel';
 import { TicketKnowledgePanel } from './TicketKnowledgePanel';
+import { useTicketKnowledgeLinks } from '@/hooks/useKnowledge';
 import { TicketRatingCard } from '@/components/tickets/TicketRatingCard';
 import { TicketStateBadge } from '@/components/tickets/TicketStateBadge';
 import { WatchersSection } from '@/components/tickets/WatchersSection';
@@ -1902,6 +1903,8 @@ function TicketSummaryPanel({
   };
 
   const [sidebarTab, setSidebarTab] = useState<'geral' | 'pessoas' | 'gestao' | 'kb'>('geral');
+  const kbLinksQuery = useTicketKnowledgeLinks(ticketId);
+  const kbLinksCount = kbLinksQuery.data?.length ?? 0;
 
   return (
     <Card>
@@ -1944,7 +1947,7 @@ function TicketSummaryPanel({
             { id: 'geral', label: 'Geral' },
             { id: 'pessoas', label: 'Acesso' },
             { id: 'gestao', label: 'Gestão' },
-            { id: 'kb', label: 'Base KB' },
+            { id: 'kb', label: kbLinksCount > 0 ? `Base KB (${kbLinksCount})` : 'Base KB' },
           ] as const
         ).map((tab) => {
           const active = sidebarTab === tab.id;

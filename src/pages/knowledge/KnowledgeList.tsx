@@ -25,6 +25,7 @@ import {
   useDeleteKnowledgeArticle,
   useDepartments,
   useKnowledgeAllArticles,
+  useKnowledgeAnalytics,
   useKnowledgeCategories,
   useKnowledgeChatSearch,
   useKnowledgeSearch,
@@ -592,6 +593,8 @@ export default function KnowledgeList() {
     return items;
   }, [listItems, sortBy, sortDirection, hasArticleListPage]);
 
+  const analyticsQuery = useKnowledgeAnalytics();
+
   const totalItems = listPage
     ? (listPage.returnedItems ?? listItems.length)
     : sortedArticles.length;
@@ -632,15 +635,40 @@ export default function KnowledgeList() {
         </div>
       </PageHeader>
 
-      {listItems.length > 0 && (
+      {(listItems.length > 0 || analyticsQuery.data) && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-light px-4 py-2.5 text-xs">
-          <span className="font-medium text-foreground">Saúde dos embeddings (página atual):</span>
-          <Badge color="success">{embeddingHealth.indexed} indexado(s)</Badge>
-          {embeddingHealth.indexing > 0 && (
-            <Badge color="slate">{embeddingHealth.indexing} indexando</Badge>
+          {listItems.length > 0 && (
+            <>
+              <span className="font-medium text-foreground">Saúde dos embeddings:</span>
+              <Badge color="success">{embeddingHealth.indexed} indexado(s)</Badge>
+              {embeddingHealth.indexing > 0 && (
+                <Badge color="slate">{embeddingHealth.indexing} indexando</Badge>
+              )}
+              {embeddingHealth.disabled > 0 && (
+                <Badge color="warning">{embeddingHealth.disabled} sem IA</Badge>
+              )}
+            </>
           )}
-          {embeddingHealth.disabled > 0 && (
-            <Badge color="warning">{embeddingHealth.disabled} sem IA</Badge>
+          {analyticsQuery.data && (
+            <>
+              <span className="mx-1 text-border">|</span>
+              <span className="font-medium text-foreground">ROI &amp; Governança:</span>
+              <Badge color="accent">{analyticsQuery.data.totalTicketLinks} vínculo(s) em chamados</Badge>
+              {analyticsQuery.data.usefulnessRate !== null && (
+                <Badge color="success">{analyticsQuery.data.usefulnessRate}% úteis</Badge>
+              )}
+              {(analyticsQuery.data.portalDeflectionsCount ?? 0) > 0 && (
+                <Badge color="success">{analyticsQuery.data.portalDeflectionsCount} deflexão(ões) portal</Badge>
+              )}
+              {analyticsQuery.data.avgMttrWithKbMinutes != null && analyticsQuery.data.avgMttrWithoutKbMinutes != null && (
+                <Badge color="slate">
+                  MTTR c/ KB: {Math.round(analyticsQuery.data.avgMttrWithKbMinutes)}min vs s/ KB: {Math.round(analyticsQuery.data.avgMttrWithoutKbMinutes)}min
+                </Badge>
+              )}
+              {analyticsQuery.data.staleCount > 0 && (
+                <Badge color="warning">{analyticsQuery.data.staleCount} sem revisão (&gt;180d)</Badge>
+              )}
+            </>
           )}
         </div>
       )}

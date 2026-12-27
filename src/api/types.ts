@@ -2955,9 +2955,11 @@ export interface TicketKnowledgeLinkResponse {
   articleId: string;
   articleTitle: string;
   category: string | null;
+  status?: string | null;
   linkedBy: string | null;
   note: string | null;
   linkedAt: string;
+  feedbackUseful?: boolean | null;
 }
 
 export interface ArticleVersion {
@@ -3046,7 +3048,7 @@ export interface LinkTicketKnowledgeRequest {
 }
 
 export interface TicketKnowledgeSuggestQuery {
-  q: string;
+  q?: string;
   clientId?: string;
   siteId?: string;
   departmentId?: string;
