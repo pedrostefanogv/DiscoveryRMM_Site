@@ -1517,9 +1517,9 @@ function DeleteTicketButton({
         loading={deleteTicket.isPending}
         aria-label="Excluir chamado"
         title="Excluir chamado"
-        className={`text-danger hover:bg-danger/10 ${iconOnly ? 'h-8 w-8 p-0' : ''}`}
+        className={`text-danger hover:bg-danger/10 ${iconOnly ? 'h-9 w-9 shrink-0 !p-0' : ''}`}
       >
-        <Icon name="delete" className="h-4 w-4" />
+        <Icon name="delete" className="h-4 w-4 shrink-0" />
         {!iconOnly && ' Excluir'}
       </Button>
       <ConfirmDialog
@@ -1923,9 +1923,9 @@ function TicketSummaryPanel({
                 disabled={isRefreshing}
                 aria-label="Atualizar chamado"
                 title="Atualizar dados e comentários do chamado"
-                className="h-8 w-8 p-0 text-muted hover:text-foreground"
+                className="h-9 w-9 shrink-0 !p-0 text-muted-foreground hover:text-foreground"
               >
-                <Icon name="refresh" className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                <Icon name="refresh" className={`h-4 w-4 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`} />
               </Button>
             )}
             {capabilities.canDelete && (
