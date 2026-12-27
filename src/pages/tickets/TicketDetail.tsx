@@ -408,20 +408,7 @@ export default function TicketDetail() {
               ) : tab === 'ai' && capabilitiesLoading ? (
                 <Loading />
               ) : tab === 'ai' && capabilities.canTreat ? (
-                <TicketAiPanel
-                  ticket={t}
-                  commentsCount={comments.data?.items?.length ?? 0}
-                  onUseInternalNote={(content) => {
-                    setCommentSeed({
-                      nonce: Date.now(),
-                      content,
-                      isInternal: true,
-                    });
-                    setTab('comments');
-                    toast.success('Resumo enviado para o rascunho como nota interna.');
-                  }}
-                  onOpenComments={() => setTab('comments')}
-                />
+                <TicketAiPanel ticket={t} />
               ) : tab === 'chat' ? (
                 // Lista + histórico (somente leitura): a conversa ao vivo fica
                 // na janela separada, para sobreviver à navegação do atendente.
@@ -580,17 +567,7 @@ function TicketAiMetadata({
   );
 }
 
-function TicketAiPanel({
-  ticket,
-  commentsCount,
-  onUseInternalNote,
-  onOpenComments,
-}: {
-  ticket: Ticket;
-  commentsCount: number;
-  onUseInternalNote: (content: string) => void;
-  onOpenComments: () => void;
-}) {
+function TicketAiPanel({ ticket }: { ticket: Ticket }) {
   const executiveSummary = useTicketExecutiveSummary(ticket.id);
   const regenerateSummary = useTicketAiSummary(ticket.id);
   const triage = useTicketAiTriage(ticket.id);
@@ -658,31 +635,13 @@ function TicketAiPanel({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-border bg-surface-light p-4 text-sm text-muted-foreground">
-        <p className="font-medium text-foreground">Assistente de IA do ticket</p>
-        <p className="mt-1 text-muted">
-          Consolida automaticamente o resumo executivo, sugere triagem em um clique e gera rascunhos de Base de Conhecimento. A sugestão de resposta ao solicitante fica disponível diretamente na aba Comentários.
-        </p>
-      </div>
-
-      {/* Card 1: Resumo executivo automático */}
+      {/* Resumo executivo automático */}
       <div className="rounded-xl border border-border bg-surface-light p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">Resumo executivo</h3>
-            <p className="text-xs text-muted">
-              Consolida problema, ações realizadas, pendências e status atual para consulta rápida.
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={handleRegenerateSummary}
-            loading={regenerateSummary.isPending}
-          >
-            <Icon name="refresh" className="h-4 w-4" />{' '}
-            {execData?.summary ? 'Regerar' : 'Gerar resumo'}
-          </Button>
+        <div>
+          <h3 className="text-sm font-semibold text-foreground">Resumo executivo</h3>
+          <p className="text-xs text-muted">
+            Consolida problema, ações realizadas, pendências e status atual para consulta rápida.
+          </p>
         </div>
 
         {execData && (
@@ -714,6 +673,11 @@ function TicketAiPanel({
             {freshAgeLabel && (
               <Badge color="slate">{freshAgeLabel}</Badge>
             )}
+            {execData.summary && execData.includesInternalNotes && (
+              <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                Contém notas internas — uso interno
+              </span>
+            )}
           </div>
         )}
 
@@ -736,54 +700,17 @@ function TicketAiPanel({
             <p className="mt-1 text-xs opacity-90">
               Foram detectados padrões suspeitos de prompt injection no conteúdo deste chamado. O LLM não foi acionado.
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="ghost" onClick={onOpenComments}>
-                Responder nos Comentários ({commentsCount})
-              </Button>
-            </div>
           </div>
         ) : execData?.summary ? (
           <div className="mt-4 space-y-3">
             {execData.status === 'failed' && (
               <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-                A última tentativa automática de atualização falhou. Exibindo o último resumo salvo; clique em <strong>Regerar</strong> para tentar novamente.
+                A última tentativa automática de atualização falhou. Exibindo o último resumo salvo; clique em <strong>Regerar resumo</strong> para tentar novamente.
               </div>
             )}
             <div className="rounded-lg border border-border bg-surface p-4">
               <MarkdownViewer source={execData.summary} />
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    void copyTextToClipboard(
-                      execData.summary ?? '',
-                      'Resumo copiado para a área de transferência.',
-                    )
-                  }
-                >
-                  <Icon name="content_copy" className="h-4 w-4" /> Copiar
-                </Button>
-                {execData.includesInternalNotes && (
-                  <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                    Contém notas internas — uso interno
-                  </span>
-                )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => onUseInternalNote(execData.summary ?? '')}
-                >
-                  <Icon name="lock" className="h-4 w-4" /> Salvar como nota interna
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={onOpenComments}
-                >
-                  <Icon name="chat" className="h-4 w-4" /> Responder nos Comentários ({commentsCount})
-                </Button>
-              </div>
-              <p className="mt-2 text-[11px] text-muted">
+              <p className="mt-3 text-[11px] text-muted">
                 Modelo {execData.modelVersion ?? 'desconhecido'} • {execData.tokensUsed} tokens
               </p>
             </div>
@@ -792,13 +719,8 @@ function TicketAiPanel({
           <div className="mt-4 rounded-lg border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
             <p className="font-medium">Falha ao gerar o resumo executivo.</p>
             <p className="mt-1 text-xs opacity-90">
-              A geração automática falhou na última tentativa. Tente regerar manualmente.
+              A geração automática falhou na última tentativa. Tente regerar manualmente abaixo.
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="ghost" onClick={onOpenComments}>
-                Responder nos Comentários ({commentsCount})
-              </Button>
-            </div>
           </div>
         ) : (
           <div className="mt-4 rounded-lg border border-dashed border-border bg-surface p-4 text-sm text-muted">
@@ -809,101 +731,113 @@ function TicketAiPanel({
                   : 'Ainda não há resumo executivo gerado. O resumo automático é disparado conforme o limite de atividade configurado ou ao encerrar o chamado.'
                 : 'Ainda não há resumo executivo gerado para este chamado.'}
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="ghost" onClick={onOpenComments}>
-                Responder nos Comentários ({commentsCount})
-              </Button>
-            </div>
           </div>
         )}
       </div>
 
-      <div className="rounded-xl border border-border bg-surface-light p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">Triagem automática</h3>
-            <p className="text-xs text-muted">
-              Sugere categoria, prioridade e departamento para o chamado.
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() =>
-              triage.mutate(ticket.id, {
-                onError: (error) => {
-                  toast.error(
-                    error instanceof Error ? error.message : 'Erro ao gerar triagem.',
-                  );
-                },
-              })
-            }
-            loading={triage.isPending}
-          >
-            Gerar triagem
-          </Button>
-        </div>
+      {/* Área compacta de ações de IA */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-light px-4 py-3">
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={handleRegenerateSummary}
+          loading={regenerateSummary.isPending}
+        >
+          <Icon name="refresh" className="h-4 w-4" />{' '}
+          {execData?.summary ? 'Regerar resumo' : 'Gerar resumo'}
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() =>
+            triage.mutate(ticket.id, {
+              onError: (error) => {
+                toast.error(
+                  error instanceof Error ? error.message : 'Erro ao gerar triagem.',
+                );
+              },
+            })
+          }
+          loading={triage.isPending}
+        >
+          Gerar triagem
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={draftKb.isPending && !draftKb.variables?.persist}
+          disabled={draftKb.isPending}
+          onClick={() =>
+            draftKb.mutate(
+              { id: ticket.id, persist: false },
+              {
+                onSuccess: () => toast.success('Prévia do artigo gerada.'),
+                onError: (err) => toast.error(err instanceof Error && err.message ? err.message : 'Erro ao gerar rascunho de KB.'),
+              },
+            )
+          }
+        >
+          Gerar prévia do artigo (KB)
+        </Button>
+        <Button
+          size="sm"
+          loading={draftKb.isPending && Boolean(draftKb.variables?.persist)}
+          disabled={draftKb.isPending}
+          onClick={() =>
+            draftKb.mutate(
+              { id: ticket.id, persist: true },
+              {
+                onSuccess: () => toast.success('Rascunho salvo na Base de Conhecimento!'),
+                onError: (err) => toast.error(err instanceof Error && err.message ? err.message : 'Erro ao salvar rascunho na KB.'),
+              },
+            )
+          }
+        >
+          Salvar rascunho na Base
+        </Button>
+      </div>
 
-        {triage.data && (
-          <div className="mt-4 rounded-lg border border-border bg-surface-light p-4">
-            {parsedTriage ? (
-              <>
-                <div className="flex flex-wrap gap-2">
-                  {parsedTriage.priority && (
-                    <Badge color={getTicketPriorityMeta(parsedTriage.priority).color}>
-                      {getTicketPriorityMeta(parsedTriage.priority).label}
-                    </Badge>
-                  )}
-                  {parsedTriage.category && (
-                    <Badge color="accent">Categoria: {parsedTriage.category}</Badge>
-                  )}
-                  {parsedTriage.department && (
-                    <Badge color="slate">Depto sugerido: {parsedTriage.department}</Badge>
-                  )}
-                </div>
-
-                {parsedTriage.reasoning && (
-                  <div className="mt-3">
-                    <MarkdownViewer source={parsedTriage.reasoning} />
-                  </div>
+      {triage.data && (
+        <div className="rounded-xl border border-border bg-surface-light p-4">
+          <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
+            Resultado da triagem
+          </h4>
+          {parsedTriage ? (
+            <>
+              <div className="flex flex-wrap gap-2">
+                {parsedTriage.priority && (
+                  <Badge color={getTicketPriorityMeta(parsedTriage.priority).color}>
+                    {getTicketPriorityMeta(parsedTriage.priority).label}
+                  </Badge>
                 )}
-
+                {parsedTriage.category && (
+                  <Badge color="accent">Categoria: {parsedTriage.category}</Badge>
+                )}
                 {parsedTriage.department && (
-                  <p className="mt-3 text-xs text-muted">
-                    Departamento sugerido: use a linha "Departamento" do Resumo geral para transferir o chamado.
-                  </p>
+                  <Badge color="slate">Depto sugerido: {parsedTriage.department}</Badge>
                 )}
+              </div>
 
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    onClick={handleApplyTriage}
-                    loading={updateTicket.isPending}
-                  >
-                    Aplicar categoria e prioridade
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      void copyTextToClipboard(
-                        triage.data?.suggestion ?? '',
-                        'Saída da triagem copiada para a área de transferência.',
-                      )
-                    }
-                  >
-                    <Icon name="content_copy" className="h-4 w-4" /> Copiar saida
-                  </Button>
+              {parsedTriage.reasoning && (
+                <div className="mt-3">
+                  <MarkdownViewer source={parsedTriage.reasoning} />
                 </div>
-              </>
-            ) : (
-              <div className="space-y-3">
-                <p className="text-sm text-muted-foreground">
-                   A IA retornou uma saída não estruturada. O conteúdo bruto continua disponível abaixo.
+              )}
+
+              {parsedTriage.department && (
+                <p className="mt-3 text-xs text-muted">
+                  Departamento sugerido: use a linha "Departamento" do Resumo geral para transferir o chamado.
                 </p>
-                <div className="rounded-lg border border-border bg-surface p-3">
-                  <MarkdownViewer source={triage.data.suggestion} />
-                </div>
+              )}
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  onClick={handleApplyTriage}
+                  loading={updateTicket.isPending}
+                >
+                  Aplicar categoria e prioridade
+                </Button>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -914,62 +848,43 @@ function TicketAiPanel({
                     )
                   }
                 >
-                  <Icon name="content_copy" className="h-4 w-4" /> Copiar saida
+                  <Icon name="content_copy" className="h-4 w-4" /> Copiar saída
                 </Button>
               </div>
-            )}
+            </>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                A IA retornou uma saída não estruturada. O conteúdo bruto continua disponível abaixo.
+              </p>
+              <div className="rounded-lg border border-border bg-surface p-3">
+                <MarkdownViewer source={triage.data.suggestion} />
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  void copyTextToClipboard(
+                    triage.data?.suggestion ?? '',
+                    'Saída da triagem copiada para a área de transferência.',
+                  )
+                }
+              >
+                <Icon name="content_copy" className="h-4 w-4" /> Copiar saída
+              </Button>
+            </div>
+          )}
 
-            <TicketAiMetadata data={triage.data} />
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-xl border border-border bg-surface-light p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">Artigo de Base de Conhecimento (KB)</h3>
-            <p className="text-xs text-muted">
-              Gera um rascunho em Markdown anonimizado a partir da resolução deste chamado.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              loading={draftKb.isPending && !draftKb.variables?.persist}
-              disabled={draftKb.isPending}
-              onClick={() =>
-                draftKb.mutate(
-                  { id: ticket.id, persist: false },
-                  {
-                    onSuccess: () => toast.success('Prévia do artigo gerada.'),
-                    onError: (err) => toast.error(err instanceof Error && err.message ? err.message : 'Erro ao gerar rascunho de KB.'),
-                  },
-                )
-              }
-            >
-              Gerar prévia
-            </Button>
-            <Button
-              size="sm"
-              loading={draftKb.isPending && Boolean(draftKb.variables?.persist)}
-              disabled={draftKb.isPending}
-              onClick={() =>
-                draftKb.mutate(
-                  { id: ticket.id, persist: true },
-                  {
-                    onSuccess: () => toast.success('Rascunho salvo na Base de Conhecimento!'),
-                    onError: (err) => toast.error(err instanceof Error && err.message ? err.message : 'Erro ao salvar rascunho na KB.'),
-                  },
-                )
-              }
-            >
-              Salvar rascunho na Base
-            </Button>
-          </div>
+          <TicketAiMetadata data={triage.data} />
         </div>
-        {draftKb.data?.content && (
-          <div className="mt-4 rounded-lg border border-border bg-surface p-4">
+      )}
+
+      {draftKb.data?.content && (
+        <div className="rounded-xl border border-border bg-surface-light p-4">
+          <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
+            Prévia do Artigo de Base de Conhecimento (KB)
+          </h4>
+          <div className="rounded-lg border border-border bg-surface p-4">
             <MarkdownViewer source={draftKb.data.content} />
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <Button
@@ -989,8 +904,8 @@ function TicketAiPanel({
               </Link>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

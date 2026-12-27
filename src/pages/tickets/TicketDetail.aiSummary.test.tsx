@@ -307,9 +307,7 @@ describe("TicketDetail Aba IA e Resumo Executivo", () => {
     expect(
       await screen.findByText(/Acesso bloqueado no ERP\./i, {}, { timeout: 5000 }),
     ).toBeTruthy();
-    const copyBtn = screen.getByRole("button", { name: /Copiar/i });
-    const notice = screen.getByText("Contém notas internas — uso interno");
-    expect(notice.parentElement).toBe(copyBtn.parentElement);
+    expect(screen.getByText("Contém notas internas — uso interno")).toBeTruthy();
     expect(screen.getByText(/Atualizado há \d+ min/)).toBeTruthy();
   });
 
@@ -392,7 +390,7 @@ describe("TicketDetail Aba IA e Resumo Executivo", () => {
     ).toBeTruthy();
   });
 
-  it("suporta Regerar (force: true), Copiar e Salvar como nota interna", async () => {
+  it("suporta Regerar resumo (force: true) e exibe barra compacta sem botoes extras no resumo", async () => {
     const regenerated = makeSummary({
       summary: "- **Situação atual:** Resumo regerado com sucesso.",
       tokensUsed: 245,
@@ -404,17 +402,22 @@ describe("TicketDetail Aba IA e Resumo Executivo", () => {
       await screen.findByText(/Acesso bloqueado no ERP\./i, {}, { timeout: 5000 }),
     ).toBeTruthy();
 
-    // Copiar
-    fireEvent.click(screen.getByRole("button", { name: /Copiar/i }));
-    await waitFor(() => {
-      expect(clipboardWriteTextMock).toHaveBeenCalledWith(
-        expect.stringContaining("Acesso bloqueado no ERP."),
-      );
-    });
+    // Cards antigos e botoes removidos do resumo executivo nao devem existir
+    expect(screen.queryByText("Assistente de IA do ticket")).toBeNull();
+    expect(screen.queryByText("Triagem automática")).toBeNull();
+    expect(screen.queryByText("Artigo de Base de Conhecimento (KB)")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Copiar$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Salvar como nota interna/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Responder nos Comentários/i })).toBeNull();
+
+    // Barra compacta de acoes deve conter os botoes solicitados
+    const regerarBtn = screen.getByRole("button", { name: /Regerar resumo/i });
+    expect(screen.getByRole("button", { name: /Gerar triagem/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Gerar prévia do artigo \(KB\)/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Salvar rascunho na Base/i })).toBeTruthy();
 
     // Regerar -> force=true
-    const regerarButtons = screen.getAllByRole("button", { name: /Regerar/i });
-    fireEvent.click(regerarButtons[0]);
+    fireEvent.click(regerarBtn);
     await waitFor(() => {
       expect(apiPostMock).toHaveBeenCalledWith(
         `/api/v1/tickets/${TICKET_ID}/ai/summarize?force=true`,
@@ -424,37 +427,6 @@ describe("TicketDetail Aba IA e Resumo Executivo", () => {
     expect(
       await screen.findByText(/Resumo regerado com sucesso\./i, {}, { timeout: 5000 }),
     ).toBeTruthy();
-
-    // Salvar como nota interna -> muda para Comentarios, preenche rascunho e marca Nota interna
-    fireEvent.click(screen.getByRole("button", { name: /Salvar como nota interna/i }));
-
-    await waitFor(() => {
-      const tablist = getMainTablist();
-      expect(within(tablist).getByRole("tab", { name: /Comentários/i }).getAttribute("aria-selected")).toBe("true");
-    });
-    const composer = screen.getByPlaceholderText(/Escreva uma nota interna/i) as HTMLTextAreaElement;
-    expect(composer.value).toContain("Resumo regerado com sucesso.");
-    const internalCheckbox = screen.getByLabelText(/Nota interna/i) as HTMLInputElement;
-    expect(internalCheckbox.checked).toBe(true);
-  });
-
-  it("Responder nos Comentarios (N) alterna para Comentarios sem voltar para IA", async () => {
-    render(<TicketDetail />, { wrapper: createWrapper() });
-    expect(
-      await screen.findByText(/Acesso bloqueado no ERP\./i, {}, { timeout: 5000 }),
-    ).toBeTruthy();
-
-    const responderBtn = screen.getByRole("button", {
-      name: new RegExp(`Responder nos Comentários \\(${COMMENTS.length}\\)`, "i"),
-    });
-    fireEvent.click(responderBtn);
-
-    await waitFor(() => {
-      const tablist = getMainTablist();
-      expect(within(tablist).getByRole("tab", { name: /Comentários/i }).getAttribute("aria-selected")).toBe("true");
-      expect(within(tablist).getByRole("tab", { name: /^IA$/i }).getAttribute("aria-selected")).toBe("false");
-    });
-    expect(screen.getByPlaceholderText(/Escreva um comentário/i)).toBeTruthy();
   });
 
   it("abre em Comentarios sem aba IA quando canTreat = false", async () => {
@@ -663,30 +635,12 @@ describe("TicketDetail Aba IA e Resumo Executivo", () => {
     expect(await screen.findByText("Desatualizado")).toBeTruthy();
   });
 
-  it("nao reaplica rascunho de 'Salvar como nota interna' nem remarca Nota interna ao alternar abas", async () => {
-    render(<TicketDetail />, { wrapper: createWrapper() });
-    expect(
-      await screen.findByText(/Acesso bloqueado no ERP\./i, {}, { timeout: 5000 }),
-    ).toBeTruthy();
+  it("preserva rascunho do comentario ao alternar abas", async () => {
+    render(<TicketDetail />, { wrapper: createWrapper(`/tickets/${TICKET_ID}?tab=comments`) });
+    const composer = await screen.findByPlaceholderText(/Escreva um comentário/i) as HTMLTextAreaElement;
 
-    fireEvent.click(screen.getByRole("button", { name: /Salvar como nota interna/i }));
-
-    await waitFor(() => {
-      const tablist = getMainTablist();
-      expect(within(tablist).getByRole("tab", { name: /Comentários/i }).getAttribute("aria-selected")).toBe("true");
-    });
-
-    const composer = screen.getByPlaceholderText(/Escreva uma nota interna/i) as HTMLTextAreaElement;
-    expect(composer.value).toContain("Acesso bloqueado no ERP.");
-    const internalCheckbox = screen.getByLabelText(/Nota interna/i) as HTMLInputElement;
-    expect(internalCheckbox.checked).toBe(true);
-
-    // Edita o rascunho e desmarca Nota interna
     fireEvent.change(composer, { target: { value: "Rascunho editado pelo tecnico" } });
-    fireEvent.click(internalCheckbox);
-    expect(internalCheckbox.checked).toBe(false);
 
-    // Sai para Timeline e volta para Comentarios: o seed ja consumido nao deve sobrescrever
     const tablist = getMainTablist();
     fireEvent.click(within(tablist).getByRole("tab", { name: /Timeline/i }));
     await waitFor(() => {
@@ -700,8 +654,6 @@ describe("TicketDetail Aba IA e Resumo Executivo", () => {
 
     const restoredComposer = screen.getByPlaceholderText(/Escreva um comentário/i) as HTMLTextAreaElement;
     expect(restoredComposer.value).toBe("Rascunho editado pelo tecnico");
-    const restoredCheckbox = screen.getByLabelText(/Nota interna/i) as HTMLInputElement;
-    expect(restoredCheckbox.checked).toBe(false);
   });
 
   it("exibe loading para ?tab=bogus enquanto capabilitiesLoading = true e abre na aba IA quando canTreat = true resolve", async () => {
