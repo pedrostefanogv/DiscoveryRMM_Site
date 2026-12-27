@@ -255,10 +255,7 @@ export default function TicketDetail() {
     : resolveUserDisplayName(iamUsersById, t.assignedToUserId);
   const assignedEmail =
     assignedUser?.email && assignedUser.email !== assignedDisplayName ? assignedUser.email : null;
-  const knowledgeQuery = new URLSearchParams();
-  if (t.clientId) knowledgeQuery.set('clientId', t.clientId);
-  if (t.siteId) knowledgeQuery.set('siteId', t.siteId);
-  const knowledgeUrl = `/knowledge${knowledgeQuery.toString() ? `?${knowledgeQuery.toString()}` : ''}`;
+  const isClosedTicket = Boolean(t.closedAt) || currentState?.isFinal === true;
 
   return (
     <div className="space-y-6">
@@ -268,67 +265,22 @@ export default function TicketDetail() {
         description={`Criado em ${formatDate(t.createdAt)}${t.closedAt ? ` · Encerrado em ${formatDate(t.closedAt)}` : ''}`}
         onBack={() => navigate('/tickets')}
       >
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Status & alertas */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge color={p.color}>{p.label}</Badge>
-            {currentState && (
-              <TicketStateBadge name={currentState.name} color={currentState.color} />
-            )}
-            {(approvalsSummary.data?.pendingCount ?? 0) > 0 && (
-              <Badge color="warning">
-                <Icon name="verified_user" className="mr-1 inline h-3.5 w-3.5" />
-                Aprovação ({approvalsSummary.data!.pendingCount})
-              </Badge>
-            )}
-            {otherViewers.length > 0 && (
-              <span title={otherViewers.map(v => v.displayName).join(', ')}>
-                <Badge color="warning">
-                  <Icon name="visibility" className="mr-1 inline h-3.5 w-3.5" />
-                  {otherViewers.length === 1
-                    ? `${otherViewers[0].displayName} visualizando`
-                    : `${otherViewers[0].displayName} +${otherViewers.length - 1}`}
-                </Badge>
-              </span>
-            )}
-          </div>
-
-          <span className="hidden h-5 w-px bg-border sm:inline-block" aria-hidden="true" />
-
-          {/* Barra de ações unificada */}
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 shadow-xs">
-            <ReopenButton
-              ticketId={t.id}
-              isClosed={Boolean(t.closedAt) || currentState?.isFinal === true}
-              canReopen={capabilities.canTreat || capabilities.isRequester}
-            />
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                void ticket.refetch();
-                void comments.refetch();
-              }}
-              disabled={ticket.isFetching || comments.isFetching}
-              title="Atualizar dados e comentários do chamado"
-            >
-              <Icon name="refresh" className={`h-4 w-4 ${ticket.isFetching || comments.isFetching ? 'animate-spin' : ''}`} />
-              Atualizar
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => navigate(knowledgeUrl)}
-              title="Abrir catálogo da Base de Conhecimento"
-            >
-              <Icon name="menu_book" className="h-4 w-4" />
-              Base KB
-            </Button>
-            {capabilities.canDelete && (
-              <DeleteTicketButton ticketId={t.id} title={t.title} />
-            )}
-          </div>
-        </div>
+        {(approvalsSummary.data?.pendingCount ?? 0) > 0 && (
+          <Badge color="warning">
+            <Icon name="verified_user" className="mr-1 inline h-3.5 w-3.5" />
+            Aprovação ({approvalsSummary.data!.pendingCount})
+          </Badge>
+        )}
+        {otherViewers.length > 0 && (
+          <span title={otherViewers.map(v => v.displayName).join(', ')}>
+            <Badge color="warning">
+              <Icon name="visibility" className="mr-1 inline h-3.5 w-3.5" />
+              {otherViewers.length === 1
+                ? `${otherViewers[0].displayName} visualizando`
+                : `${otherViewers[0].displayName} +${otherViewers.length - 1}`}
+            </Badge>
+          </span>
+        )}
       </PageHeader>
 
       {isMobileViewport && (
@@ -516,6 +468,12 @@ export default function TicketDetail() {
             closedAt={t.closedAt}
             templateName={t.templateName}
             currentStateId={t.workflowStateId}
+            isClosed={isClosedTicket}
+            isRefreshing={ticket.isFetching || comments.isFetching}
+            onRefresh={() => {
+              void ticket.refetch();
+              void comments.refetch();
+            }}
           />
         </div>
       </div>
@@ -1514,7 +1472,15 @@ export function TicketOpeningSection({ ticket }: { ticket: Ticket }) {
  * Move o chamado para a lixeira (soft delete no backend).
  * Confirma com o usuário e volta para a lista de chamados.
  */
-function DeleteTicketButton({ ticketId, title }: { ticketId: string; title: string }) {
+function DeleteTicketButton({
+  ticketId,
+  title,
+  iconOnly = false,
+}: {
+  ticketId: string;
+  title: string;
+  iconOnly?: boolean;
+}) {
   const navigate = useNavigate();
   const deleteTicket = useDeleteTicket();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -1544,9 +1510,10 @@ function DeleteTicketButton({ ticketId, title }: { ticketId: string; title: stri
         loading={deleteTicket.isPending}
         aria-label="Excluir chamado"
         title="Excluir chamado"
-        className="text-danger hover:bg-danger/10"
+        className={`text-danger hover:bg-danger/10 ${iconOnly ? 'h-8 w-8 p-0' : ''}`}
       >
-        <Icon name="delete" className="h-4 w-4" /> Excluir
+        <Icon name="delete" className="h-4 w-4" />
+        {!iconOnly && ' Excluir'}
       </Button>
       <ConfirmDialog
         open={confirmOpen}
@@ -1588,6 +1555,9 @@ function TicketSummaryPanel({
   updatedAt,
   closedAt,
   templateName,
+  isClosed = false,
+  isRefreshing = false,
+  onRefresh,
 }: {
   ticketId: string;
   ticketTitle: string;
@@ -1613,6 +1583,9 @@ function TicketSummaryPanel({
   updatedAt: string;
   closedAt: string | null;
   templateName?: string | null;
+  isClosed?: boolean;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
 }) {
   // Capacidades NESTE chamado: decidem se o usuário pode alterar o estado
   // (fechar) e quais destinos são válidos para ele. Vem do backend para o
@@ -1706,8 +1679,8 @@ function TicketSummaryPanel({
 
   // Só faz sentido oferecer "alterar estado" se houver algum destino permitido.
   const canChangeState = capabilities.canTreat || (capabilities.canClose && allowedStates.length > 0);
-  const currentStateName =
-    (workflowStates.data ?? []).find((state) => state.id === currentStateId)?.name ?? 'Não definido';
+  const currentStateObj = (workflowStates.data ?? []).find((state) => state.id === currentStateId);
+  const currentStateName = currentStateObj?.name ?? 'Não definido';
 
   const saveState = () => {
     if (!selectedState || selectedState === currentStateId) return;
@@ -1928,6 +1901,31 @@ function TicketSummaryPanel({
       <CardHeader
         title="Resumo geral"
         subtitle="Detalhes do chamado e status de SLA"
+        action={
+          <div className="flex items-center gap-1">
+            <ReopenButton
+              ticketId={ticketId}
+              isClosed={isClosed}
+              canReopen={capabilities.canTreat || capabilities.isRequester}
+            />
+            {onRefresh && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={onRefresh}
+                disabled={isRefreshing}
+                aria-label="Atualizar chamado"
+                title="Atualizar dados e comentários do chamado"
+                className="h-8 w-8 p-0 text-muted hover:text-foreground"
+              >
+                <Icon name="refresh" className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+              </Button>
+            )}
+            {capabilities.canDelete && (
+              <DeleteTicketButton ticketId={ticketId} title={ticketTitle} iconOnly />
+            )}
+          </div>
+        }
       />
       <div
         role="tablist"
@@ -1969,7 +1967,11 @@ function TicketSummaryPanel({
           <dt className="text-muted">Estado</dt>
           <dd className="text-foreground">
             <div className="flex items-start justify-between gap-2">
-              <Badge color="slate">{currentStateName}</Badge>
+              {currentStateObj?.color ? (
+                <TicketStateBadge name={currentStateName} color={currentStateObj.color} />
+              ) : (
+                <Badge color="slate">{currentStateName}</Badge>
+              )}
               {canChangeState && (
                 <button
                   type="button"
