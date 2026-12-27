@@ -22,6 +22,15 @@ export function useTicketAiTriage(ticketId?: string) {
   };
 }
 
+export function useTicketExecutiveSummary(ticketId: string, enabled = true) {
+  return useQuery({
+    queryKey: ["ticket-ai", "executive-summary", ticketId] as const,
+    queryFn: () => ticketAiApi.getSummary(ticketId),
+    enabled: !!ticketId && enabled,
+    retry: false,
+  });
+}
+
 export function useTicketAiSummary(ticketId?: string) {
   const qc = useQueryClient();
   const key = ["ticket-ai", "summary", ticketId ?? ""] as const;
@@ -32,9 +41,15 @@ export function useTicketAiSummary(ticketId?: string) {
     staleTime: Infinity,
   });
   const mutation = useMutation({
-    mutationFn: (id: string) => ticketAiApi.summarize(id),
-    onSuccess: (data, id) => {
+    mutationFn: (vars: string | { id: string; force?: boolean }) => {
+      const id = typeof vars === "string" ? vars : vars.id;
+      const force = typeof vars === "string" ? false : Boolean(vars.force);
+      return ticketAiApi.summarize(id, force);
+    },
+    onSuccess: (data, vars) => {
+      const id = typeof vars === "string" ? vars : vars.id;
       qc.setQueryData(["ticket-ai", "summary", id], data);
+      qc.setQueryData(["ticket-ai", "executive-summary", id], data);
     },
   });
   return {

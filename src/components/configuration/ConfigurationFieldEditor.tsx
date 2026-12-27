@@ -92,6 +92,7 @@ export function ConfigurationFieldEditor({
   const [showDiff, setShowDiff] = useState(false);
   const [showAiAdvanced, setShowAiAdvanced] = useState(false);
   const [showAiEmbedding, setShowAiEmbedding] = useState(false);
+  const [showAiExecutiveSummary, setShowAiExecutiveSummary] = useState(false);
   const isReadOnly = !!locked;
   const inputDisabled = isReadOnly || (!!disableInheritance ? false : inherited);
   const isOverrideScope = scope === "client" || scope === "site";
@@ -214,6 +215,48 @@ export function ConfigurationFieldEditor({
       } else {
         base[key] = next === "true";
       }
+    }
+
+    onValueChange(JSON.stringify(base, null, 2));
+  };
+
+  const jsonProcedurePromptValue = (procKey: string): string => {
+    if (
+      !aiParsedValue ||
+      Array.isArray(aiParsedValue) ||
+      !aiParsedValue.procedurePrompts ||
+      typeof aiParsedValue.procedurePrompts !== "object" ||
+      Array.isArray(aiParsedValue.procedurePrompts)
+    ) {
+      return "";
+    }
+    const raw = (aiParsedValue.procedurePrompts as Record<string, unknown>)[procKey];
+    return typeof raw === "string" ? raw : "";
+  };
+
+  const updateNestedProcedurePrompt = (procKey: string, nextValue: string) => {
+    const base =
+      aiParsedValue && typeof aiParsedValue === "object" && !Array.isArray(aiParsedValue)
+        ? { ...aiParsedValue }
+        : {};
+
+    const existingPrompts =
+      base.procedurePrompts &&
+      typeof base.procedurePrompts === "object" &&
+      !Array.isArray(base.procedurePrompts)
+        ? { ...(base.procedurePrompts as Record<string, unknown>) }
+        : {};
+
+    if (!nextValue.trim()) {
+      delete existingPrompts[procKey];
+    } else {
+      existingPrompts[procKey] = nextValue;
+    }
+
+    if (Object.keys(existingPrompts).length === 0) {
+      delete base.procedurePrompts;
+    } else {
+      base.procedurePrompts = existingPrompts;
     }
 
     onValueChange(JSON.stringify(base, null, 2));
@@ -547,6 +590,255 @@ export function ConfigurationFieldEditor({
               )}
               </div>
             )}
+
+            {/* Resumo Executivo Automático de Chamados (herdável) */}
+            <div className="rounded-lg border border-border bg-surface-light p-2">
+              <button
+                type="button"
+                onClick={() => setShowAiExecutiveSummary((prev) => !prev)}
+                className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-surface-light"
+              >
+                <span>Resumo Executivo Automático de Chamados</span>
+                {showAiExecutiveSummary ? (
+                  <Icon name="expand_less" className="h-4 w-4" />
+                ) : (
+                  <Icon name="expand_more" className="h-4 w-4" />
+                )}
+              </button>
+
+              {showAiExecutiveSummary && (
+                <div className="mt-2 space-y-4 p-2">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Select
+                      label="Resumo executivo automático"
+                      value={jsonStringValue("executiveSummaryAutoEnabled")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryAutoEnabled",
+                          event.target.value,
+                          "boolean",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      options={[
+                        { value: "", label: "Herdar / Padrão" },
+                        { value: "true", label: "Ativado" },
+                        { value: "false", label: "Desativado" },
+                      ]}
+                    />
+                    <Select
+                      label="Incluir notas internas"
+                      value={jsonStringValue("executiveSummaryIncludeInternalNotes")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryIncludeInternalNotes",
+                          event.target.value,
+                          "boolean",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      options={[
+                        { value: "", label: "Herdar / Padrão" },
+                        { value: "true", label: "Ativado" },
+                        { value: "false", label: "Desativado" },
+                      ]}
+                    />
+                    <Select
+                      label="Gerar resumo final de fechamento (RAG)"
+                      value={jsonStringValue("executiveSummaryGenerateOnClose")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryGenerateOnClose",
+                          event.target.value,
+                          "boolean",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      options={[
+                        { value: "", label: "Herdar / Padrão" },
+                        { value: "true", label: "Ativado" },
+                        { value: "false", label: "Desativado" },
+                      ]}
+                    />
+                    <Select
+                      label="Desativar reasoning nos resumos automáticos"
+                      value={jsonStringValue("executiveSummaryDisableReasoning")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryDisableReasoning",
+                          event.target.value,
+                          "boolean",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      options={[
+                        { value: "", label: "Herdar / Padrão" },
+                        { value: "true", label: "Ativado" },
+                        { value: "false", label: "Desativado" },
+                      ]}
+                    />
+                    <Input
+                      label="Janela de silêncio / debounce (min)"
+                      type="number"
+                      min="1"
+                      max="120"
+                      value={jsonStringValue("executiveSummaryQuietWindowMinutes")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryQuietWindowMinutes",
+                          event.target.value,
+                          "number",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      placeholder="10"
+                    />
+                    <Input
+                      label="Atraso máximo (min)"
+                      type="number"
+                      min="1"
+                      max="240"
+                      value={jsonStringValue("executiveSummaryMaxDelayMinutes")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryMaxDelayMinutes",
+                          event.target.value,
+                          "number",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      placeholder="30"
+                    />
+                    <Input
+                      label="Cooldown entre execuções (min)"
+                      type="number"
+                      min="5"
+                      max="1440"
+                      value={jsonStringValue("executiveSummaryCooldownMinutes")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryCooldownMinutes",
+                          event.target.value,
+                          "number",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      placeholder="45"
+                    />
+                    <Input
+                      label="Mínimo de comentários"
+                      type="number"
+                      min="0"
+                      max="20"
+                      value={jsonStringValue("executiveSummaryMinComments")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryMinComments",
+                          event.target.value,
+                          "number",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      placeholder="2"
+                    />
+                    <Input
+                      label="Mínimo de caracteres"
+                      type="number"
+                      min="0"
+                      max="5000"
+                      value={jsonStringValue("executiveSummaryMinChars")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryMinChars",
+                          event.target.value,
+                          "number",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      placeholder="400"
+                    />
+                    <Input
+                      label="Sub-cota diária de background (%)"
+                      type="number"
+                      min="5"
+                      max="100"
+                      value={jsonStringValue("executiveSummaryDailyBudgetPercent")}
+                      onChange={(event) =>
+                        updateJsonObjectValue(
+                          "executiveSummaryDailyBudgetPercent",
+                          event.target.value,
+                          "number",
+                        )
+                      }
+                      disabled={inputDisabled}
+                      placeholder="20"
+                    />
+                    <div className="sm:col-span-2">
+                      <Input
+                        label="Modelo econômico dedicado (opcional)"
+                        value={jsonStringValue("executiveSummaryModelOverride")}
+                        onChange={(event) =>
+                          updateJsonObjectValue(
+                            "executiveSummaryModelOverride",
+                            event.target.value,
+                            "string",
+                          )
+                        }
+                        disabled={inputDisabled}
+                        placeholder="Herdar / usar modelo de chat padrão"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Prompts customizados do resumo executivo */}
+                  {(
+                    [
+                      {
+                        key: "ticket_summary",
+                        label: "Prompt: Resumo Executivo (ticket_summary)",
+                        placeholder:
+                          "Override do prompt de resumo contínuo. Deixe vazio para herdar do nível acima / padrão do sistema.",
+                      },
+                      {
+                        key: "ticket_closure_summary",
+                        label: "Prompt: Resumo de Fechamento RAG (ticket_closure_summary)",
+                        placeholder:
+                          "Override do prompt de resumo de fechamento (RAG). Deixe vazio para herdar do nível acima / padrão do sistema.",
+                      },
+                    ] as const
+                  ).map((promptDef) => {
+                    const promptVal = jsonProcedurePromptValue(promptDef.key);
+                    return (
+                      <div key={promptDef.key} className="space-y-1.5 border-t border-border pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-xs font-medium text-foreground">
+                            {promptDef.label}
+                          </label>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={inputDisabled || !promptVal.trim()}
+                            onClick={() => updateNestedProcedurePrompt(promptDef.key, "")}
+                          >
+                            Restaurar padrão
+                          </Button>
+                        </div>
+                        <TextArea
+                          rows={4}
+                          value={promptVal}
+                          onChange={(event) =>
+                            updateNestedProcedurePrompt(promptDef.key, event.target.value)
+                          }
+                          disabled={inputDisabled}
+                          placeholder={promptDef.placeholder}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         );
       }

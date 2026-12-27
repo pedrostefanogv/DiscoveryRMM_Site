@@ -117,6 +117,31 @@ vi.mock("@/auth/AuthContext", () => ({
   useAuth: () => ({ session: { accessToken: "header.eyJzdWIiOiJ1c2VyLTEifQ.sig" } }),
 }));
 
+vi.mock("@/hooks/useTicketCapabilities", () => ({
+  useTicketCapabilities: () => ({
+    capabilities: {
+      canView: true,
+      canTreat: false,
+      canEdit: true,
+      canAssign: false,
+      canMerge: false,
+      canDelete: false,
+      canExecuteRunbook: false,
+      canSeeInternalNotes: true,
+      canClose: false,
+      closableStateIds: [],
+      isRequester: false,
+      isDepartmentTeamMember: false,
+      shadowMode: false,
+      reason: null,
+      code: null,
+    },
+    isLoading: false,
+    isResolved: true,
+    refetch: () => undefined,
+  }),
+}));
+
 vi.mock("@/hooks/useTickets", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/hooks/useTickets")>();
 

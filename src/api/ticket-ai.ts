@@ -1,16 +1,22 @@
 ﻿import { api } from "./client";
 import type {
   TicketAiSuggestedReplyResponse,
-  TicketAiSummaryResponse,
   TicketAiTriageResponse,
+  TicketExecutiveSummaryDto,
 } from "./types";
 
 export const ticketAiApi = {
   triage: (ticketId: string) =>
     api.post<TicketAiTriageResponse>(`/api/v1/tickets/${ticketId}/ai/triage`, {}),
 
-  summarize: (ticketId: string) =>
-    api.post<TicketAiSummaryResponse>(`/api/v1/tickets/${ticketId}/ai/summarize`, {}),
+  getSummary: (ticketId: string) =>
+    api.get<TicketExecutiveSummaryDto>(`/api/v1/tickets/${ticketId}/ai/summary`),
+
+  summarize: (ticketId: string, force = false) =>
+    api.post<TicketExecutiveSummaryDto>(
+      `/api/v1/tickets/${ticketId}/ai/summarize${force ? "?force=true" : ""}`,
+      {},
+    ),
 
   suggestReply: (ticketId: string) =>
     api.post<TicketAiSuggestedReplyResponse>(

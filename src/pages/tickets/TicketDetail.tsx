@@ -1,7 +1,7 @@
 import { formatDateTime, formatDate, formatBytes as formatBytesBase } from '@/utils/format';
 import { useCallback, useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { MarkdownViewer } from '@/components/ui/MarkdownViewer';
 import { useAuth } from '@/auth/AuthContext';
 import { getUserIdFromJwt, getUserNameFromJwt } from '@/auth/jwt';
@@ -72,9 +72,10 @@ import {
 } from '@/hooks/useTicketAutomationLinks';
 import {
   useTicketAiDraftKb,
-  useTicketAiSuggestReply,
   useTicketAiSummary,
+  useTicketAiSuggestReply,
   useTicketAiTriage,
+  useTicketExecutiveSummary,
 } from '@/hooks/useTicketAi';
 import { Icon, Button, Card, CardHeader, Badge, ConfirmDialog, Loading, ErrorDisplay, TextArea, Select, Input, ImageLightbox,
 Modal,
@@ -87,8 +88,6 @@ import type {
   AutomationTaskSummary,
   Ticket,
   TicketAutomationLink,
-  TicketAiSuggestedReplyResponse,
-  TicketAiSummaryResponse,
   TicketAiTriageResponse,
   TicketPriority,
   UserDto,
@@ -152,6 +151,7 @@ function useEffectiveTicketAttachmentSettings(siteId: string | null, clientId: s
 export default function TicketDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const isMobileViewport = useIsBelowSm();
   const { session } = useAuth();
   const ticket   = useTicket(id!);
@@ -162,27 +162,46 @@ export default function TicketDetail() {
   // Antes não havia gate nenhum: o botão de alterar estado (que fecha o
   // chamado) aparecia para qualquer pessoa, inclusive de outro departamento.
   // Enquanto carrega, as capacidades são negadas (fail-closed).
-  const { capabilities } = useTicketCapabilities(id);
+  const { capabilities, isLoading: capabilitiesLoading } = useTicketCapabilities(id);
   const iamUsers = useIamUsers();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get('tab');
-  const tab: Tab =
-    rawTab === 'timeline' || rawTab === 'attachments' || rawTab === 'automation' || rawTab === 'ai' || rawTab === 'chat'
-      ? rawTab
-      : 'comments';
+  const hasCommentHash = location.hash.startsWith('#comment-');
+  const defaultTab: Tab = capabilities.canTreat ? 'ai' : 'comments';
+  const isValidTab = (value: string | null): value is Tab =>
+    value === 'comments' ||
+    value === 'timeline' ||
+    value === 'attachments' ||
+    value === 'automation' ||
+    value === 'ai' ||
+    value === 'chat';
+  const resolvedRawTab: Tab | null = isValidTab(rawTab)
+    ? rawTab === 'ai' && !capabilitiesLoading && !capabilities.canTreat
+      ? 'comments'
+      : rawTab
+    : null;
+  const tab: Tab = hasCommentHash ? 'comments' : (resolvedRawTab ?? defaultTab);
   const setTab = useCallback(
     (nextTab: Tab) => {
+      if (location.hash.startsWith('#comment-')) {
+        const next = new URLSearchParams(searchParams);
+        if (nextTab === defaultTab) next.delete('tab');
+        else next.set('tab', nextTab);
+        const nextSearch = next.toString();
+        navigate({ search: nextSearch ? `?${nextSearch}` : '', hash: '' }, { replace: true });
+        return;
+      }
       setSearchParams(
         prev => {
           const next = new URLSearchParams(prev);
-          if (nextTab === 'comments') next.delete('tab');
+          if (nextTab === defaultTab) next.delete('tab');
           else next.set('tab', nextTab);
           return next;
         },
         { replace: true },
       );
     },
-    [setSearchParams],
+    [defaultTab, location.hash, navigate, searchParams, setSearchParams],
   );
   const [commentSeed, setCommentSeed] = useState<CommentSeed | null>(null);
   const iamUsersData = useMemo(
@@ -240,7 +259,7 @@ export default function TicketDetail() {
     }
   }, [attachmentsEnabled, tab, setTab]);
 
-  if (ticket.isLoading) return <Loading />;
+  if (ticket.isLoading || (capabilitiesLoading && !isValidTab(rawTab) && !hasCommentHash)) return <Loading />;
   if (ticket.isError || !ticket.data) return <ErrorDisplay onRetry={() => ticket.refetch()} />;
 
   const t = ticket.data;
@@ -335,15 +354,15 @@ export default function TicketDetail() {
             <div className="px-3 pt-1">
               <DetailTabs
                 tabs={[
+                  ...(capabilities.canTreat
+                    ? [{ id: 'ai', label: 'IA', icon: 'smart_toy' } satisfies DetailTab<Tab>]
+                    : []),
                   { id: 'comments', label: 'Comentários', icon: 'chat', badge: comments.data?.items?.length ?? 0 },
                   { id: 'timeline', label: 'Timeline', icon: 'monitoring' },
                   ...(attachmentsEnabled
                     ? [{ id: 'attachments', label: 'Anexos', icon: 'attach_file' } satisfies DetailTab<Tab>]
                     : []),
                   { id: 'automation', label: 'Automação', icon: 'build' },
-                  ...(capabilities.canTreat
-                    ? [{ id: 'ai', label: 'IA', icon: 'smart_toy' } satisfies DetailTab<Tab>]
-                    : []),
                   { id: 'chat', label: 'Chat', icon: 'desktop_windows' },
                 ]}
                 active={tab}
@@ -367,6 +386,9 @@ export default function TicketDetail() {
                   currentUserName={currentUserName}
                   capabilities={capabilities}
                   draftSeed={commentSeed}
+                  onDraftSeedConsumed={(nonce) =>
+                    setCommentSeed((prev) => (prev?.nonce === nonce ? null : prev))
+                  }
                   currentUserLogin={currentUserLogin}
                   onOpenAttachments={() => setTab('attachments')}
                 />
@@ -383,17 +405,12 @@ export default function TicketDetail() {
                   siteId={t.siteId}
                   agentId={t.agentId}
                 />
+              ) : tab === 'ai' && capabilitiesLoading ? (
+                <Loading />
               ) : tab === 'ai' && capabilities.canTreat ? (
                 <TicketAiPanel
                   ticket={t}
-                  onUseSuggestedReply={(content) => {
-                    setCommentSeed({
-                      nonce: Date.now(),
-                      content,
-                    });
-                    setTab('comments');
-                    toast.success('Resposta sugerida enviada para o rascunho do comentário.');
-                  }}
+                  commentsCount={comments.data?.items?.length ?? 0}
                   onUseInternalNote={(content) => {
                     setCommentSeed({
                       nonce: Date.now(),
@@ -403,6 +420,7 @@ export default function TicketDetail() {
                     setTab('comments');
                     toast.success('Resumo enviado para o rascunho como nota interna.');
                   }}
+                  onOpenComments={() => setTab('comments')}
                 />
               ) : tab === 'chat' ? (
                 // Lista + histórico (somente leitura): a conversa ao vivo fica
@@ -427,6 +445,9 @@ export default function TicketDetail() {
                   ticketId={id!}
                   capabilities={capabilities}
                   draftSeed={commentSeed}
+                  onDraftSeedConsumed={(nonce) =>
+                    setCommentSeed((prev) => (prev?.nonce === nonce ? null : prev))
+                  }
                   currentUserLogin={currentUserLogin}
                   onOpenAttachments={() => setTab('attachments')}
                 />
@@ -536,13 +557,21 @@ async function copyTextToClipboard(text: string, successMessage: string) {
   }
 }
 
+function formatSummaryAgeLabel(generatedAtUtc: string | null | undefined): string | null {
+  if (!generatedAtUtc) return null;
+  const ms = Date.now() - new Date(generatedAtUtc).getTime();
+  if (!Number.isFinite(ms)) return null;
+  const mins = Math.max(0, Math.floor(ms / 60_000));
+  if (mins < 60) return `Atualizado há ${mins} min`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `Atualizado há ${hours} h`;
+  return `Atualizado em ${formatDateTime(generatedAtUtc)}`;
+}
+
 function TicketAiMetadata({
   data,
 }: {
-  data:
-    | TicketAiTriageResponse
-    | TicketAiSummaryResponse
-    | TicketAiSuggestedReplyResponse;
+  data: TicketAiTriageResponse;
 }) {
   return (
     <p className="mt-2 text-[11px] text-muted">
@@ -553,18 +582,39 @@ function TicketAiMetadata({
 
 function TicketAiPanel({
   ticket,
-  onUseSuggestedReply,
+  commentsCount,
   onUseInternalNote,
+  onOpenComments,
 }: {
   ticket: Ticket;
-  onUseSuggestedReply: (content: string) => void;
+  commentsCount: number;
   onUseInternalNote: (content: string) => void;
+  onOpenComments: () => void;
 }) {
+  const executiveSummary = useTicketExecutiveSummary(ticket.id);
+  const regenerateSummary = useTicketAiSummary(ticket.id);
   const triage = useTicketAiTriage(ticket.id);
-  const summary = useTicketAiSummary(ticket.id);
-  const suggestReply = useTicketAiSuggestReply(ticket.id);
   const draftKb = useTicketAiDraftKb(ticket.id);
   const updateTicket = useUpdateTicket();
+
+  const execData = executiveSummary.data;
+  const freshAgeLabel =
+    execData?.generatedAtUtc && !execData.isStale && execData.status === 'ready'
+      ? formatSummaryAgeLabel(execData.generatedAtUtc)
+      : null;
+
+  const handleRegenerateSummary = () => {
+    regenerateSummary.mutate(
+      { id: ticket.id, force: true },
+      {
+        onError: (error) => {
+          toast.error(
+            error instanceof Error ? error.message : 'Erro ao gerar resumo executivo.',
+          );
+        },
+      },
+    );
+  };
 
   const parsedTriage = useMemo(
     () => parseTicketAiTriageSuggestion(triage.data?.suggestion),
@@ -611,8 +661,161 @@ function TicketAiPanel({
       <div className="rounded-xl border border-border bg-surface-light p-4 text-sm text-muted-foreground">
         <p className="font-medium text-foreground">Assistente de IA do ticket</p>
         <p className="mt-1 text-muted">
-           Usa o contrato real do backend para triagem, resumo e próxima resposta. A triagem pode aplicar categoria e prioridade em um clique; o departamento sugerido pode ser transferido na linha "Departamento" do Resumo geral.
+          Consolida automaticamente o resumo executivo, sugere triagem em um clique e gera rascunhos de Base de Conhecimento. A sugestão de resposta ao solicitante fica disponível diretamente na aba Comentários.
         </p>
+      </div>
+
+      {/* Card 1: Resumo executivo automático */}
+      <div className="rounded-xl border border-border bg-surface-light p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">Resumo executivo</h3>
+            <p className="text-xs text-muted">
+              Consolida problema, ações realizadas, pendências e status atual para consulta rápida.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={handleRegenerateSummary}
+            loading={regenerateSummary.isPending}
+          >
+            <Icon name="refresh" className="h-4 w-4" />{' '}
+            {execData?.summary ? 'Regerar' : 'Gerar resumo'}
+          </Button>
+        </div>
+
+        {execData && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {execData.status === 'blocked_injection' && (
+              <Badge color="danger">Bloqueado por prompt injection</Badge>
+            )}
+            {execData.ragReady && (
+              <Badge color="success">Resumo de fechamento (RAG)</Badge>
+            )}
+            {execData.isStale && execData.newCommentsSinceSummary > 0 && (
+              <Badge color="warning">
+                Desatualizado — {execData.newCommentsSinceSummary} novo(s) comentário(s)
+              </Badge>
+            )}
+            {execData.isStale && execData.newCommentsSinceSummary <= 0 && (
+              <Badge color="warning">Desatualizado</Badge>
+            )}
+            {(execData.status === 'pending' || execData.status === 'processing') && (
+              <>
+                <Badge color="accent">Atualização agendada</Badge>
+                {execData.nextScheduledAtUtc && (
+                  <span className="text-[11px] text-muted">
+                    Previsto para {formatDateTime(execData.nextScheduledAtUtc)}
+                  </span>
+                )}
+              </>
+            )}
+            {freshAgeLabel && (
+              <Badge color="slate">{freshAgeLabel}</Badge>
+            )}
+          </div>
+        )}
+
+        {executiveSummary.isLoading ? (
+          <div className="mt-4">
+            <Loading message="Carregando resumo executivo..." />
+          </div>
+        ) : executiveSummary.isError ? (
+          <div className="mt-4 rounded-lg border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
+            <p className="font-medium">Não foi possível carregar o resumo executivo.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => void executiveSummary.refetch()}>
+                Tentar novamente
+              </Button>
+            </div>
+          </div>
+        ) : execData?.status === 'blocked_injection' ? (
+          <div className="mt-4 rounded-lg border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
+            <p className="font-medium">Geração bloqueada por segurança</p>
+            <p className="mt-1 text-xs opacity-90">
+              Foram detectados padrões suspeitos de prompt injection no conteúdo deste chamado. O LLM não foi acionado.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" variant="ghost" onClick={onOpenComments}>
+                Responder nos Comentários ({commentsCount})
+              </Button>
+            </div>
+          </div>
+        ) : execData?.summary ? (
+          <div className="mt-4 space-y-3">
+            {execData.status === 'failed' && (
+              <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                A última tentativa automática de atualização falhou. Exibindo o último resumo salvo; clique em <strong>Regerar</strong> para tentar novamente.
+              </div>
+            )}
+            <div className="rounded-lg border border-border bg-surface p-4">
+              <MarkdownViewer source={execData.summary} />
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    void copyTextToClipboard(
+                      execData.summary ?? '',
+                      'Resumo copiado para a área de transferência.',
+                    )
+                  }
+                >
+                  <Icon name="content_copy" className="h-4 w-4" /> Copiar
+                </Button>
+                {execData.includesInternalNotes && (
+                  <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                    Contém notas internas — uso interno
+                  </span>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => onUseInternalNote(execData.summary ?? '')}
+                >
+                  <Icon name="lock" className="h-4 w-4" /> Salvar como nota interna
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={onOpenComments}
+                >
+                  <Icon name="chat" className="h-4 w-4" /> Responder nos Comentários ({commentsCount})
+                </Button>
+              </div>
+              <p className="mt-2 text-[11px] text-muted">
+                Modelo {execData.modelVersion ?? 'desconhecido'} • {execData.tokensUsed} tokens
+              </p>
+            </div>
+          </div>
+        ) : execData?.status === 'failed' ? (
+          <div className="mt-4 rounded-lg border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
+            <p className="font-medium">Falha ao gerar o resumo executivo.</p>
+            <p className="mt-1 text-xs opacity-90">
+              A geração automática falhou na última tentativa. Tente regerar manualmente.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" variant="ghost" onClick={onOpenComments}>
+                Responder nos Comentários ({commentsCount})
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4 rounded-lg border border-dashed border-border bg-surface p-4 text-sm text-muted">
+            <p>
+              {execData?.autoEnabled
+                ? execData.status === 'pending' || execData.status === 'processing'
+                  ? 'Resumo executivo agendado para geração automática em segundo plano.'
+                  : 'Ainda não há resumo executivo gerado. O resumo automático é disparado conforme o limite de atividade configurado ou ao encerrar o chamado.'
+                : 'Ainda não há resumo executivo gerado para este chamado.'}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" variant="ghost" onClick={onOpenComments}>
+                Responder nos Comentários ({commentsCount})
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="rounded-xl border border-border bg-surface-light p-4">
@@ -717,117 +920,6 @@ function TicketAiPanel({
             )}
 
             <TicketAiMetadata data={triage.data} />
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-xl border border-border bg-surface-light p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">Resumo executivo</h3>
-            <p className="text-xs text-muted">
-              Consolida problema, histórico e status atual em texto curto.
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() =>
-              summary.mutate(ticket.id, {
-                onError: (error) => {
-                  toast.error(
-                    error instanceof Error ? error.message : 'Erro ao gerar resumo.',
-                  );
-                },
-              })
-            }
-            loading={summary.isPending}
-          >
-            Gerar resumo
-          </Button>
-        </div>
-
-        {summary.data && (
-          <div className="mt-4 rounded-lg border border-border bg-surface-light p-4">
-            <MarkdownViewer source={summary.data.summary} />
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  void copyTextToClipboard(
-                    summary.data?.summary ?? '',
-                    'Resumo copiado para a área de transferência.',
-                  )
-                }
-              >
-                <Icon name="content_copy" className="h-4 w-4" /> Copiar resumo
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => onUseInternalNote(summary.data?.summary ?? '')}
-              >
-                <Icon name="lock" className="h-4 w-4" /> Inserir resumo como nota interna
-              </Button>
-            </div>
-            <TicketAiMetadata data={summary.data} />
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-xl border border-border bg-surface-light p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">Resposta sugerida</h3>
-            <p className="text-xs text-muted">
-              Gera a próxima resposta ao usuário com base no ticket e nos comentários.
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() =>
-              suggestReply.mutate(ticket.id, {
-                onError: (error) => {
-                  toast.error(
-                    error instanceof Error
-                      ? error.message
-                      : 'Erro ao sugerir resposta.',
-                  );
-                },
-              })
-            }
-            loading={suggestReply.isPending}
-          >
-            Sugerir resposta
-          </Button>
-        </div>
-
-        {suggestReply.data && (
-          <div className="mt-4 rounded-lg border border-border bg-surface-light p-4">
-            <MarkdownViewer source={suggestReply.data.suggestedReply} />
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  void copyTextToClipboard(
-                    suggestReply.data?.suggestedReply ?? '',
-                    'Resposta sugerida copiada para a área de transferência.',
-                  )
-                }
-              >
-                <Icon name="content_copy" className="h-4 w-4" /> Copiar resposta
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => onUseSuggestedReply(suggestReply.data?.suggestedReply ?? '')}
-              >
-                Usar no comentario
-              </Button>
-            </div>
-            <TicketAiMetadata data={suggestReply.data} />
           </div>
         )}
       </div>
@@ -2650,6 +2742,7 @@ function CommentsPanel({
   currentUserName,
   capabilities,
   draftSeed,
+  onDraftSeedConsumed,
   currentUserLogin,
   onOpenAttachments,
 }: {
@@ -2660,6 +2753,7 @@ function CommentsPanel({
   currentUserName?: string;
   capabilities?: { canExecuteRunbook?: boolean; canSeeInternalNotes?: boolean; canTreat?: boolean };
   draftSeed?: CommentSeed | null;
+  onDraftSeedConsumed?: (nonce: number) => void;
   /** Login do usuário logado já em minúsculas; vazio quando não resolvido. */
   currentUserLogin: string;
   /** Atalho para a aba Anexos (repositório) quando o arquivo da conversa é grande. */
@@ -2941,6 +3035,7 @@ function CommentsPanel({
         currentUserName={currentUserName}
         capabilities={capabilities}
         draftSeed={draftSeed}
+        onDraftSeedConsumed={onDraftSeedConsumed}
         onOpenAttachments={onOpenAttachments}
         onAdded={() => {
           // Garante que a 1ª página esteja ativa: a invalidação da mutation só
@@ -3141,6 +3236,7 @@ function CommentForm({
   currentUserName,
   capabilities,
   draftSeed,
+  onDraftSeedConsumed,
   onAdded,
   onOpenAttachments,
 }: {
@@ -3151,6 +3247,7 @@ function CommentForm({
   currentUserName?: string;
   capabilities?: { canExecuteRunbook?: boolean; canSeeInternalNotes?: boolean; canTreat?: boolean };
   draftSeed?: CommentSeed | null;
+  onDraftSeedConsumed?: (nonce: number) => void;
   onAdded?: () => void;
   /** Atalho para a aba Anexos quando o arquivo excede o limite da conversa. */
   onOpenAttachments?: () => void;
@@ -3327,6 +3424,7 @@ function CommentForm({
 
     setContent(draftSeed.content);
     setIsInternal(Boolean(draftSeed.isInternal));
+    onDraftSeedConsumed?.(draftSeed.nonce);
   }, [draftSeed?.nonce]);
 
   const hasQueuedAttachments = pending.some((item) => item.status === 'queued');
@@ -3487,7 +3585,7 @@ function CommentForm({
                 })
               }
             >
-              <Icon name="smart_toy" className="h-4 w-4" /> Gerar resposta com IA
+              <Icon name="smart_toy" className="h-4 w-4" /> Gerar resposta sugerida
             </Button>
           )}
           {(capabilities?.canSeeInternalNotes ?? false) && (

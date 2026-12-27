@@ -59,6 +59,31 @@ vi.mock("@/auth/jwt", () => ({
   getUserNameFromJwt: () => null,
 }));
 
+vi.mock("@/hooks/useTicketCapabilities", () => ({
+  useTicketCapabilities: () => ({
+    capabilities: {
+      canView: true,
+      canTreat: false,
+      canEdit: false,
+      canAssign: false,
+      canMerge: false,
+      canDelete: false,
+      canExecuteRunbook: false,
+      canSeeInternalNotes: false,
+      canClose: false,
+      closableStateIds: [],
+      isRequester: false,
+      isDepartmentTeamMember: false,
+      shadowMode: false,
+      reason: null,
+      code: null,
+    },
+    isLoading: false,
+    isResolved: true,
+    refetch: () => undefined,
+  }),
+}));
+
 import TicketDetail from "./TicketDetail";
 
 function makeTicket(siteId: string | null, clientId: string | null) {

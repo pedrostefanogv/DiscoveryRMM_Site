@@ -1339,6 +1339,22 @@ export interface TicketAiSummaryResponse extends TicketAiBaseResponse {
   summary: string;
 }
 
+export interface TicketExecutiveSummaryDto {
+  ticketId: string;
+  summary: string | null;
+  summaryKind: "ongoing" | "closure" | string;
+  status: "ready" | "pending" | "processing" | "failed" | "blocked_injection" | "none" | string;
+  isStale: boolean;
+  newCommentsSinceSummary: number;
+  includesInternalNotes: boolean;
+  autoEnabled: boolean;
+  ragReady: boolean;
+  generatedAtUtc: string | null;
+  nextScheduledAtUtc: string | null;
+  modelVersion: string | null;
+  tokensUsed: number;
+}
+
 export interface TicketAiSuggestedReplyResponse extends TicketAiBaseResponse {
   suggestedReply: string;
 }
@@ -2007,6 +2023,18 @@ export interface AIIntegrationSettings {
   chunkOverlapTokens?: number;
   // ── Fase 6: Citations ──
   citationsEnabled?: boolean;
+  // ── Resumo Executivo Automático de Chamados ──
+  executiveSummaryAutoEnabled?: boolean;
+  executiveSummaryQuietWindowMinutes?: number;
+  executiveSummaryMaxDelayMinutes?: number;
+  executiveSummaryCooldownMinutes?: number;
+  executiveSummaryMinComments?: number;
+  executiveSummaryMinChars?: number;
+  executiveSummaryIncludeInternalNotes?: boolean;
+  executiveSummaryGenerateOnClose?: boolean;
+  executiveSummaryDisableReasoning?: boolean;
+  executiveSummaryModelOverride?: string | null;
+  executiveSummaryDailyBudgetPercent?: number;
 }
 
 export interface AIIntegrationSettingsOverride {
@@ -2033,6 +2061,18 @@ export interface AIIntegrationSettingsOverride {
   maxKbChunks?: number;
   minSimilarityScore?: number;
   budgetUsdMonthly?: number | null;
+  // ── Resumo Executivo Automático de Chamados ──
+  executiveSummaryAutoEnabled?: boolean;
+  executiveSummaryQuietWindowMinutes?: number;
+  executiveSummaryMaxDelayMinutes?: number;
+  executiveSummaryCooldownMinutes?: number;
+  executiveSummaryMinComments?: number;
+  executiveSummaryMinChars?: number;
+  executiveSummaryIncludeInternalNotes?: boolean;
+  executiveSummaryGenerateOnClose?: boolean;
+  executiveSummaryDisableReasoning?: boolean;
+  executiveSummaryModelOverride?: string | null;
+  executiveSummaryDailyBudgetPercent?: number;
 }
 
 export interface ReportingSettings {
