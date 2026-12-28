@@ -482,3 +482,134 @@ describe('AgentCard — sem selo textual de notebook', () => {
     expect(screen.queryByTitle(/^Dispositivo:/)).toBeNull();
   });
 });
+
+describe('AgentCard — badge de SO sem duplicação (Windows e Linux)', () => {
+  it('exibe badge Windows sem duplicar o prefixo "Windows"', () => {
+    render(
+      <AgentCard
+        agent={buildAgent({ operatingSystem: 'Windows 11 Pro', osVersion: '10.0 (26H2)' })}
+        now={Date.now()}
+      />,
+    );
+
+    expect(screen.getByText('Windows')).toBeTruthy();
+    expect(screen.getByText('11 Pro · 10.0 (26H2)')).toBeTruthy();
+    expect(screen.queryByText('Windows 11 Pro · 10.0 (26H2)')).toBeNull();
+  });
+
+  it('exibe badge Win Server para Windows Server sem duplicar', () => {
+    render(
+      <AgentCard
+        agent={buildAgent({ operatingSystem: 'Windows Server 2022 Standard', osVersion: '10.0' })}
+        now={Date.now()}
+      />,
+    );
+
+    expect(screen.getByText('Win Server')).toBeTruthy();
+    expect(screen.getByText('2022 Standard · 10.0')).toBeTruthy();
+  });
+
+  it('exibe badge Ubuntu apenas uma vez e só a versão ao lado', () => {
+    render(
+      <AgentCard
+        agent={buildAgent({ operatingSystem: 'Ubuntu', osVersion: '24.04', platform: 'linux' })}
+        now={Date.now()}
+      />,
+    );
+
+    expect(screen.getByText('Ubuntu')).toBeTruthy();
+    expect(screen.getByText('24.04')).toBeTruthy();
+    expect(screen.queryByText('Ubuntu · 24.04')).toBeNull();
+  });
+
+  it('exibe badge Zorin sem repetir "Zorin OS" ao lado', () => {
+    render(
+      <AgentCard
+        agent={buildAgent({ operatingSystem: 'Zorin OS', osVersion: '18', platform: 'linux' })}
+        now={Date.now()}
+      />,
+    );
+
+    expect(screen.getByText('Zorin')).toBeTruthy();
+    expect(screen.getByText('18')).toBeTruthy();
+    expect(screen.queryByText('Zorin OS · 18')).toBeNull();
+  });
+});
+
+describe('AgentCard — diferenciação visual Linux servidor vs desktop', () => {
+  it('usa ícones e tooltips distintos para Linux servidor e Linux desktop', () => {
+    const serverRender = render(
+      <AgentCard
+        agent={buildAgent({
+          operatingSystem: 'Ubuntu',
+          osVersion: '24.04',
+          platform: 'linux',
+          hasGraphicalSession: false,
+        })}
+        now={Date.now()}
+      />,
+    );
+    const serverBox = serverRender.container.querySelector('.h-11.w-11') as HTMLElement;
+    const serverSig = iconSignature(serverBox);
+    expect(screen.getByTitle('Dispositivo: Servidor Linux')).toBeTruthy();
+    serverRender.unmount();
+
+    const desktopRender = render(
+      <AgentCard
+        agent={buildAgent({
+          operatingSystem: 'Zorin OS',
+          osVersion: '18',
+          platform: 'linux',
+          hasGraphicalSession: true,
+          displayServer: 'wayland',
+        })}
+        now={Date.now()}
+      />,
+    );
+    const desktopBox = desktopRender.container.querySelector('.h-11.w-11') as HTMLElement;
+    const desktopSig = iconSignature(desktopBox);
+    expect(screen.getByTitle('Dispositivo: Desktop Linux')).toBeTruthy();
+    expect(desktopSig).not.toBe(serverSig);
+    desktopRender.unmount();
+  });
+
+  it('mantém Zorin OS como Desktop Linux mesmo quando hasGraphicalSession=false (default do backend)', () => {
+    render(
+      <AgentCard
+        agent={buildAgent({
+          operatingSystem: 'Zorin OS',
+          osVersion: '18',
+          platform: 'linux',
+          hasGraphicalSession: false,
+        })}
+        now={Date.now()}
+      />,
+    );
+
+    expect(screen.getByTitle('Dispositivo: Desktop Linux')).toBeTruthy();
+  });
+
+  it('prioriza ícone de notebook em Linux com isLaptop=true sem isServer explícito', () => {
+    const laptopIconRender = render(<>{<Icon name="laptop_mac" />}</>);
+    const laptopSig = iconSignature(laptopIconRender.container);
+    laptopIconRender.unmount();
+
+    const { container } = render(
+      <AgentCard
+        agent={buildAgent({
+          operatingSystem: 'Ubuntu',
+          osVersion: '24.04',
+          platform: 'linux',
+          isLaptop: true,
+          machineType: null,
+          isServer: null,
+          hasGraphicalSession: false,
+        })}
+        now={Date.now()}
+      />,
+    );
+
+    const box = container.querySelector('.h-11.w-11') as HTMLElement;
+    expect(iconSignature(box)).toBe(laptopSig);
+  });
+});

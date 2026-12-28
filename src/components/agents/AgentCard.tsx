@@ -3,7 +3,13 @@ import { Icon, Badge, MetricBar, BatteryGauge } from '@/components/ui';
 import { agentRebootTooltip, hasPendingReboot } from '@/utils/agentReboot';
 import type { Agent } from '@/api';
 import { getAgentLastSeen, isAgentOnlineNow, isAgentStaleNow } from '@/utils/agentStatus';
-import { getLinuxDistroMeta, isLinuxAgent } from '@/utils/agentPlatform';
+import {
+  formatAgentFullOsText,
+  formatAgentOsDetail,
+  getAgentOsBadge,
+  isAgentLinuxServer,
+  isLinuxAgent,
+} from '@/utils/agentPlatform';
 import { formatDateCompact } from '@/utils/format';
 import {
   batteryFromMetrics,
@@ -60,6 +66,9 @@ export type AgentOsIdentity = {
   platform?: string | null;
   isServer?: boolean | null;
   productType?: string | null;
+  machineType?: string | null;
+  hasGraphicalSession?: boolean | null;
+  displayServer?: string | null;
 };
 
 /**
@@ -85,8 +94,14 @@ export function isAgentWindowsServer(agent: AgentOsIdentity): boolean {
   return isWindowsServerOs(agent.operatingSystem);
 }
 
-/** Ícone de servidor (reaproveitado pelo card e pela listagem). */
+/** Ícone de servidor Windows (reaproveitado pelo card e pela listagem). */
 const windowsServerIcon = () => <Icon name="storage" className="h-5 w-5 text-warning" />;
+
+/** Ícone de servidor Linux (rack/dns em âmbar para diferenciar de desktop Linux). */
+const linuxServerIcon = () => <Icon name="dns" className="h-5 w-5 text-warning" />;
+
+/** Ícone de desktop Linux (monitor em sky para diferenciar de servidor Linux e desktop Windows). */
+const linuxDesktopIcon = () => <Icon name="desktop_windows" className="h-5 w-5 text-sky-600 dark:text-sky-400" />;
 
 /**
  * Ícone de NOTEBOOK/TABLET (reaproveitado pelo card e pela listagem).
@@ -115,23 +130,45 @@ const laptopIcon = () => <Icon name="laptop_mac" className="h-5 w-5 text-accent"
  * Antes o card mostrava sempre o ícone do SO (desktop_windows no Windows), então
  * um notebook ficava indistinguível de um desktop na listagem.
  */
+/**
+ * Tooltip do ícone do dispositivo. Mantém o rótulo explícito de `machineType`
+ * quando reportado e adiciona diferenciação de Servidor/Desktop para Linux.
+ */
+export function getAgentDeviceTooltip(agent: AgentOsIdentity & AgentMachineLike): string | undefined {
+  const deviceTypeLabel = machineTypeLabel(agent);
+  if (deviceTypeLabel) return `Dispositivo: ${deviceTypeLabel}`;
+  if (isLinuxAgent(agent)) {
+    return isAgentLinuxServer(agent) ? 'Dispositivo: Servidor Linux' : 'Dispositivo: Desktop Linux';
+  }
+  return undefined;
+}
+
+function isExplicitServer(agent: AgentOsIdentity & AgentMachineLike): boolean {
+  if (isAgentWindowsServer(agent)) return true;
+  if (agent.isServer === true) return true;
+  return agent.machineType?.trim().toLowerCase() === 'server';
+}
+
 export function getAgentDeviceIcon(
   agent: AgentOsIdentity & AgentMachineLike,
 ) {
   if (isAgentWindowsServer(agent)) return windowsServerIcon();
+  if (isExplicitServer(agent)) return isLinuxAgent(agent) ? linuxServerIcon() : windowsServerIcon();
   if (isAgentLaptop(agent)) return laptopIcon();
+  if (isAgentLinuxServer(agent)) return linuxServerIcon();
+  if (isLinuxAgent(agent)) return linuxDesktopIcon();
   return getAgentOsIcon(agent.operatingSystem, agent.isServer, agent.platform);
 }
 
 /**
- * Fundo do quadrado do ícone, alinhado ao glifo exibido: notebook = accent,
- * servidor = warning, resto = primary. Sem isso o glifo roxo de notebook ficava
- * sobre um fundo azul, parecendo erro de tema.
+ * Fundo do quadrado do ícone, alinhado ao glifo exibido: servidor (Windows ou
+ * Linux) = warning, notebook = accent, desktop Linux = sky, resto = primary.
  */
 export function getAgentDeviceIconBoxClass(agent: AgentOsIdentity & AgentMachineLike): string {
-  if (isAgentWindowsServer(agent)) return 'bg-warning/15';
+  if (isExplicitServer(agent)) return 'bg-warning/15';
   if (isAgentLaptop(agent)) return 'bg-accent/15';
-  if (isLinuxAgent(agent)) return 'bg-accent/15';
+  if (isAgentLinuxServer(agent)) return 'bg-warning/15';
+  if (isLinuxAgent(agent)) return 'bg-sky-500/15';
   return 'bg-primary/15';
 }
 
@@ -141,7 +178,9 @@ export function getAgentOsIcon(
   platform?: string | null,
 ) {
   if (isLinuxAgent({ operatingSystem: os, platform })) {
-    return <Icon name="dns" className="h-5 w-5 text-accent" />;
+    return isAgentLinuxServer({ operatingSystem: os, isServer, platform })
+      ? linuxServerIcon()
+      : linuxDesktopIcon();
   }
   if (!os) return <Icon name="desktop_windows" className="h-5 w-5 text-primary" />;
   const lower = os.toLowerCase();
@@ -216,15 +255,14 @@ export function AgentCard({
   const displayName = agent.displayName ?? agent.hostname;
   const isZeroTouchPending = agent.zeroTouchPending === true;
   const relativeTime = formatRelative(lastSeen, now);
-  // Tipo da máquina (notebook/tablet/servidor/desktop) para o tooltip do ícone:
-  // o selo textual saiu porque o ÍCONE já distingue o notebook; o rótulo fica no
-  // title para não perder a informação.
-  const deviceTypeLabel = machineTypeLabel(agent);
+  const deviceTooltip = getAgentDeviceTooltip(agent);
   // Bateria ao vivo do heartbeat. O merge de frescor já foi feito por quem
   // monta a coleção (AgentList/LiveAgentHeartbeatCard), então aqui não há
   // risco de mostrar leitura velha como se fosse atual.
   const battery = batteryFromMetrics(agent.heartbeatMetrics);
-  const linuxDistro = getLinuxDistroMeta(agent);
+  const osBadge = getAgentOsBadge(agent);
+  const osDetail = formatAgentOsDetail(agent, osBadge);
+  const fullOsText = formatAgentFullOsText(agent);
 
   return (
     <div
@@ -302,7 +340,7 @@ export function AgentCard({
         )}
         <div
           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg ${getAgentDeviceIconBoxClass(agent)}`}
-          title={deviceTypeLabel ? `Dispositivo: ${deviceTypeLabel}` : undefined}
+          title={deviceTooltip}
         >
           {/* Servidor > notebook/tablet > SO (campos dedicados vencem o texto). */}
           {getAgentDeviceIcon(agent)}
@@ -349,17 +387,17 @@ export function AgentCard({
         </div>
       </div>
       <div className="space-y-1.5 text-xs">
-        <div className="flex items-center gap-2 text-muted">
+        <div className="flex items-center gap-2 text-muted" title={fullOsText !== '—' ? fullOsText : undefined}>
           <Icon name="monitoring" className="h-3.5 w-3.5 shrink-0 text-muted" />
-          {linuxDistro && (
+          {osBadge && (
             <span
-              className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none ${linuxDistro.badgeClassName}`}
-              title={linuxDistro.label}
+              className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none ${osBadge.badgeClassName}`}
+              title={osBadge.label}
             >
-              {linuxDistro.shortLabel}
+              {osBadge.shortLabel}
             </span>
           )}
-          <span className="truncate">{agent.operatingSystem ?? '—'}{agent.osVersion ? ` · ${agent.osVersion}` : ''}</span>
+          {osDetail && <span className="truncate">{osDetail}</span>}
         </div>
         <div className="flex items-center gap-2 text-muted">
           <span className="h-3.5 w-3.5 shrink-0 pt-px text-center font-mono text-[10px] leading-none text-muted">IP</span>

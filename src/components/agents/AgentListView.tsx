@@ -5,11 +5,16 @@ import {
   formatRelative,
   getAgentDeviceIcon,
   getAgentDeviceIconBoxClass,
+  getAgentDeviceTooltip,
   type AgentCardAgent,
 } from './AgentCard';
 import { getAgentLastSeen, isAgentOnlineNow, isAgentStaleNow } from '@/utils/agentStatus';
-import { getLinuxDistroMeta } from '@/utils/agentPlatform';
-import { batteryFromMetrics, machineTypeLabel } from '@/utils/agentPower';
+import {
+  formatAgentFullOsText,
+  formatAgentOsDetail,
+  getAgentOsBadge,
+} from '@/utils/agentPlatform';
+import { batteryFromMetrics } from '@/utils/agentPower';
 import { BatteryGauge } from '@/components/ui';
 
 interface AgentListViewProps {
@@ -109,10 +114,9 @@ export function AgentListView({
             const displayName = a.displayName ?? a.hostname;
             const isZeroTouchPending = a.zeroTouchPending === true;
             const relativeTime = formatRelative(lastSeen, now);
-            // Mesma regra do card: o notebook é distinguido pelo ÍCONE (o selo
-            // textual saiu) e a energia só aparece quando o heartbeat reportou
-            // presença de bateria.
-            const deviceTypeLabel = machineTypeLabel(a);
+            // Mesma regra do card: o notebook/servidor é distinguido pelo ÍCONE
+            // e a energia só aparece quando o heartbeat reportou bateria.
+            const deviceTooltip = getAgentDeviceTooltip(a);
             const battery = batteryFromMetrics(a.heartbeatMetrics);
             return (
               <tr
@@ -145,7 +149,7 @@ export function AgentListView({
                   <div className="flex items-center gap-3">
                     <div
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${getAgentDeviceIconBoxClass(a)}`}
-                      title={deviceTypeLabel ? `Dispositivo: ${deviceTypeLabel}` : undefined}
+                      title={deviceTooltip}
                     >
                       {/* Mesma regra do card: servidor > notebook/tablet > SO. */}
                       {getAgentDeviceIcon(a)}
@@ -160,20 +164,20 @@ export function AgentListView({
                 </td>
                 <td className="hidden px-4 py-3 text-muted-foreground md:table-cell">
                   {(() => {
-                    const distro = getLinuxDistroMeta(a);
+                    const osBadge = getAgentOsBadge(a);
+                    const osDetail = formatAgentOsDetail(a, osBadge);
+                    const fullOsText = formatAgentFullOsText(a);
                     return (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {distro && (
+                      <div className="flex flex-wrap items-center gap-1.5" title={fullOsText !== '—' ? fullOsText : undefined}>
+                        {osBadge && (
                           <span
-                            className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none ${distro.badgeClassName}`}
-                            title={distro.label}
+                            className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none ${osBadge.badgeClassName}`}
+                            title={osBadge.label}
                           >
-                            {distro.shortLabel}
+                            {osBadge.shortLabel}
                           </span>
                         )}
-                        <span className="truncate">
-                          {a.operatingSystem ?? '—'}{a.osVersion ? ` · ${a.osVersion}` : ''}
-                        </span>
+                        {osDetail && <span className="truncate">{osDetail}</span>}
                       </div>
                     );
                   })()}

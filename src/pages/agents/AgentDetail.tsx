@@ -92,7 +92,7 @@ import { buildCorrelationId } from '@/pages/automation/automationTasksUtils';
 import {
   agentSupportsRemoteScreen,
   formatDisplayServerLabel,
-  getLinuxDistroMeta,
+  getAgentOsBadge,
   isLinuxAgent,
 } from '@/utils/agentPlatform';
 
@@ -1323,14 +1323,14 @@ export default function AgentDetail() {
           </span>
         </Badge>
         {(() => {
-          const distro = getLinuxDistroMeta(a);
-          if (!distro) return null;
+          const osBadge = getAgentOsBadge(a);
+          if (!osBadge) return null;
           return (
             <span
-              className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium ${distro.badgeClassName}`}
-              title={distro.label}
+              className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium ${osBadge.badgeClassName}`}
+              title={osBadge.label}
             >
-              {distro.shortLabel}
+              {osBadge.shortLabel}
             </span>
           );
         })()}

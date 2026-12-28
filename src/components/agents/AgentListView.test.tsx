@@ -135,3 +135,29 @@ describe('AgentListView — notebook e energia', () => {
     expect(screen.queryByText('63%')).toBeNull();
   });
 });
+
+describe('AgentListView — badge de SO e Linux servidor/desktop', () => {
+  afterEach(() => cleanup());
+
+  it('mostra badge de Windows sem duplicar e Linux sem repetir distro', () => {
+    render(
+      <AgentListView
+        agents={[
+          buildAgent({ id: 'w1', operatingSystem: 'Windows 11 Pro', osVersion: '10.0 (26H2)' }),
+          buildAgent({ id: 'l1', operatingSystem: 'Ubuntu', osVersion: '24.04', platform: 'linux', hasGraphicalSession: false }),
+          buildAgent({ id: 'l2', operatingSystem: 'Zorin OS', osVersion: '18', platform: 'linux', hasGraphicalSession: true }),
+        ]}
+        now={Date.now()}
+      />,
+    );
+
+    expect(screen.getByText('Windows')).toBeTruthy();
+    expect(screen.getByText('11 Pro · 10.0 (26H2)')).toBeTruthy();
+    expect(screen.getByText('Ubuntu')).toBeTruthy();
+    expect(screen.getByText('24.04')).toBeTruthy();
+    expect(screen.getByText('Zorin')).toBeTruthy();
+    expect(screen.getByText('18')).toBeTruthy();
+    expect(screen.getByTitle('Dispositivo: Servidor Linux')).toBeTruthy();
+    expect(screen.getByTitle('Dispositivo: Desktop Linux')).toBeTruthy();
+  });
+});

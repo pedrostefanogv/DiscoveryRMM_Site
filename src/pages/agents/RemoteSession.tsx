@@ -279,6 +279,7 @@ export default function RemoteSession() {
   const agentOsRef = useRef<string | null>(null);
   const [agentPlatform, setAgentPlatform] = useState<string | null>(null);
   const agentPlatformRef = useRef<string | null>(null);
+  const [agentMetadataLoaded, setAgentMetadataLoaded] = useState(false);
   const [agentHasGraphicalSession, setAgentHasGraphicalSession] = useState<boolean | null>(null);
   const agentHasGraphicalSessionRef = useRef<boolean | null>(null);
   const [agentDisplayServer, setAgentDisplayServer] = useState<string | null>(null);
@@ -611,6 +612,7 @@ export default function RemoteSession() {
   // vazia e o operador digita a URL normalmente.
   useEffect(() => {
     let cancelled = false;
+    setAgentMetadataLoaded(false);
     const loadPromise = (async () => {
       if (!agentId) return;
       try {
@@ -627,6 +629,7 @@ export default function RemoteSession() {
         setAgentHasGraphicalSession(agent.hasGraphicalSession ?? null);
         setAgentDisplayServer(agent.displayServer ?? null);
         setAgentLoggedUser(agent.loggedUser ?? null);
+        setAgentMetadataLoaded(true);
         if (!agent.siteId) return;
 
         const effective = await getSiteEffectiveConfig(agent.siteId);
@@ -1187,6 +1190,19 @@ export default function RemoteSession() {
           siteConfigReadyRef.current,
           new Promise<void>((resolve) => setTimeout(resolve, 2500)),
         ]);
+      }
+      // Bloqueio defensivo: agentes Linux não suportam RDP nem Registro do Windows.
+      if (
+        (tab === 'rdp' || tab === 'registry') &&
+        isLinuxAgent({
+          operatingSystem: agentOsRef.current,
+          platform: agentPlatformRef.current,
+        })
+      ) {
+        setConnectingTab(null);
+        setActiveTab('terminal');
+        toast.error(tab === 'rdp' ? 'RDP não está disponível para agentes Linux.' : 'Registro não está disponível para agentes Linux.');
+        return;
       }
       // Sessão de tela nasce já com os parâmetros reais de qualidade e banda
       // (sem corrida entre start auto=true e PUT /quality posterior).
@@ -2057,6 +2073,9 @@ export default function RemoteSession() {
     }
   }, [isLinux, supportsScreen, activeTab, shell]);
 
+  // Oculta abas exclusivas de Windows (RDP, Registro) em Linux e também antes
+  // do carregamento dos metadados do agente (evita flash de RDP em máquinas Linux).
+  const canShowWindowsOnlyTabs = agentMetadataLoaded && !isLinux;
   const allTabs: { key: Tab; label: string }[] = [
     { key: 'screen', label: 'Tela' },
     { key: 'terminal', label: 'Terminal' },
@@ -2067,9 +2086,11 @@ export default function RemoteSession() {
     { key: 'registry', label: 'Registro' },
     { key: 'proxy', label: 'Proxy' },
   ];
-  const tabs = isLinux
-    ? allTabs.filter((t) => t.key !== 'rdp' && t.key !== 'registry' && (supportsScreen || t.key !== 'screen'))
-    : allTabs;
+  const tabs = allTabs.filter((t) => {
+    if (!canShowWindowsOnlyTabs && (t.key === 'rdp' || t.key === 'registry')) return false;
+    if (isLinux && !supportsScreen && t.key === 'screen') return false;
+    return true;
+  });
 
   const activeSession = sessions[activeTab];
   const isActiveConnected = !!activeSession;
@@ -2507,7 +2528,7 @@ export default function RemoteSession() {
               <Icon name={TAB_ICONS[activeTab]} className="mr-1 h-3.5 w-3.5 text-muted" aria-hidden />
               <select
                 className="bg-surface border border-border rounded px-1 py-0.5 text-xs text-foreground cursor-pointer hover:border-border-strong"
-                value={activeTab}
+                value={tabs.some((t) => t.key === activeTab) ? activeTab : (tabs[0]?.key ?? 'screen')}
                 onChange={(e) => setActiveTab(e.target.value as Tab)}
                 title="Seção do acesso remoto"
                 aria-label="Seção do acesso remoto"
@@ -2756,7 +2777,7 @@ export default function RemoteSession() {
           )
         )}
 
-        {registrySession && (
+        {registrySession && canShowWindowsOnlyTabs && (
           <div className={activeTab === 'registry' ? 'h-full flex flex-col min-h-0' : 'hidden'}>
             <div className="flex-1 min-h-0">
               <RegistryPanel
@@ -2776,7 +2797,7 @@ export default function RemoteSession() {
           </div>
         )}
 
-        {activeTab === 'registry' && !registrySession && (
+        {activeTab === 'registry' && !registrySession && canShowWindowsOnlyTabs && (
           <ConnectPlaceholder
             label="Registro"
             icon={TAB_ICONS.registry}
@@ -2785,6 +2806,12 @@ export default function RemoteSession() {
             conflict={sessionConflict}
             onForce={() => startTabSession('registry', true)}
           />
+        )}
+
+        {!agentMetadataLoaded && (activeTab === 'rdp' || activeTab === 'registry') && (
+          <div className="flex h-full items-center justify-center p-6 text-sm text-muted">
+            Identificando sistema operacional do agente...
+          </div>
         )}
 
         {activeTab === 'services' && (
@@ -2853,7 +2880,7 @@ export default function RemoteSession() {
           )
         )}
 
-        {activeTab === 'rdp' && (
+        {activeTab === 'rdp' && canShowWindowsOnlyTabs && (
           sessions.rdp ? (
             <div className="h-full flex flex-col min-h-0">
               <div className="flex-1 min-h-0">
