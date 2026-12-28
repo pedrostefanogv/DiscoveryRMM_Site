@@ -89,7 +89,12 @@ import {
 import { useSensorsRealtime } from '@/hooks/useSensorsRealtime';
 import { buildRecommendedSensorRequests } from '@/components/agents/sensorUtils';
 import { buildCorrelationId } from '@/pages/automation/automationTasksUtils';
-import { getLinuxDistroMeta, isLinuxAgent } from '@/utils/agentPlatform';
+import {
+  agentSupportsRemoteScreen,
+  formatDisplayServerLabel,
+  getLinuxDistroMeta,
+  isLinuxAgent,
+} from '@/utils/agentPlatform';
 
 // formatBytes, formatDate, formatSocketFamily — importadas de ./agentDetailUtils
 
@@ -332,7 +337,6 @@ export default function AgentDetail() {
   const sendAgentNotification = useSendAgentNotification();
   const agent = useAgent(id!);
   const isLinux = isLinuxAgent(agent.data);
-  const isHeadlessLinux = isLinux && !agent.data?.loggedUser?.trim();
   const activeDataTab: AgentDetailDataTab =
     isLinux && (rawActiveDataTab === 'windowsUpdates' || rawActiveDataTab === 'autostart')
       ? AGENT_DETAIL_DEFAULT_TAB
@@ -800,7 +804,16 @@ export default function AgentDetail() {
     if (!a) return null;
     if (!heartbeatSummaryJson) return a;
     try {
-      const [status, loggedUser, loggedUserSince, ipAddress, , agentVersion] = JSON.parse(
+      const [
+        status,
+        loggedUser,
+        loggedUserSince,
+        ipAddress,
+        ,
+        agentVersion,
+        hasGraphicalSession,
+        displayServer,
+      ] = JSON.parse(
         heartbeatSummaryJson,
       ) as [
         'Online' | 'Offline',
@@ -808,6 +821,8 @@ export default function AgentDetail() {
         string | null,
         string | null,
         string | null,
+        string | null,
+        boolean | null,
         string | null,
       ];
       return {
@@ -818,6 +833,16 @@ export default function AgentDetail() {
         loggedUserSince: loggedUserSince !== null ? loggedUserSince : a.loggedUserSince,
         lastIpAddress: ipAddress ?? a.lastIpAddress,
         agentVersion: agentVersion ?? a.agentVersion,
+        hasGraphicalSession:
+          hasGraphicalSession !== null && hasGraphicalSession !== undefined
+            ? hasGraphicalSession
+            : a.hasGraphicalSession,
+        displayServer:
+          displayServer !== null && displayServer !== undefined
+            ? displayServer
+            : hasGraphicalSession === false
+              ? null
+              : a.displayServer,
       };
     } catch {
       return a;
@@ -830,6 +855,10 @@ export default function AgentDetail() {
   if (agent.isLoading) return <Loading />;
   if (agent.isError || !a || !aWithHeartbeat) return <ErrorDisplay onRetry={() => agent.refetch()} />;
 
+  const supportsScreen = agentSupportsRemoteScreen(aWithHeartbeat);
+  const isHeadlessLinux =
+    isLinux && !aWithHeartbeat.hasGraphicalSession && !aWithHeartbeat.loggedUser?.trim();
+  const displayServerLabel = formatDisplayServerLabel(aWithHeartbeat.displayServer);
   const isOnlineNow = isAgentOnlineNow(aWithHeartbeat, now);
   agentOnlineRef.current = isOnlineNow;
   // Nome usado na confirmação destrutiva (mover para a lixeira de um agente
@@ -963,9 +992,9 @@ export default function AgentDetail() {
     setIsOpeningRemoteControl(true);
     try {
       await openRemoteSessionPopup(
-        isLinux
-          ? { agentId: id, kind: 'terminal', transport: 'nats', tab: 'terminal' }
-          : { agentId: id, kind: 'screen', transport: 'nats' },
+        supportsScreen
+          ? { agentId: id, kind: 'screen', transport: 'nats' }
+          : { agentId: id, kind: 'terminal', transport: 'nats', tab: 'terminal' },
       );
       toast.success('Sessão remota iniciada com sucesso.');
     } catch (error) {
@@ -1305,6 +1334,14 @@ export default function AgentDetail() {
             </span>
           );
         })()}
+        {isLinux && aWithHeartbeat.hasGraphicalSession && displayServerLabel && (
+          <span
+            className="inline-flex items-center rounded border border-border bg-surface-hover px-2 py-0.5 text-xs font-medium text-muted-foreground"
+            title={`Servidor gráfico: ${aWithHeartbeat.displayServer}`}
+          >
+            {displayServerLabel}
+          </span>
+        )}
         {isZeroTouchPending && (
           <>
             <Badge color="warning">Zero-Touch: aguardando aprovação</Badge>
@@ -1364,8 +1401,8 @@ export default function AgentDetail() {
                 disabled={isOpeningRemoteControl || !canReachAgent}
                 title={canReachAgent ? undefined : offlineLiveHint}
               >
-                <Icon name={isLinux ? 'terminal' : 'desktop_windows'} className="h-4 w-4" />
-                {isOpeningRemoteControl ? 'Abrindo remoto...' : (isLinux ? 'Controle remoto (Terminal)' : 'Controle remoto')}
+                <Icon name={supportsScreen ? 'desktop_windows' : 'terminal'} className="h-4 w-4" />
+                {isOpeningRemoteControl ? 'Abrindo remoto...' : (supportsScreen ? 'Controle remoto' : 'Controle remoto (Terminal)')}
                 {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">offline</span>}
               </button>
               {!isHeadlessLinux && (

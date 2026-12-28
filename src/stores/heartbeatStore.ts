@@ -71,6 +71,8 @@ export function extractHeartbeatMetrics(
     batteryPercent: data.batteryPercent,
     batteryOnAc: data.batteryOnAc,
     batteryCharging: data.batteryCharging,
+    hasGraphicalSession: data.hasGraphicalSession,
+    displayServer: data.displayServer,
   };
 }
 
@@ -216,6 +218,8 @@ export function useAgentHeartbeatSummary(agentId: string): string {
         hb.ipAddress ?? null,
         hb.hostname ?? null,
         hb.agentVersion ?? null,
+        hb.hasGraphicalSession ?? null,
+        hb.displayServer ?? null,
       ]);
     },
     () => '',

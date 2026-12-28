@@ -67,7 +67,11 @@ import { realtimeConfig, resolveNatsWsUrl } from '@/config/realtime';
 import RemoteConsentNotice from '@/modules/remote-screen/RemoteConsentNotice';
 import { agentSupportChatPopupUrl, openAgentSupportChatWindow } from './agentSupportChatLauncher';
 import { RemoteSupportCallHud } from './RemoteSupportCallHud';
-import { isLinuxAgent } from '@/utils/agentPlatform';
+import {
+  agentSupportsRemoteScreen,
+  formatDisplayServerLabel,
+  isLinuxAgent,
+} from '@/utils/agentPlatform';
 
 type Tab = 'screen' | 'terminal' | 'files' | 'proxy' | 'rdp' | 'processes' | 'services' | 'registry';
 const TAB_ICONS: Record<Tab, MaterialSymbolName> = {
@@ -273,6 +277,11 @@ export default function RemoteSession() {
   const agentId = searchParams.get('agentId') ?? '';
   const [agentOperatingSystem, setAgentOperatingSystem] = useState<string | null>(null);
   const agentOsRef = useRef<string | null>(null);
+  const [agentPlatform, setAgentPlatform] = useState<string | null>(null);
+  const agentPlatformRef = useRef<string | null>(null);
+  const [agentHasGraphicalSession, setAgentHasGraphicalSession] = useState<boolean | null>(null);
+  const agentHasGraphicalSessionRef = useRef<boolean | null>(null);
+  const [agentDisplayServer, setAgentDisplayServer] = useState<string | null>(null);
   const [agentLoggedUser, setAgentLoggedUser] = useState<string | null>(null);
   const ticketId = searchParams.get('ticketId') || undefined;
   // Kinds para os quais o WebRTC está autorizado na config EFETIVA do site
@@ -612,6 +621,11 @@ export default function RemoteSession() {
         if (cancelled) return;
         agentOsRef.current = agent.operatingSystem ?? null;
         setAgentOperatingSystem(agent.operatingSystem ?? null);
+        agentPlatformRef.current = agent.platform ?? null;
+        setAgentPlatform(agent.platform ?? null);
+        agentHasGraphicalSessionRef.current = agent.hasGraphicalSession ?? null;
+        setAgentHasGraphicalSession(agent.hasGraphicalSession ?? null);
+        setAgentDisplayServer(agent.displayServer ?? null);
         setAgentLoggedUser(agent.loggedUser ?? null);
         if (!agent.siteId) return;
 
@@ -1225,7 +1239,10 @@ export default function RemoteSession() {
         // omite runAs no Linux (manager_linux sempre executa via root/PTY).
         ...(tab === 'terminal'
           ? (() => {
-              const linuxTarget = isLinuxAgent({ operatingSystem: agentOsRef.current });
+              const linuxTarget = isLinuxAgent({
+                operatingSystem: agentOsRef.current,
+                platform: agentPlatformRef.current,
+              });
               const currentShell = shellRef.current;
               return {
                 shell: linuxTarget
@@ -1499,7 +1516,10 @@ export default function RemoteSession() {
         shell: newShell,
         // Mesma lógica do startTabSession: console já nasce no tamanho do fit.
         ...(() => { const d = getLastFittedTermDims(); return d.cols > 0 && d.rows > 0 ? { termCols: d.cols, termRows: d.rows } : {}; })(),
-        ...(!isLinuxAgent({ operatingSystem: agentOsRef.current })
+        ...(!isLinuxAgent({
+          operatingSystem: agentOsRef.current,
+          platform: agentPlatformRef.current,
+        })
           ? {
               runAs: effectiveTargetRunAs,
               ...(effectiveTargetRunAs === 'custom' && customCreds
@@ -1966,9 +1986,18 @@ export default function RemoteSession() {
         await siteConfigReadyRef.current;
       }
       if (cancelled || autoConnectFiredRef.current) return;
-      const detectedLinux = isLinuxAgent({ operatingSystem: agentOsRef.current });
+      const detectedLinux = isLinuxAgent({
+        operatingSystem: agentOsRef.current,
+        platform: agentPlatformRef.current,
+      });
+      const detectedSupportsScreen = agentSupportsRemoteScreen({
+        operatingSystem: agentOsRef.current,
+        platform: agentPlatformRef.current,
+        hasGraphicalSession: agentHasGraphicalSessionRef.current,
+      });
       const targetTab: Tab =
-        detectedLinux && (activeTab === 'screen' || activeTab === 'rdp' || activeTab === 'registry')
+        (detectedLinux && (activeTab === 'rdp' || activeTab === 'registry')) ||
+        (!detectedSupportsScreen && activeTab === 'screen')
           ? 'terminal'
           : activeTab;
       if (targetTab !== activeTab) {
@@ -2004,20 +2033,29 @@ export default function RemoteSession() {
     return fullscreenApi.onChange((fs) => setRdpFullscreen(fs));
   }, []);
 
-  const isLinux = isLinuxAgent({ operatingSystem: agentOperatingSystem });
-  const isHeadlessLinux = isLinux && !agentLoggedUser?.trim();
+  const isLinux = isLinuxAgent({
+    operatingSystem: agentOperatingSystem,
+    platform: agentPlatform,
+  });
+  const supportsScreen = agentSupportsRemoteScreen({
+    operatingSystem: agentOperatingSystem,
+    platform: agentPlatform,
+    hasGraphicalSession: agentHasGraphicalSession,
+  });
+  const isHeadlessLinux = isLinux && !agentHasGraphicalSession && !agentLoggedUser?.trim();
+  const displayServerLabel = formatDisplayServerLabel(agentDisplayServer);
 
-  // Em agentes Linux, garante que a aba ativa e o shell padrão nunca
-  // fiquem presos em 'screen'/'rdp'/'registry' ou 'powershell'.
+  // Em agentes Linux, garante que a aba ativa nunca fique presa em 'rdp'/'registry'
+  // (nem em 'screen' quando headless) e que o shell padrão não seja 'powershell'.
   useEffect(() => {
     if (!isLinux) return;
-    if (activeTab === 'screen' || activeTab === 'rdp' || activeTab === 'registry') {
+    if (activeTab === 'rdp' || activeTab === 'registry' || (!supportsScreen && activeTab === 'screen')) {
       setActiveTab('terminal');
     }
     if (shell === 'powershell' || shell === 'cmd') {
       setShell('bash');
     }
-  }, [isLinux, activeTab, shell]);
+  }, [isLinux, supportsScreen, activeTab, shell]);
 
   const allTabs: { key: Tab; label: string }[] = [
     { key: 'screen', label: 'Tela' },
@@ -2030,7 +2068,7 @@ export default function RemoteSession() {
     { key: 'proxy', label: 'Proxy' },
   ];
   const tabs = isLinux
-    ? allTabs.filter((t) => t.key !== 'screen' && t.key !== 'rdp' && t.key !== 'registry')
+    ? allTabs.filter((t) => t.key !== 'rdp' && t.key !== 'registry' && (supportsScreen || t.key !== 'screen'))
     : allTabs;
 
   const activeSession = sessions[activeTab];
@@ -2172,6 +2210,14 @@ export default function RemoteSession() {
               <span className="hidden text-muted xl:inline">{agentIdentity.site || '—'}</span>
               <span className="hidden text-muted-foreground xl:inline">→</span>
               <strong className="text-foreground">{agentIdentity.hostname}</strong>
+            </span>
+          )}
+          {isLinux && agentHasGraphicalSession && displayServerLabel && (
+            <span
+              className="hidden items-center rounded border border-border bg-surface-hover px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground lg:inline-flex"
+              title={`Servidor gráfico: ${agentDisplayServer}`}
+            >
+              {displayServerLabel}
             </span>
           )}
           <span className={`hidden items-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap lg:inline-flex ${isActiveConnected ? 'bg-success/20 text-success' : 'bg-warning/20 text-warning'}`}>

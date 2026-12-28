@@ -175,6 +175,10 @@ export interface AgentHeartbeatMetrics {
   batteryPercent?: number;
   batteryOnAc?: boolean;
   batteryCharging?: boolean;
+  /** Sessão gráfica ativa reportada por agentes Linux Desktop. */
+  hasGraphicalSession?: boolean | null;
+  /** Servidor gráfico ativo em Linux Desktop ("x11" | "wayland"). */
+  displayServer?: 'x11' | 'wayland' | string | null;
 }
 
 export interface Agent {
@@ -250,6 +254,15 @@ export interface Agent {
   maintenanceUntilUtc?: string | null;
   /** Verdadeiro quando o agente está Online no banco, mas sem heartbeat recente (indeterminado). */
   isStale?: boolean;
+  /**
+   * Indica se o host Linux possui sessão gráfica ativa (X11/Wayland).
+   * null/ausente = não reportado (agente antigo ou Windows).
+   */
+  hasGraphicalSession?: boolean | null;
+  /**
+   * Servidor gráfico ativo em hosts Linux Desktop ("x11" | "wayland").
+   */
+  displayServer?: 'x11' | 'wayland' | string | null;
 }
 
 export interface SetMaintenanceRequest {

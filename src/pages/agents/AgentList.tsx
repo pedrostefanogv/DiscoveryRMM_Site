@@ -30,7 +30,7 @@ import { POWER_ACTION_VERBS, getPowerActionVerb, powerVerbIcon, type PowerAction
 import { ADVANCED_ACTIONS, ADVANCED_MENU_ICON } from '@/components/agents/advancedActions';
 import type { Agent, PowerActionKind } from '@/api';
 import { getAgentLastSeen, isAgentOnlineNow, isAgentPossiblyOnline, isAgentStaleNow } from '@/utils/agentStatus';
-import { getAgentPlatform, isLinuxAgent } from '@/utils/agentPlatform';
+import { agentSupportsRemoteScreen, getAgentPlatform, isLinuxAgent } from '@/utils/agentPlatform';
 import { hasPendingWindowsUpdatePowerOption } from '@/utils/agentReboot';
 import { requestFullInventory } from '@/utils/agentInventoryRefresh';
 import InventoryRefreshModal from '@/components/agents/InventoryRefreshModal';
@@ -281,8 +281,11 @@ export default function AgentList() {
   const contextAgentIsLinux = contextMenu
     ? isLinuxAgent(contextMenu.agent)
     : false;
+  const contextAgentSupportsScreen = contextMenu
+    ? agentSupportsRemoteScreen(contextMenu.agent)
+    : true;
   const contextAgentIsHeadlessLinux =
-    contextAgentIsLinux && !contextMenu?.agent.loggedUser?.trim();
+    contextAgentIsLinux && !contextMenu?.agent.hasGraphicalSession && !contextMenu?.agent.loggedUser?.trim();
   const offlineHint = 'Máquina offline — sessão ao vivo indisponível';
   const offlineQueueHint = 'Máquina offline — o comando entra na fila e é entregue quando o agente reconectar';
   // Hard delete (exclusão definitiva) — exige digitar o nome do agente.
@@ -480,14 +483,14 @@ export default function AgentList() {
 
   const openRemoteControl = async (agent: AgentWithClient) => {
     setContextMenu(null);
-    const linux = isLinuxAgent(agent);
+    const supportsScreen = agentSupportsRemoteScreen(agent);
 
     try {
       // Redireciona para o novo acesso remoto nativo (transporte primário: NATS)
       await openRemoteSessionPopup(
-        linux
-          ? { agentId: agent.id, kind: 'terminal', transport: 'nats', tab: 'terminal' }
-          : { agentId: agent.id, kind: 'screen', transport: 'nats' },
+        supportsScreen
+          ? { agentId: agent.id, kind: 'screen', transport: 'nats' }
+          : { agentId: agent.id, kind: 'terminal', transport: 'nats', tab: 'terminal' },
       );
       return;
     } catch (error) {
@@ -993,6 +996,12 @@ export default function AgentList() {
         loggedUser: live.loggedUser !== undefined ? live.loggedUser : agent.loggedUser,
         loggedUserSince:
           live.loggedUserSince !== undefined ? live.loggedUserSince : agent.loggedUserSince,
+        hasGraphicalSession:
+          live.hasGraphicalSession !== undefined
+            ? live.hasGraphicalSession
+            : agent.hasGraphicalSession,
+        displayServer:
+          live.displayServer !== undefined ? live.displayServer : agent.displayServer,
         heartbeatMetrics: {
           cpuPercent: live.cpuPercent,
           memoryPercent: live.memoryPercent,
@@ -1015,6 +1024,8 @@ export default function AgentList() {
           batteryPercent: live.batteryPercent,
           batteryOnAc: live.batteryOnAc,
           batteryCharging: live.batteryCharging,
+          hasGraphicalSession: live.hasGraphicalSession,
+          displayServer: live.displayServer,
           ipAddress: live.ipAddress,
           hostname: live.hostname,
           agentVersion: live.agentVersion,
@@ -1977,8 +1988,8 @@ export default function AgentList() {
               disabled={!contextAgentOnline}
               title={contextAgentOnline ? undefined : offlineHint}
             >
-              <Icon name={contextAgentIsLinux ? 'terminal' : 'desktop_windows'} className="h-4 w-4" />
-              {contextAgentIsLinux ? 'Acesso remoto (Terminal)' : 'Acesso remoto'}
+              <Icon name={contextAgentSupportsScreen ? 'desktop_windows' : 'terminal'} className="h-4 w-4" />
+              {contextAgentSupportsScreen ? 'Acesso remoto' : 'Acesso remoto (Terminal)'}
               {!contextAgentOnline && <MenuTag label="offline" />}
             </button>
             {!contextAgentIsHeadlessLinux && (

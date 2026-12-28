@@ -51,6 +51,10 @@ export interface AgentHeartbeat {
   batteryPercent?: number;
   batteryOnAc?: boolean;
   batteryCharging?: boolean;
+
+  // ── Sessão gráfica (Linux Desktop vs Headless) ──
+  hasGraphicalSession?: boolean;
+  displayServer?: string | null;
 }
 
 export interface RealtimeStatsResponse {

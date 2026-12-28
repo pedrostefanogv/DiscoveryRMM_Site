@@ -120,7 +120,7 @@ export function getAgentDeviceIcon(
 ) {
   if (isAgentWindowsServer(agent)) return windowsServerIcon();
   if (isAgentLaptop(agent)) return laptopIcon();
-  return getAgentOsIcon(agent.operatingSystem, agent.isServer);
+  return getAgentOsIcon(agent.operatingSystem, agent.isServer, agent.platform);
 }
 
 /**
@@ -135,7 +135,14 @@ export function getAgentDeviceIconBoxClass(agent: AgentOsIdentity & AgentMachine
   return 'bg-primary/15';
 }
 
-export function getAgentOsIcon(os: string | null | undefined, isServer?: boolean | null) {
+export function getAgentOsIcon(
+  os: string | null | undefined,
+  isServer?: boolean | null,
+  platform?: string | null,
+) {
+  if (isLinuxAgent({ operatingSystem: os, platform })) {
+    return <Icon name="dns" className="h-5 w-5 text-accent" />;
+  }
   if (!os) return <Icon name="desktop_windows" className="h-5 w-5 text-primary" />;
   const lower = os.toLowerCase();
   // Windows Server vem ANTES do 'windows' genérico, senão cairia no ícone de desktop.
@@ -148,9 +155,6 @@ export function getAgentOsIcon(os: string | null | undefined, isServer?: boolean
   // isServer === false vence o texto: não reintroduz o glifo de servidor.
   if (isServer !== false && isWindowsServerOs(os)) return windowsServerIcon();
   if (lower.includes('windows')) return <Icon name="desktop_windows" className="h-5 w-5 text-primary" />;
-  if (isLinuxAgent({ operatingSystem: os })) {
-    return <Icon name="dns" className="h-5 w-5 text-accent" />;
-  }
   if (lower.includes('mac') || lower.includes('darwin')) return <Icon name="phone_iphone" className="h-5 w-5 text-foreground" />;
   return <Icon name="desktop_windows" className="h-5 w-5 text-primary" />;
 }

@@ -7,15 +7,118 @@ export interface LinuxDistroMeta {
   badgeClassName: string;
 }
 
-interface AgentPlatformInput {
+export interface AgentPlatformInput {
   operatingSystem?: string | null;
   osVersion?: string | null;
   platform?: string | null;
   isServer?: boolean | null;
   productType?: string | null;
+  hasGraphicalSession?: boolean | null;
+  displayServer?: 'x11' | 'wayland' | string | null;
 }
 
 const LINUX_DISTRO_PATTERNS: Array<{ pattern: RegExp; meta: LinuxDistroMeta }> = [
+  // Derivadas Ubuntu/Debian vêm ANTES de ubuntu/debian genéricos para não
+  // serem engolidas quando o texto de OS inclui a base (ex.: "Pop!_OS (Ubuntu)").
+  {
+    pattern: /zorin/i,
+    meta: {
+      id: 'zorin',
+      label: 'Zorin OS',
+      shortLabel: 'Zorin',
+      badgeClassName: 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30',
+    },
+  },
+  {
+    pattern: /pop!?(?:_|\s)?os/i,
+    meta: {
+      id: 'popos',
+      label: 'Pop!_OS',
+      shortLabel: 'Pop!_OS',
+      badgeClassName: 'bg-teal-500/15 text-teal-600 dark:text-teal-400 border-teal-500/30',
+    },
+  },
+  {
+    pattern: /elementary/i,
+    meta: {
+      id: 'elementary',
+      label: 'elementary OS',
+      shortLabel: 'elementary',
+      badgeClassName: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30',
+    },
+  },
+  {
+    pattern: /\bmint\b/i,
+    meta: {
+      id: 'mint',
+      label: 'Linux Mint',
+      shortLabel: 'Mint',
+      badgeClassName: 'bg-green-500/15 text-green-600 dark:text-green-400 border-green-500/30',
+    },
+  },
+  {
+    pattern: /\bkali\b/i,
+    meta: {
+      id: 'kali',
+      label: 'Kali Linux',
+      shortLabel: 'Kali',
+      badgeClassName: 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30',
+    },
+  },
+  {
+    pattern: /\bkubuntu\b/i,
+    meta: {
+      id: 'kubuntu',
+      label: 'Kubuntu',
+      shortLabel: 'Kubuntu',
+      badgeClassName: 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30',
+    },
+  },
+  {
+    pattern: /\bxubuntu\b/i,
+    meta: {
+      id: 'xubuntu',
+      label: 'Xubuntu',
+      shortLabel: 'Xubuntu',
+      badgeClassName: 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30',
+    },
+  },
+  {
+    pattern: /\blubuntu\b/i,
+    meta: {
+      id: 'lubuntu',
+      label: 'Lubuntu',
+      shortLabel: 'Lubuntu',
+      badgeClassName: 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border-cyan-500/30',
+    },
+  },
+  {
+    pattern: /\braspbian\b/i,
+    meta: {
+      id: 'raspbian',
+      label: 'Raspbian',
+      shortLabel: 'Raspbian',
+      badgeClassName: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30',
+    },
+  },
+  {
+    pattern: /\barmbian\b/i,
+    meta: {
+      id: 'armbian',
+      label: 'Armbian',
+      shortLabel: 'Armbian',
+      badgeClassName: 'bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30',
+    },
+  },
+  {
+    pattern: /\bproxmox\b/i,
+    meta: {
+      id: 'proxmox',
+      label: 'Proxmox',
+      shortLabel: 'Proxmox',
+      badgeClassName: 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30',
+    },
+  },
   {
     pattern: /ubuntu/i,
     meta: {
@@ -89,6 +192,15 @@ const LINUX_DISTRO_PATTERNS: Array<{ pattern: RegExp; meta: LinuxDistroMeta }> =
     },
   },
   {
+    pattern: /manjaro/i,
+    meta: {
+      id: 'manjaro',
+      label: 'Manjaro',
+      shortLabel: 'Manjaro',
+      badgeClassName: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
+    },
+  },
+  {
     pattern: /\barch(\s+linux)?\b/i,
     meta: {
       id: 'arch',
@@ -115,6 +227,33 @@ const LINUX_DISTRO_PATTERNS: Array<{ pattern: RegExp; meta: LinuxDistroMeta }> =
       badgeClassName: 'bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30',
     },
   },
+  {
+    pattern: /nixos/i,
+    meta: {
+      id: 'nixos',
+      label: 'NixOS',
+      shortLabel: 'NixOS',
+      badgeClassName: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30',
+    },
+  },
+  {
+    pattern: /gentoo/i,
+    meta: {
+      id: 'gentoo',
+      label: 'Gentoo',
+      shortLabel: 'Gentoo',
+      badgeClassName: 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30',
+    },
+  },
+  {
+    pattern: /deepin|endeavouros|garuda|nobara|bazzite|cachyos|solus|\bvoid\s+linux\b|parrot|kde\s+neon|slackware|mageia/i,
+    meta: {
+      id: 'linux',
+      label: 'Linux',
+      shortLabel: 'Linux',
+      badgeClassName: 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
+    },
+  },
 ];
 
 const DEFAULT_LINUX_META: LinuxDistroMeta = {
@@ -136,13 +275,13 @@ export function getAgentPlatform(agent?: AgentPlatformInput | null): AgentPlatfo
   if (!os) return 'unknown';
 
   if (os.includes('windows')) return 'windows';
+  if (os.includes('mac') || os.includes('darwin')) return 'macos';
   if (
     os.includes('linux') ||
     LINUX_DISTRO_PATTERNS.some((entry) => entry.pattern.test(os))
   ) {
     return 'linux';
   }
-  if (os.includes('mac') || os.includes('darwin')) return 'macos';
   return 'unknown';
 }
 
@@ -152,6 +291,19 @@ export function isLinuxAgent(agent?: AgentPlatformInput | null): boolean {
 
 export function isWindowsAgent(agent?: AgentPlatformInput | null): boolean {
   return getAgentPlatform(agent) === 'windows';
+}
+
+export function agentSupportsRemoteScreen(agent?: AgentPlatformInput | null): boolean {
+  return !isLinuxAgent(agent) || Boolean(agent?.hasGraphicalSession);
+}
+
+export function formatDisplayServerLabel(displayServer?: string | null): string | null {
+  const trimmed = displayServer?.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'wayland') return 'Wayland';
+  if (lower === 'x11') return 'X11';
+  return trimmed;
 }
 
 export function getLinuxDistroMeta(agent?: AgentPlatformInput | null): LinuxDistroMeta | null {

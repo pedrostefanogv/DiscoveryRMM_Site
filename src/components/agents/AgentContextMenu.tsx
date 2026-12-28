@@ -22,7 +22,7 @@ import {
 } from '@/hooks/useAgentWindowsUpdates';
 import { useAuthorization } from '@/auth/authorization';
 import { isAgentOnlineNow, isAgentPossiblyOnline } from '@/utils/agentStatus';
-import { isLinuxAgent } from '@/utils/agentPlatform';
+import { agentSupportsRemoteScreen, isLinuxAgent } from '@/utils/agentPlatform';
 import { hasPendingWindowsUpdatePowerOption } from '@/utils/agentReboot';
 import { awaitAgentCommandById, notifyAgentCommandOutcome } from '@/pages/agents/agentDetailUtils';
 import { openRemoteDebugPopup } from '@/pages/agents/remoteDebugLauncher';
@@ -68,8 +68,9 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const canExecutePatches = hasAnyPermission(['Patches.Execute', 'patches.*', 'admin.*']);
   const online = isAgentOnlineNow(agent, now);
   const isLinux = isLinuxAgent(agent);
-  // Considera Linux headless quando não há usuário com sessão gráfica reportada.
-  const isHeadlessLinux = isLinux && !agent.loggedUser?.trim();
+  const supportsScreen = agentSupportsRemoteScreen(agent);
+  // Considera Linux headless quando não há sessão gráfica nem usuário reportado.
+  const isHeadlessLinux = isLinux && !agent.hasGraphicalSession && !agent.loggedUser?.trim();
   // Sessões AO VIVO (acesso remoto, chat, debug) exigem a máquina acessível.
   // Já update e notificação passam pelo dispatcher de comandos: são persistidos
   // e reentregues quando o agent reconectar, então seguem habilitados offline
@@ -105,9 +106,9 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
 
   const openRemoteControl = () => {
     void openRemoteSessionPopup(
-      isLinux
-        ? { agentId: agent.id, kind: 'terminal', transport: 'nats', tab: 'terminal' }
-        : { agentId: agent.id, kind: 'screen', transport: 'nats' },
+      supportsScreen
+        ? { agentId: agent.id, kind: 'screen', transport: 'nats' }
+        : { agentId: agent.id, kind: 'terminal', transport: 'nats', tab: 'terminal' },
     ).catch((error) => {
       toast.error(error instanceof Error ? error.message : 'Falha ao abrir o acesso remoto.');
     });
@@ -314,8 +315,8 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const items: ContextMenuItem[] = [
     {
       key: 'remote',
-      label: isLinux ? 'Acesso remoto (Terminal)' : 'Acesso remoto',
-      icon: <Icon name={isLinux ? 'terminal' : 'desktop_windows'} className="h-4 w-4" />,
+      label: supportsScreen ? 'Acesso remoto' : 'Acesso remoto (Terminal)',
+      icon: <Icon name={supportsScreen ? 'desktop_windows' : 'terminal'} className="h-4 w-4" />,
       // Sessão ao vivo: sem o agent online a sessão não conecta.
       disabled: !canReachAgent,
       hint: canReachAgent ? undefined : offlineLiveHint,

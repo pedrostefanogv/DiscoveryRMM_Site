@@ -463,6 +463,19 @@ export function toHeartbeatPayload(
     getStringField(data, ["loggedUserSince", "logged_user_since"]) ??
     undefined;
 
+  const hasGraphicalSession =
+    getBoolField(source, ["hasGraphicalSession", "has_graphical_session"]) ??
+    getBoolField(data, ["hasGraphicalSession", "has_graphical_session"]);
+  const displayServerRaw =
+    getStringFieldAllowEmpty(source, ["displayServer", "display_server"]) ??
+    getStringFieldAllowEmpty(data, ["displayServer", "display_server"]);
+  const displayServer =
+    displayServerRaw !== null
+      ? (displayServerRaw.trim() || null)
+      : hasGraphicalSession === false
+        ? null
+        : undefined;
+
   return {
     agentId,
     status: "Online",
@@ -509,6 +522,8 @@ export function toHeartbeatPayload(
     batteryPercent: getMetric(["batteryPercent", "battery_percent"]),
     batteryOnAc: getBoolField(source, ["batteryOnAc", "battery_on_ac", "onAc", "on_ac"]),
     batteryCharging: getBoolField(source, ["batteryCharging", "battery_charging", "charging"]),
+    hasGraphicalSession,
+    displayServer,
     timestampUtc: timestampUtc ?? undefined,
   };
 }
@@ -641,6 +656,14 @@ export function useAgentStatusNats(
             heartbeatData.loggedUserSince !== undefined
               ? heartbeatData.loggedUserSince
               : agent.loggedUserSince,
+          hasGraphicalSession:
+            heartbeatData.hasGraphicalSession !== undefined
+              ? heartbeatData.hasGraphicalSession
+              : agent.hasGraphicalSession,
+          displayServer:
+            heartbeatData.displayServer !== undefined
+              ? heartbeatData.displayServer
+              : agent.displayServer,
           heartbeatMetrics: metrics,
         };
       };
@@ -665,6 +688,14 @@ export function useAgentStatusNats(
               heartbeatData.loggedUserSince !== undefined
                 ? heartbeatData.loggedUserSince
                 : current.loggedUserSince,
+            hasGraphicalSession:
+              heartbeatData.hasGraphicalSession !== undefined
+                ? heartbeatData.hasGraphicalSession
+                : current.hasGraphicalSession,
+            displayServer:
+              heartbeatData.displayServer !== undefined
+                ? heartbeatData.displayServer
+                : current.displayServer,
             heartbeatMetrics: metrics,
           };
           if (heartbeatIp && !updated.lastIpAddress) {
