@@ -22,6 +22,7 @@ import {
 } from '@/hooks/useAgentWindowsUpdates';
 import { useAuthorization } from '@/auth/authorization';
 import { isAgentOnlineNow, isAgentPossiblyOnline } from '@/utils/agentStatus';
+import { isLinuxAgent } from '@/utils/agentPlatform';
 import { hasPendingWindowsUpdatePowerOption } from '@/utils/agentReboot';
 import { awaitAgentCommandById, notifyAgentCommandOutcome } from '@/pages/agents/agentDetailUtils';
 import { openRemoteDebugPopup } from '@/pages/agents/remoteDebugLauncher';
@@ -66,6 +67,9 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const canApprovePatches = hasAnyPermission(['Patches.Edit', 'patches.*', 'admin.*']);
   const canExecutePatches = hasAnyPermission(['Patches.Execute', 'patches.*', 'admin.*']);
   const online = isAgentOnlineNow(agent, now);
+  const isLinux = isLinuxAgent(agent);
+  // Considera Linux headless quando não há usuário com sessão gráfica reportada.
+  const isHeadlessLinux = isLinux && !agent.loggedUser?.trim();
   // Sessões AO VIVO (acesso remoto, chat, debug) exigem a máquina acessível.
   // Já update e notificação passam pelo dispatcher de comandos: são persistidos
   // e reentregues quando o agent reconectar, então seguem habilitados offline
@@ -100,7 +104,13 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const [maintenanceModalMode, setMaintenanceModalMode] = useState<'enable' | 'disable' | null>(null);
 
   const openRemoteControl = () => {
-    openRemoteSessionPopup({ agentId: agent.id, kind: 'screen', transport: 'nats' });
+    void openRemoteSessionPopup(
+      isLinux
+        ? { agentId: agent.id, kind: 'terminal', transport: 'nats', tab: 'terminal' }
+        : { agentId: agent.id, kind: 'screen', transport: 'nats' },
+    ).catch((error) => {
+      toast.error(error instanceof Error ? error.message : 'Falha ao abrir o acesso remoto.');
+    });
   };
 
   // Chat de suporte com a MÁQUINA (conversa avulsa, sem chamado) numa janela
@@ -304,23 +314,27 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const items: ContextMenuItem[] = [
     {
       key: 'remote',
-      label: 'Acesso remoto',
-      icon: <Icon name="desktop_windows" className="h-4 w-4" />,
+      label: isLinux ? 'Acesso remoto (Terminal)' : 'Acesso remoto',
+      icon: <Icon name={isLinux ? 'terminal' : 'desktop_windows'} className="h-4 w-4" />,
       // Sessão ao vivo: sem o agent online a sessão não conecta.
       disabled: !canReachAgent,
       hint: canReachAgent ? undefined : offlineLiveHint,
       onClick: openRemoteControl,
     },
-    {
-      key: 'chat',
-      label: 'Abrir chat',
-      icon: <Icon name="chat" className="h-4 w-4" />,
-      // Conversa avulsa exige a máquina online no servidor. Usa o sinal
-      // conservador: o status do banco pode ficar defasado da UI por ~3min.
-      disabled: !canReachAgent,
-      hint: canReachAgent ? undefined : offlineLiveHint,
-      onClick: openSupportChat,
-    },
+    ...(isHeadlessLinux
+      ? []
+      : [
+          {
+            key: 'chat',
+            label: 'Abrir chat',
+            icon: <Icon name="chat" className="h-4 w-4" />,
+            // Conversa avulsa exige a máquina online no servidor. Usa o sinal
+            // conservador: o status do banco pode ficar defasado da UI por ~3min.
+            disabled: !canReachAgent,
+            hint: canReachAgent ? undefined : offlineLiveHint,
+            onClick: openSupportChat,
+          },
+        ]),
     {
       key: 'update',
       label: updatingAgentId === agent.id ? 'Disparando update...' : 'Atualizar agente',
@@ -330,22 +344,27 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
       hint: canReachAgent ? undefined : offlineQueueHint,
       onClick: () => { void handleTriggerAgentUpdate(); },
     },
-    {
-      key: 'notify',
-      label: 'Enviar notificação',
-      icon: <Icon name="notifications" className="h-4 w-4" />,
-      // Comando persistido: só a permissão bloqueia; offline entra na fila.
-      disabled: !canExecuteAgent,
-      hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
-      onClick: () => setNotificationAgent(agent),
-    },
+    ...(isHeadlessLinux
+      ? []
+      : [
+          {
+            key: 'notify',
+            label: 'Enviar notificação',
+            icon: <Icon name="notifications" className="h-4 w-4" />,
+            // Comando persistido: só a permissão bloqueia; offline entra na fila.
+            disabled: !canExecuteAgent,
+            hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
+            onClick: () => setNotificationAgent(agent),
+          },
+        ]),
   ];
 
   // Windows Update do agente, agrupado junto das demais ações de máquina.
   // Diferente de "Energia" (que só aparece online), este submenu é oferecido
-  // SEMPRE: as três primeiras ações viram comando persistido e são entregues
-  // quando o agente reconectar.
-  items.push({
+  // SEMPRE em agentes Windows: as três primeiras ações viram comando persistido
+  // e são entregues quando o agente reconectar.
+  if (!isLinux) {
+    items.push({
     key: 'patches',
     label: 'Patches',
     // "inventory_2" (pacotes): não existe glifo "system_update" no registro de
@@ -389,6 +408,7 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
       },
     ],
   });
+  }
 
   if (online) {
     items.push({
@@ -413,15 +433,17 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
         // vivem no submenu "Avançado" (advancedActions.tsx). "Bloquear sessão",
         // que era um verbo do mesmo comando genérico, continua no submenu de
         // energia por ser uma operação de energia/ sessão.
-        ...POWER_ACTION_VERBS.map((verb) => ({
-          key: verb.kind,
-          label: verb.label,
-          icon: powerVerbIcon(verb),
-          danger: verb.danger,
-          separatorBefore: verb.separatorBefore,
-          hint: verb.hint,
-          onClick: () => setPowerVerbAgent({ agent, verb }),
-        })),
+        ...(isHeadlessLinux
+          ? []
+          : POWER_ACTION_VERBS.map((verb) => ({
+              key: verb.kind,
+              label: verb.label,
+              icon: powerVerbIcon(verb),
+              danger: verb.danger,
+              separatorBefore: verb.separatorBefore,
+              hint: verb.hint,
+              onClick: () => setPowerVerbAgent({ agent, verb }),
+            }))),
         ...(hasPendingWindowsUpdatePowerOption(agent)
           ? [
               {
@@ -480,7 +502,7 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
     label: 'Avançado',
     icon: <Icon name={ADVANCED_MENU_ICON} className="h-4 w-4" />,
     separatorBefore: true,
-    children: ADVANCED_ACTIONS.map((action) => {
+    children: ADVANCED_ACTIONS.filter((action) => !(isLinux && action.kind === 'restart-advanced')).map((action) => {
       if (action.kind === 'inventory') {
         return {
           key: action.kind,
@@ -589,9 +611,15 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
         onClose={() => { if (!recoverAgent.isPending) setRecoveryConfirmOpen(false); }}
         onConfirm={() => { void handleRecoverAgent(); }}
         message={
-          <>
-            O agente <span className="font-semibold">{agent.displayName ?? agent.hostname}</span> vai <span className="font-semibold">APAGAR a configuração local</span> em <span className="font-semibold">C:\ProgramData\Discovery</span> — config, banco, logs, caches e a identidade mTLS/P2P — além de limpar o cache de artefatos P2P em <span className="font-semibold">%WINDIR%\Temp\Discovery</span>, e em seguida <span className="font-semibold">reiniciar o serviço</span>. São preservados apenas o <span className="font-semibold">token de comunicação com a API</span> e o <span className="font-semibold">endereço do servidor</span>. Os <span className="font-semibold">logs e o histórico local serão perdidos</span>.
-          </>
+          isLinux ? (
+            <>
+              O agente <span className="font-semibold">{agent.displayName ?? agent.hostname}</span> vai <span className="font-semibold">APAGAR a configuração local</span> em <span className="font-semibold">/etc/discovery-rmm</span> e <span className="font-semibold">/var/lib/discovery-rmm</span> — config, banco, logs, caches e a identidade mTLS/P2P — e em seguida <span className="font-semibold">reiniciar o serviço</span>. São preservados apenas o <span className="font-semibold">token de comunicação com a API</span> e o <span className="font-semibold">endereço do servidor</span>. Os <span className="font-semibold">logs e o histórico local serão perdidos</span>.
+            </>
+          ) : (
+            <>
+              O agente <span className="font-semibold">{agent.displayName ?? agent.hostname}</span> vai <span className="font-semibold">APAGAR a configuração local</span> em <span className="font-semibold">C:\ProgramData\Discovery</span> — config, banco, logs, caches e a identidade mTLS/P2P — além de limpar o cache de artefatos P2P em <span className="font-semibold">%WINDIR%\Temp\Discovery</span>, e em seguida <span className="font-semibold">reiniciar o serviço</span>. São preservados apenas o <span className="font-semibold">token de comunicação com a API</span> e o <span className="font-semibold">endereço do servidor</span>. Os <span className="font-semibold">logs e o histórico local serão perdidos</span>.
+            </>
+          )
         }
       />
 

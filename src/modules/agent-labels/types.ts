@@ -51,6 +51,7 @@ export enum AgentLabelField {
   DiskFileSystem = 21,
   DiskMediaType = 22,
   MachineScore = 23,
+  Platform = 24,
   AgentCustomField = 100,
   ClientCustomField = 101,
   SiteCustomField = 102,
@@ -373,6 +374,7 @@ const FIELD_NAMES: Record<string, AgentLabelField> = {
   DiskFileSystem: AgentLabelField.DiskFileSystem,
   DiskMediaType: AgentLabelField.DiskMediaType,
   MachineScore: AgentLabelField.MachineScore,
+  Platform: AgentLabelField.Platform,
   AgentCustomField: AgentLabelField.AgentCustomField,
   ClientCustomField: AgentLabelField.ClientCustomField,
   SiteCustomField: AgentLabelField.SiteCustomField,
@@ -526,6 +528,8 @@ export function getAgentLabelFieldLabel(field: AgentLabelField): string {
       return "Tipo de Mídia";
     case AgentLabelField.MachineScore:
       return "MachineScore";
+    case AgentLabelField.Platform:
+      return "Plataforma";
     case AgentLabelField.AgentCustomField:
       return "Custom Field do Agente";
     case AgentLabelField.ClientCustomField:

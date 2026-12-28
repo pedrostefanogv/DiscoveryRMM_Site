@@ -67,6 +67,7 @@ import { realtimeConfig, resolveNatsWsUrl } from '@/config/realtime';
 import RemoteConsentNotice from '@/modules/remote-screen/RemoteConsentNotice';
 import { agentSupportChatPopupUrl, openAgentSupportChatWindow } from './agentSupportChatLauncher';
 import { RemoteSupportCallHud } from './RemoteSupportCallHud';
+import { isLinuxAgent } from '@/utils/agentPlatform';
 
 type Tab = 'screen' | 'terminal' | 'files' | 'proxy' | 'rdp' | 'processes' | 'services' | 'registry';
 const TAB_ICONS: Record<Tab, MaterialSymbolName> = {
@@ -270,6 +271,9 @@ export default function RemoteSession() {
   const navigate = useNavigate();
 
   const agentId = searchParams.get('agentId') ?? '';
+  const [agentOperatingSystem, setAgentOperatingSystem] = useState<string | null>(null);
+  const agentOsRef = useRef<string | null>(null);
+  const [agentLoggedUser, setAgentLoggedUser] = useState<string | null>(null);
   const ticketId = searchParams.get('ticketId') || undefined;
   // Kinds para os quais o WebRTC está autorizado na config EFETIVA do site
   // (herdada). Vazio = WebRTC desligado, e toda sessão sobe em NATS.
@@ -605,7 +609,11 @@ export default function RemoteSession() {
         if (cancelled) return;
 
         const agent = await agentsApi.get(agentId);
-        if (cancelled || !agent.siteId) return;
+        if (cancelled) return;
+        agentOsRef.current = agent.operatingSystem ?? null;
+        setAgentOperatingSystem(agent.operatingSystem ?? null);
+        setAgentLoggedUser(agent.loggedUser ?? null);
+        if (!agent.siteId) return;
 
         const effective = await getSiteEffectiveConfig(agent.siteId);
         if (cancelled) return;
@@ -763,8 +771,10 @@ export default function RemoteSession() {
   useEffect(() => {
     if (!hasActiveSessions) setLivenessPopoverOpen(false);
   }, [hasActiveSessions]);
-  // Shell ativo do terminal (powershell | cmd). Trocar reinicia a sessão de terminal.
+  // Shell ativo do terminal (powershell | cmd | bash | sh). Trocar reinicia a sessão de terminal.
   const [shell, setShell] = useState('powershell');
+  const shellRef = useRef(shell);
+  useEffect(() => { shellRef.current = shell; }, [shell]);
   // Run-as do terminal: "user" (padrão) | "admin" | "system" | "custom".
   const [terminalRunAs, setTerminalRunAs] = useState<TerminalRunAs>('user');
   const terminalRunAsRef = useRef<TerminalRunAs>('user');
@@ -1158,7 +1168,7 @@ export default function RemoteSession() {
       const kind = tab === 'screen' ? 'screen' : tab === 'services' ? 'processes' : tab; // screen | terminal | files | processes | proxy
       // Aguarda a configuração efetiva do site (com timeout curto) antes de
       // decidir o transporte, evitando corrida no clique imediato em "Conectar".
-      if (!requestedTransport && siteConfigReadyRef.current) {
+      if ((!requestedTransport || agentOsRef.current === null) && siteConfigReadyRef.current) {
         await Promise.race([
           siteConfigReadyRef.current,
           new Promise<void>((resolve) => setTimeout(resolve, 2500)),
@@ -1211,10 +1221,21 @@ export default function RemoteSession() {
         ...(tab === 'terminal'
           ? (() => { const d = getLastFittedTermDims(); return d.cols > 0 && d.rows > 0 ? { termCols: d.cols, termRows: d.rows } : {}; })()
           : {}),
-        // Run-as do terminal: "user" (identidade do usuário logado — default)
-        // ou "system". Enviado só na aba terminal (aditivo; agent valida).
+        // Shell e run-as do terminal: envia shell explícito (bash no Linux) e
+        // omite runAs no Linux (manager_linux sempre executa via root/PTY).
         ...(tab === 'terminal'
-          ? { runAs: terminalRunAsRef.current === 'custom' ? 'user' : terminalRunAsRef.current }
+          ? (() => {
+              const linuxTarget = isLinuxAgent({ operatingSystem: agentOsRef.current });
+              const currentShell = shellRef.current;
+              return {
+                shell: linuxTarget
+                  ? (currentShell === 'powershell' || currentShell === 'cmd' ? 'bash' : currentShell)
+                  : currentShell,
+                ...(!linuxTarget
+                  ? { runAs: terminalRunAsRef.current === 'custom' ? 'user' : terminalRunAsRef.current }
+                  : {}),
+              };
+            })()
           : {}),
       });
 
@@ -1478,12 +1499,16 @@ export default function RemoteSession() {
         shell: newShell,
         // Mesma lógica do startTabSession: console já nasce no tamanho do fit.
         ...(() => { const d = getLastFittedTermDims(); return d.cols > 0 && d.rows > 0 ? { termCols: d.cols, termRows: d.rows } : {}; })(),
-        runAs: effectiveTargetRunAs,
-        ...(effectiveTargetRunAs === 'custom' && customCreds
+        ...(!isLinuxAgent({ operatingSystem: agentOsRef.current })
           ? {
-              runAsUsername: customCreds.username,
-              runAsPassword: customCreds.password,
-              runAsElevate: customCreds.elevate,
+              runAs: effectiveTargetRunAs,
+              ...(effectiveTargetRunAs === 'custom' && customCreds
+                ? {
+                    runAsUsername: customCreds.username,
+                    runAsPassword: customCreds.password,
+                    runAsElevate: customCreds.elevate,
+                  }
+                : {}),
             }
           : {}),
       });
@@ -1937,9 +1962,20 @@ export default function RemoteSession() {
     let cancelled = false;
     void (async () => {
       await tokenReadyRef.current?.promise;
+      if (siteConfigReadyRef.current) {
+        await siteConfigReadyRef.current;
+      }
       if (cancelled || autoConnectFiredRef.current) return;
+      const detectedLinux = isLinuxAgent({ operatingSystem: agentOsRef.current });
+      const targetTab: Tab =
+        detectedLinux && (activeTab === 'screen' || activeTab === 'rdp' || activeTab === 'registry' || activeTab === 'proxy')
+          ? 'terminal'
+          : activeTab;
+      if (targetTab !== activeTab) {
+        setActiveTab(targetTab);
+      }
       autoConnectFiredRef.current = true;
-      await startTabSession(activeTab);
+      await startTabSession(targetTab);
     })();
     return () => {
       cancelled = true;
@@ -1968,7 +2004,22 @@ export default function RemoteSession() {
     return fullscreenApi.onChange((fs) => setRdpFullscreen(fs));
   }, []);
 
-  const tabs: { key: Tab; label: string }[] = [
+  const isLinux = isLinuxAgent({ operatingSystem: agentOperatingSystem });
+  const isHeadlessLinux = isLinux && !agentLoggedUser?.trim();
+
+  // Em agentes Linux, garante que a aba ativa e o shell padrão nunca
+  // fiquem presos em 'screen'/'rdp'/'registry'/'proxy' ou 'powershell'.
+  useEffect(() => {
+    if (!isLinux) return;
+    if (activeTab === 'screen' || activeTab === 'rdp' || activeTab === 'registry' || activeTab === 'proxy') {
+      setActiveTab('terminal');
+    }
+    if (shell === 'powershell' || shell === 'cmd') {
+      setShell('bash');
+    }
+  }, [isLinux, activeTab, shell]);
+
+  const allTabs: { key: Tab; label: string }[] = [
     { key: 'screen', label: 'Tela' },
     { key: 'terminal', label: 'Terminal' },
     { key: 'files', label: 'Arquivos' },
@@ -1978,6 +2029,9 @@ export default function RemoteSession() {
     { key: 'registry', label: 'Registro' },
     { key: 'proxy', label: 'Proxy' },
   ];
+  const tabs = isLinux
+    ? allTabs.filter((t) => t.key !== 'screen' && t.key !== 'rdp' && t.key !== 'registry' && t.key !== 'proxy')
+    : allTabs;
 
   const activeSession = sessions[activeTab];
   const isActiveConnected = !!activeSession;
@@ -2110,7 +2164,7 @@ export default function RemoteSession() {
               className="hidden min-w-0 items-center gap-1 rounded bg-surface-hover px-2 py-0.5 text-xs font-medium text-foreground/80 truncate max-w-[28vw] lg:inline-flex"
               title={`${agentIdentity.hostname} — ${agentIdentity.site}`}
             >
-              <Icon name="desktop_windows" className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
+              <Icon name={isLinux ? 'dns' : 'desktop_windows'} className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
               {/* Em janelas estreitas (~1024px) mostra só o hostname; a cadeia
                   completa Cliente → Site fica visível a partir de xl. */}
               <span className="hidden text-muted xl:inline">{agentIdentity.client || '—'}</span>
@@ -2599,6 +2653,7 @@ export default function RemoteSession() {
                   jwt={sessions.files.jwt}
                   nkeySeed={sessions.files.nkeySeed}
                   webrtc={sessions.files.webrtc}
+                  isLinux={isLinux}
                   // Renovação do JWT NATS escopado em sessões longas (mesmo
                   // padrão do Terminal): o hook refaz o fetch de credenciais.
                   getFreshCredentials={() =>
@@ -2634,6 +2689,7 @@ export default function RemoteSession() {
                   jwt={processSession.jwt}
                   webrtc={processSession.webrtc}
                   nkeySeed={processSession.nkeySeed}
+                  isLinux={isLinux}
                   getFreshCredentials={() =>
                     remoteSessionsApi
                       .getSessionCredentials(agentId, processSession.sessionId)
@@ -2698,6 +2754,7 @@ export default function RemoteSession() {
                   jwt={processSession.jwt}
                   webrtc={processSession.webrtc}
                   nkeySeed={processSession.nkeySeed}
+                  isLinux={isLinux}
                   getFreshCredentials={() =>
                     remoteSessionsApi
                       .getSessionCredentials(agentId, processSession.sessionId)
@@ -2857,35 +2914,37 @@ export default function RemoteSession() {
               className="bg-surface border border-border rounded px-1 py-0.5 text-foreground text-xs disabled:opacity-50"
             >
               {/* Shells reportados pelo agent via term.ready; fallback estático */}
-              {(availableShells.length > 0 ? availableShells : ['powershell', 'cmd']).map((s) => (
+              {(availableShells.length > 0 ? availableShells : (isLinux ? ['bash', 'sh'] : ['powershell', 'cmd'])).map((s) => (
                 <option key={s} value={s}>
                   {s.startsWith('wsl:') ? s.replace('wsl:', 'WSL: ') : s === 'powershell' ? 'PowerShell' : s === 'cmd' ? 'CMD' : s}
                 </option>
               ))}
             </select>
-            <select
-              value={terminalRunAs}
-              disabled={shellSwitching}
-              onChange={(e) => {
-                const next = e.target.value as TerminalRunAs;
-                if (next === 'custom') {
-                  setCustomUserModalOpen(true);
-                  return;
-                }
-                if (next === terminalRunAsRef.current) return;
-                setTerminalRunAs(next);
-                // Console ativo: reinicia com a nova identidade (mesmo shell).
-                if (sessions.terminal && !shellSwitching) void handleSwitchShell(shell, next);
-              }}
-              className="bg-surface border border-border rounded px-1 py-0.5 text-foreground text-xs disabled:opacity-50"
-              title="Identidade do console: Usuário | Usuário (Admin) | SYSTEM | Outro usuário"
-            >
-              <option value="user">Usuário</option>
-              <option value="admin">Usuário (Admin)</option>
-              <option value="system">SYSTEM</option>
-              <option value="custom">Outro usuário…</option>
-            </select>
-            {terminalRunAs === 'custom' && (
+            {!isLinux && (
+              <select
+                value={terminalRunAs}
+                disabled={shellSwitching}
+                onChange={(e) => {
+                  const next = e.target.value as TerminalRunAs;
+                  if (next === 'custom') {
+                    setCustomUserModalOpen(true);
+                    return;
+                  }
+                  if (next === terminalRunAsRef.current) return;
+                  setTerminalRunAs(next);
+                  // Console ativo: reinicia com a nova identidade (mesmo shell).
+                  if (sessions.terminal && !shellSwitching) void handleSwitchShell(shell, next);
+                }}
+                className="bg-surface border border-border rounded px-1 py-0.5 text-foreground text-xs disabled:opacity-50"
+                title="Identidade do console: Usuário | Usuário (Admin) | SYSTEM | Outro usuário"
+              >
+                <option value="user">Usuário</option>
+                <option value="admin">Usuário (Admin)</option>
+                <option value="system">SYSTEM</option>
+                <option value="custom">Outro usuário…</option>
+              </select>
+            )}
+            {!isLinux && terminalRunAs === 'custom' && (
               <button
                 type="button"
                 disabled={shellSwitching}
@@ -2908,9 +2967,9 @@ export default function RemoteSession() {
             {terminalStatus.ready && terminalStatus.runAs === 'system' && (
               <span
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/30 text-[11px] font-medium"
-                title={terminalStatus.identity || 'NT AUTHORITY\\SYSTEM'}
+                title={terminalStatus.identity || (isLinux ? 'root' : 'NT AUTHORITY\\SYSTEM')}
               >
-                SYSTEM
+                {isLinux ? 'root' : 'SYSTEM'}
               </span>
             )}
             {shellSwitching && <span className="text-muted">trocar shell…</span>}
@@ -3116,7 +3175,7 @@ export default function RemoteSession() {
               )}
             </>
           )}
-          {agentId && (
+          {agentId && !isHeadlessLinux && (
             <button
               type="button"
               className="inline-flex items-center gap-1 px-2 py-1 bg-surface-hover hover:bg-border text-foreground rounded"
@@ -3157,7 +3216,7 @@ export default function RemoteSession() {
                   <Icon name="tune" className="h-5 w-5 shrink-0" />
                   <span className="truncate">Opções</span>
                 </button>
-                {agentId && (
+                {agentId && !isHeadlessLinux && (
                   <button
                     type="button"
                     onClick={handleOpenSupportChat}
@@ -3194,7 +3253,7 @@ export default function RemoteSession() {
                   <Icon name="refresh" className="h-5 w-5 shrink-0" />
                   <span className="truncate">Reconectar</span>
                 </button>
-                {agentId && (
+                {agentId && !isHeadlessLinux && (
                   <button
                     type="button"
                     onClick={handleOpenSupportChat}
@@ -3275,7 +3334,7 @@ export default function RemoteSession() {
                     <span className="truncate">Conectar</span>
                   </button>
                 )}
-                {agentId && (
+                {agentId && !isHeadlessLinux && (
                   <button
                     type="button"
                     onClick={handleOpenSupportChat}
@@ -3912,7 +3971,7 @@ export default function RemoteSession() {
                   required
                   value={customUsername}
                   onChange={(e) => setCustomUsername(e.target.value)}
-                  placeholder="usuario, DOMINIO\usuario ou usuario@dominio"
+                  placeholder={isLinux ? 'usuario (ex.: ubuntu, deploy)' : 'usuario, DOMINIO\\usuario ou usuario@dominio'}
                   className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                 />
               </div>

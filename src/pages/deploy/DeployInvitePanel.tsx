@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { Badge, Button, Card, CardHeader, Icon, Input, Select } from '@/components/ui';
 import { SendDeployInviteEmailForm } from '@/components/entity/SendDeployInviteEmailForm';
 import { formatDateTime } from '@/utils/format';
+import { buildLinuxInstallOneLiner } from '@/utils/agentPlatform';
 import type { DeployScriptLimits, DeployScriptSettings, DeployToken, DeployTokenDeliveryResponse } from '@/api';
 import {
   downloadTextFile,
@@ -164,6 +165,43 @@ export function DeployInvitePanel({
       />
 
       <div className="space-y-5">
+        {(() => {
+          const linuxOrigin = delivery.serverUrl || (typeof window !== 'undefined' ? window.location.origin : '');
+          const enrollmentCode = delivery.enrollmentCode?.trim() || '';
+          const linuxInstallCommand = enrollmentCode
+            ? buildLinuxInstallOneLiner(linuxOrigin, enrollmentCode)
+            : '';
+          return (
+            <div className="rounded-xl border border-accent/30 bg-accent/5 p-3.5 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <span className="font-medium text-foreground flex items-center gap-2">
+                  <Icon name="terminal" className="h-4 w-4 text-accent" />
+                  Instalação rápida Linux (Ubuntu / Debian / RHEL / Rocky — systemd)
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!linuxInstallCommand}
+                  onClick={() => {
+                    if (linuxInstallCommand) {
+                      void copyValue(linuxInstallCommand, 'Comando Linux');
+                    }
+                  }}
+                >
+                  <Icon name="content_copy" className="h-3.5 w-3.5" />
+                  Copiar Linux
+                </Button>
+              </div>
+              <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2.5 text-xs font-mono text-foreground">
+                {linuxInstallCommand || 'Código de inscrição indisponível para este convite.'}
+              </pre>
+              <p className="mt-1.5 text-xs text-muted">
+                Execute como <code className="font-mono">root</code> ou com <code className="font-mono">sudo</code>. Detecta automaticamente arquitetura (<code className="font-mono">amd64</code>/<code className="font-mono">arm64</code>) e formato (<code className="font-mono">.deb</code>/<code className="font-mono">.rpm</code>).
+              </p>
+            </div>
+          );
+        })()}
+
         <div className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
           <p className="flex items-start gap-2">
             <Icon name="warning" className="mt-0.5 h-4 w-4 shrink-0" />

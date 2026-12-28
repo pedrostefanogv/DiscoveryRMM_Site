@@ -18,6 +18,7 @@ interface RemoteServicesProps {
      * (kind 'processes'), então usam o MESMO canal 'processes'.
      */
     webrtc?: RemoteSessionResponse['webrtc'];
+    isLinux?: boolean;
 }
 
 type ServiceSortKey = 'name' | 'state' | 'startType' | 'pid' | 'cpuPercent' | 'memoryBytes' | 'connections';
@@ -25,52 +26,88 @@ type ServiceSortKey = 'name' | 'state' | 'startType' | 'pid' | 'cpuPercent' | 'm
 // Ordem semântica de estados para agrupar "em execução" primeiro, etc.
 const stateOrder: Record<string, number> = {
     running: 0,
-    start_pending: 1,
-    continue_pending: 1,
-    pause_pending: 2,
-    paused: 3,
-    stop_pending: 4,
-    stopped: 5,
+    active: 0,
+    failed: 1,
+    start_pending: 2,
+    activating: 2,
+    reloading: 2,
+    continue_pending: 2,
+    pause_pending: 3,
+    paused: 4,
+    stop_pending: 5,
+    deactivating: 5,
+    stopped: 6,
+    inactive: 6,
 };
 
 // Ordem semântica de tipo de inicialização.
 const startTypeOrder: Record<string, number> = {
     auto: 0,
+    enabled: 0,
     demand: 1,
+    static: 1,
     disabled: 2,
+    masked: 3,
 };
 
 const serviceStateColor = (state: string) => {
     switch (state) {
-        case 'running': return 'text-success';
+        case 'running':
+        case 'active': return 'text-success';
+        case 'failed': return 'text-danger';
         case 'start_pending':
         case 'stop_pending':
         case 'continue_pending':
-        case 'pause_pending': return 'text-warning';
+        case 'pause_pending':
+        case 'activating':
+        case 'deactivating':
+        case 'reloading': return 'text-warning';
         case 'paused': return 'text-accent';
         default: return 'text-muted-foreground';
     }
 };
 
+const serviceStateDotColor = (state: string) => {
+    switch (state) {
+        case 'running':
+        case 'active': return 'bg-success';
+        case 'failed': return 'bg-danger';
+        case 'stopped':
+        case 'inactive': return 'bg-muted';
+        default: return 'bg-warning';
+    }
+};
+
+const isServiceActiveState = (state: string) =>
+    state === 'running' || state === 'active' || state === 'reloading';
+
+const isServiceStartBlockedState = (state: string) =>
+    isServiceActiveState(state) || state === 'start_pending' || state === 'activating';
+
 const startTypeLabel = (t?: string) => {
     switch (t) {
         case 'auto': return 'Automática';
+        case 'enabled': return 'Habilitado';
         case 'demand': return 'Manual';
+        case 'static': return 'Estático';
         case 'disabled': return 'Desabilitado';
+        case 'masked': return 'Mascarado';
         default: return t ?? '—';
     }
 };
 
 const stateLabel = (s: string) => {
     const map: Record<string, string> = {
-        running: 'Em execução', stopped: 'Parado', paused: 'Pausado',
-        start_pending: 'Iniciando', stop_pending: 'Parando',
-        continue_pending: 'Continuando', pause_pending: 'Pausando',
+        running: 'Em execução', active: 'Ativo', stopped: 'Parado', inactive: 'Inativo',
+        failed: 'Falhou', paused: 'Pausado',
+        start_pending: 'Iniciando', activating: 'Ativando',
+        stop_pending: 'Parando', deactivating: 'Desativando',
+        reloading: 'Recarregando', continue_pending: 'Continuando', pause_pending: 'Pausando',
     };
     return map[s] ?? s;
 };
 
-export function RemoteServices({ natsSubject, natsUrl, jwt, getFreshCredentials, webrtc }: RemoteServicesProps) {
+export function RemoteServices({ natsSubject, natsUrl, jwt, getFreshCredentials, webrtc, isLinux = false }: RemoteServicesProps) {
     const [services, setServices] = useState<ServiceInfo[]>([]);
     const [loading, setLoading] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -290,7 +327,7 @@ export function RemoteServices({ natsSubject, natsUrl, jwt, getFreshCredentials,
                                     <td className="px-3 py-1 text-foreground font-mono min-w-0 truncate" title={s.displayName}>{s.displayName}</td>
                                     <td className="px-3 py-1">
                                         <span className={`inline-flex items-center gap-1 ${serviceStateColor(s.state)}`}>
-                                            <span className={`w-1.5 h-1.5 rounded-full ${s.state === 'running' ? 'bg-success' : s.state === 'stopped' ? 'bg-muted' : 'bg-warning'}`} />
+                                            <span className={`w-1.5 h-1.5 rounded-full ${serviceStateDotColor(s.state)}`} />
                                             {stateLabel(s.state)}
                                         </span>
                                     </td>
@@ -321,25 +358,49 @@ export function RemoteServices({ natsSubject, natsUrl, jwt, getFreshCredentials,
                     </div>
                     <button
                         className="w-full text-left px-3 py-1.5 text-success hover:bg-surface-hover disabled:opacity-50"
-                        disabled={busy || menu.service.state === 'running' || menu.service.state === 'start_pending'}
+                        disabled={busy || isServiceStartBlockedState(menu.service.state)}
                         onClick={() => runAction('startService', { name: menu.service!.name }, 'Serviço iniciado')}
                     >
                         ▶ Iniciar
                     </button>
                     <button
                         className="w-full text-left px-3 py-1.5 text-warning hover:bg-surface-hover disabled:opacity-50"
-                        disabled={busy || menu.service.state !== 'running'}
+                        disabled={busy || !isServiceActiveState(menu.service.state)}
                         onClick={() => runAction('stopService', { name: menu.service!.name }, 'Serviço parado')}
                     >
                         ⏸ Parar
                     </button>
                     <button
                         className="w-full text-left px-3 py-1.5 text-accent hover:bg-surface-hover disabled:opacity-50"
-                        disabled={busy || menu.service.state !== 'running'}
+                        disabled={busy || !isServiceActiveState(menu.service.state)}
                         onClick={() => runAction('restartService', { name: menu.service!.name }, 'Serviço reiniciado')}
                     >
                         ⟳ Reiniciar
                     </button>
+                    {isLinux && menu.service.startType === 'disabled' && (
+                        <>
+                            <div className="my-1 border-t border-border" />
+                            <button
+                                className="w-full text-left px-3 py-1.5 text-success hover:bg-surface-hover disabled:opacity-50"
+                                disabled={busy}
+                                onClick={() => runAction('enableService', { name: menu.service!.name }, 'Serviço habilitado no boot')}
+                            >
+                                ⤴ Habilitar no boot
+                            </button>
+                        </>
+                    )}
+                    {isLinux && menu.service.startType === 'enabled' && (
+                        <>
+                            <div className="my-1 border-t border-border" />
+                            <button
+                                className="w-full text-left px-3 py-1.5 text-warning hover:bg-surface-hover disabled:opacity-50"
+                                disabled={busy}
+                                onClick={() => runAction('disableService', { name: menu.service!.name }, 'Serviço desabilitado no boot')}
+                            >
+                                ⤵ Desabilitar no boot
+                            </button>
+                        </>
+                    )}
                 </div>
             )}
 

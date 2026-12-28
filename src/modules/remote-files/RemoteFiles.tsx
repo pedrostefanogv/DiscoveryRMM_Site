@@ -42,6 +42,7 @@ interface RemoteFilesProps {
   nkeySeed?: string;
   getFreshCredentials?: () => Promise<string>;
   webrtc?: RemoteSessionResponse['webrtc'];
+  isLinux?: boolean;
 }
 
 function formatSize(bytes: number): string {
@@ -108,9 +109,11 @@ export default function RemoteFiles({
   nkeySeed,
   getFreshCredentials,
   webrtc,
+  isLinux = false,
 }: RemoteFilesProps) {
   const effectiveChunkSize = webrtc?.enabled ? WEBRTC_CHUNK_SIZE : CHUNK_SIZE;
-  const [currentPath, setCurrentPath] = useState('C:\\');
+  const initialRoot = isLinux ? '/' : 'C:\\';
+  const [currentPath, setCurrentPath] = useState(initialRoot);
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -120,7 +123,7 @@ export default function RemoteFiles({
   const [transfers, setTransfers] = useState<Map<string, TransferState>>(new Map());
   const cancelTransfersRef = useRef<Set<string>>(new Set()); // ids cancelados em andamento
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set()); // múltipla seleção (paths)
-  const [pathInput, setPathInput] = useState('C:\\'); // valor do input editável de caminho
+  const [pathInput, setPathInput] = useState(initialRoot); // valor do input editável de caminho
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isRootPath = useRef<string | null>(null); // rootPath efetivo informado pelo agent
   const mountedRef = useRef(true); // evita setState após desmontar (timers de pós-transferência)
@@ -253,8 +256,10 @@ export default function RemoteFiles({
     const off = onReady((info: FilesReadyInfo) => {
       // Ajusta o caminho inicial para o rootPath real do agent (uma vez).
       if (info?.rootPath) {
-        isRootPath.current = info.rootPath.replace(/[\\/]+$/, '') + '\\';
-        if (currentPath === 'C:\\') {
+        const sep = info.rootPath.startsWith('/') ? '/' : '\\';
+        const trimmed = info.rootPath.replace(/[\\/]+$/, '');
+        isRootPath.current = trimmed ? trimmed + sep : sep;
+        if (currentPath === initialRoot || currentPath === 'C:\\') {
           setCurrentPath(isRootPath.current); // dispara o load do caminho correto
         }
       }
@@ -264,7 +269,7 @@ export default function RemoteFiles({
       if (info && 'drives' in info) setDrives(Array.isArray(info.drives) ? info.drives : []);
     });
     return off;
-  }, [onReady, currentPath]);
+  }, [onReady, currentPath, initialRoot]);
 
   // Fallback do seletor de disco: se o files.ready foi perdido (reconexão NATS),
   // consulta a ação "drives" assim que a conexão sobe.
@@ -290,26 +295,77 @@ export default function RemoteFiles({
     };
   }, [driveMenuOpen]);
 
-  const normalizePath = (p: string) => p.replace(/[\\/]+$/, '').toLowerCase();
+  const normalizePath = (p: string) => {
+    const trimmed = p.replace(/[\\/]+$/, '');
+    return p.startsWith('/') ? (trimmed || '/') : trimmed.toLowerCase();
+  };
 
-  // Raiz = final de volume Windows (C:\, D:\) OU o rootPath informado pelo agent
-  // (que pode ser customizado, ex.: C:\Users\Admin\Documents). Qualquer raiz
-  // de volume também é raiz de navegação: não mostra ".." nem sobe acima dela.
-  const isVolumeRoot = /^[A-Za-z]:[\\/]$/.test(currentPath);
+  // Raiz = final de volume Windows (C:\, D:\), raiz POSIX (/) OU o rootPath informado pelo agent.
+  const isPosixPath = currentPath.startsWith('/');
+  const isVolumeRoot = currentPath === '/' || /^[A-Za-z]:[\\/]$/.test(currentPath);
   const isRoot = isVolumeRoot || (isRootPath.current
     ? normalizePath(currentPath) === normalizePath(isRootPath.current)
     : false);
 
-  // Letra da unidade atual (para o botão do seletor de disco).
-  const currentDrive = currentPath.match(/^([A-Za-z]:)/)?.[1] ?? '';
+  // Unidade / ponto de montagem ativo (maior prefixo de d.root correspondente).
+  const activeDrive = (() => {
+    if (drives.length === 0) return null;
+    if (isPosixPath) {
+      const curNorm = currentPath.endsWith('/') ? currentPath : currentPath + '/';
+      let best: DriveInfo | null = null;
+      let bestLen = -1;
+      for (const d of drives) {
+        const rawRoot = (d.root || d.name || '').trim();
+        if (!rawRoot.startsWith('/')) continue;
+        const dRoot = rawRoot === '/' ? '/' : rawRoot.replace(/\/+$/, '') + '/';
+        const matches = dRoot === '/'
+          ? curNorm.startsWith('/')
+          : curNorm === dRoot || curNorm.startsWith(dRoot);
+        if (matches && dRoot.length > bestLen) {
+          best = d;
+          bestLen = dRoot.length;
+        }
+      }
+      return best;
+    }
+    const curLower = currentPath.toLowerCase();
+    let best: DriveInfo | null = null;
+    let bestLen = -1;
+    for (const d of drives) {
+      const rawRoot = (d.root || d.name || '').trim().toLowerCase();
+      if (!rawRoot) continue;
+      const dRoot = rawRoot.endsWith('\\') || rawRoot.endsWith('/') ? rawRoot : rawRoot + '\\';
+      if (curLower.startsWith(dRoot) && dRoot.length > bestLen) {
+        best = d;
+        bestLen = dRoot.length;
+      }
+    }
+    return best;
+  })();
+
+  // Letra da unidade / ponto de montagem atual (para o botão do seletor de disco).
+  const currentDrive = isPosixPath
+    ? (activeDrive?.root || activeDrive?.name || '/')
+    : (activeDrive?.name || currentPath.match(/^([A-Za-z]:)/)?.[1] || '');
 
   const goTo = (path: string) => {
-    setCurrentPath(path.endsWith('\\') || path.endsWith('/') ? path : path + '\\');
+    const usePosix = path.startsWith('/') || ((isPosixPath || isLinux) && !/^[A-Za-z]:/.test(path));
+    const sep = usePosix ? '/' : '\\';
+    const resolved = usePosix && !path.startsWith('/')
+      ? (currentPath.endsWith('/') ? currentPath : currentPath + '/') + path.replace(/^\/+/, '')
+      : path;
+    setCurrentPath(resolved.endsWith('\\') || resolved.endsWith('/') ? resolved : resolved + sep);
   };
 
   const goUp = () => {
-    // Já na raiz (volume ou rootPath custom) — não sobe.
+    // Já na raiz (volume, / ou rootPath custom) — não sobe.
     if (isRoot) return;
+    if (currentPath.startsWith('/')) {
+      const trimmed = currentPath.replace(/\/+$/, '');
+      const idx = trimmed.lastIndexOf('/');
+      setCurrentPath(idx <= 0 ? '/' : trimmed.slice(0, idx) + '/');
+      return;
+    }
     const trimmed = currentPath.replace(/[\\/]+$/, '');
     const parts = trimmed.split(/[\\/]/);
     parts.pop();
@@ -626,7 +682,8 @@ export default function RemoteFiles({
       entry.name,
       async (newName) => {
         if (!newName || newName === entry.name) return;
-        const newPath = (entry.path.includes('\\') ? entry.path.slice(0, entry.path.lastIndexOf('\\') + 1) : '') + newName;
+        const lastSep = Math.max(entry.path.lastIndexOf('/'), entry.path.lastIndexOf('\\'));
+        const newPath = (lastSep >= 0 ? entry.path.slice(0, lastSep + 1) : '') + newName;
         const ok = await runAction(`Renomear ${entry.name}`, () => sendRequest('rename', entry.path, undefined, { newPath }));
         if (ok) loadFiles(currentPath);
       },
@@ -752,10 +809,11 @@ export default function RemoteFiles({
       if (target) {
         // Se o alvo aponta para um arquivo (tem extensão), navega para a pasta pai.
         const looksLikeFile = /\.[A-Za-z0-9]+$/.test(target);
-        const dir = looksLikeFile
+        const rawDir = looksLikeFile
           ? target.replace(/[\\/][^\\/]+$/, '')
           : target;
-        if (dir && /^[A-Za-z]:[\\/]/.test(dir)) {
+        const dir = looksLikeFile && !rawDir && target.startsWith('/') ? '/' : rawDir;
+        if (dir && /^([A-Za-z]:[\\/]|\/)/.test(dir)) {
           setSelectedPaths(new Set());
           goTo(dir);
           return;
@@ -911,7 +969,9 @@ export default function RemoteFiles({
                 className="absolute right-0 top-full mt-1 z-50 w-72 max-h-80 overflow-y-auto bg-surface border border-border rounded-lg shadow-xl py-1 text-xs"
               >
                 {drives.map((d) => {
-                  const isCurrent = currentDrive.toLowerCase() === d.name.toLowerCase();
+                  const isCurrent = activeDrive
+                    ? (activeDrive.root || activeDrive.name) === (d.root || d.name)
+                    : (!isPosixPath && currentDrive.toLowerCase() === d.name.toLowerCase());
                   return (
                     <button
                       key={d.root || d.name}
@@ -1064,7 +1124,7 @@ export default function RemoteFiles({
                     {f.isHidden && (
                       <span
                         className="ml-2 px-1.5 py-0.5 rounded bg-surface-hover text-muted text-[11px] align-middle inline-block"
-                        title="Item oculto no Windows"
+                        title="Item oculto"
                       >
                         oculto
                       </span>

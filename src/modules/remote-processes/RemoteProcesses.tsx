@@ -18,19 +18,21 @@ interface RemoteProcessesProps {
      * processos). Preenchido, o request/response prefere o data channel.
      */
     webrtc?: RemoteSessionResponse['webrtc'];
+    isLinux?: boolean;
 }
 
-type SortKey = 'pid' | 'name' | 'threads' | 'priorityBase' | 'cpuPercent' | 'memoryBytes' | 'ioReadBps' | 'ioWriteBps' | 'connections';
+type ProcessRow = ProcessInfo;
+type SortKey = 'pid' | 'name' | 'user' | 'threads' | 'priorityBase' | 'cpuPercent' | 'memoryBytes' | 'ioReadBps' | 'ioWriteBps' | 'connections';
 
-export function RemoteProcesses({ natsSubject, natsUrl, jwt, getFreshCredentials, webrtc }: RemoteProcessesProps) {
-    const [processes, setProcesses] = useState<ProcessInfo[]>([]);
+export function RemoteProcesses({ natsSubject, natsUrl, jwt, getFreshCredentials, webrtc, isLinux = false }: RemoteProcessesProps) {
+    const [processes, setProcesses] = useState<ProcessRow[]>([]);
     const [loading, setLoading] = useState(false);
     const [busy, setBusy] = useState(false);
     const [search, setSearch] = useState('');
     const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
     const [sortKey, setSortKey] = useState<SortKey>('cpuPercent');
     const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-    const [menu, setMenu] = useState<{ x: number; y: number; process?: ProcessInfo } | null>(null);
+    const [menu, setMenu] = useState<{ x: number; y: number; process?: ProcessRow } | null>(null);
     const [toast, setToast] = useState<string | null>(null);
     const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -138,22 +140,30 @@ export function RemoteProcesses({ natsSubject, natsUrl, jwt, getFreshCredentials
         };
     }, [menu]);
 
-    const openProcessMenu = useCallback((e: React.MouseEvent, p: ProcessInfo) => {
+    const openProcessMenu = useCallback((e: React.MouseEvent, p: ProcessRow) => {
         e.preventDefault();
         setMenu({ x: e.clientX, y: e.clientY, process: p });
     }, []);
 
+    const hasUserColumn = useMemo(() => processes.some((p) => Boolean(p.user?.trim())), [processes]);
+
     const filteredProcesses = useMemo(() => {
         const q = search.toLowerCase();
-        const base = q ? processes.filter(p => p.name.toLowerCase().includes(q)) : processes;
+        const base = q
+            ? processes.filter(p =>
+                p.name.toLowerCase().includes(q)
+                || (p.user ?? '').toLowerCase().includes(q)
+                || (p.commandLine ?? '').toLowerCase().includes(q),
+            )
+            : processes;
         const sorted = [...base].sort((a, b) => {
-            const av = a[sortKey];
-            const bv = b[sortKey];
-            if (typeof av === 'string' && typeof bv === 'string') {
+            if (sortKey === 'name' || sortKey === 'user') {
+                const av = a[sortKey] ?? '';
+                const bv = b[sortKey] ?? '';
                 return sortDir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av);
             }
-            const an = Number(av) || 0;
-            const bn = Number(bv) || 0;
+            const an = Number(a[sortKey]) || 0;
+            const bn = Number(b[sortKey]) || 0;
             return sortDir === 'asc' ? an - bn : bn - an;
         });
         return sorted;
@@ -228,6 +238,7 @@ export function RemoteProcesses({ natsSubject, natsUrl, jwt, getFreshCredentials
                             <tr>
                                 {sortHeader('pid', 'PID', 'left', 'w-16')}
                                 {sortHeader('name', 'Nome', 'left')}
+                                {hasUserColumn && sortHeader('user', 'Usuário', 'left', 'w-28')}
                                 {sortHeader('cpuPercent', 'CPU', 'right', 'w-16', true)}
                                 {sortHeader('memoryBytes', 'RAM', 'right', 'w-24', true)}
                                 {sortHeader('ioReadBps', 'Leitura/s', 'right', 'w-28', true)}
@@ -245,7 +256,10 @@ export function RemoteProcesses({ natsSubject, natsUrl, jwt, getFreshCredentials
                                     onContextMenu={(e) => openProcessMenu(e, p)}
                                 >
                                     <td className="px-3 py-1 text-muted-foreground tabular-nums">{p.pid}</td>
-                                    <td className="px-3 py-1 text-foreground font-mono min-w-0 truncate" title={p.name}>{p.name}</td>
+                                    <td className="px-3 py-1 text-foreground font-mono min-w-0 truncate" title={p.commandLine ? `${p.name}\n${p.commandLine}` : p.name}>{p.name}</td>
+                                    {hasUserColumn && (
+                                        <td className="px-3 py-1 text-muted-foreground truncate" title={p.user ?? undefined}>{p.user?.trim() || '—'}</td>
+                                    )}
                                     <td className="px-3 py-1 text-right text-warning tabular-nums">{formatCpuPercent(p.cpuPercent)}</td>
                                     <td className="px-3 py-1 text-right text-accent tabular-nums">{formatBytes(p.memoryBytes)}</td>
                                     <td className="px-3 py-1 text-right text-muted-foreground tabular-nums">{formatBytesPerSec(p.ioReadBps)}</td>
@@ -256,7 +270,7 @@ export function RemoteProcesses({ natsSubject, natsUrl, jwt, getFreshCredentials
                                 </tr>
                             ))}
                             {filteredProcesses.length === 0 && !loading && (
-                                <tr><td colSpan={9} className="px-3 py-6 text-center text-muted">Nenhum processo encontrado</td></tr>
+                                <tr><td colSpan={hasUserColumn ? 10 : 9} className="px-3 py-6 text-center text-muted">Nenhum processo encontrado</td></tr>
                             )}
                         </tbody>
                     </table>
@@ -276,12 +290,21 @@ export function RemoteProcesses({ natsSubject, natsUrl, jwt, getFreshCredentials
                                 {menu.process.name} ({menu.process.pid})
                             </div>
                             <button
-                                className="w-full text-left px-3 py-1.5 text-danger hover:bg-surface-hover disabled:opacity-50"
+                                className={`w-full text-left px-3 py-1.5 ${isLinux ? 'text-warning' : 'text-danger'} hover:bg-surface-hover disabled:opacity-50`}
                                 disabled={busy}
                                 onClick={() => runAction('killProcess', { pid: menu.process!.pid }, `Processo ${menu.process!.pid} encerrado`)}
                             >
-                                ⏹ Encerrar processo
+                                {isLinux ? '⏹ Encerrar processo (SIGTERM)' : '⏹ Encerrar processo'}
                             </button>
+                            {isLinux && (
+                                <button
+                                    className="w-full text-left px-3 py-1.5 text-danger hover:bg-surface-hover disabled:opacity-50"
+                                    disabled={busy}
+                                    onClick={() => runAction('killProcess', { pid: menu.process!.pid, force: true, signal: 'SIGKILL' }, `Processo ${menu.process!.pid} encerrado (SIGKILL)`)}
+                                >
+                                    ⚡ Forçar encerramento (SIGKILL)
+                                </button>
+                            )}
                         </>
                     )}
                 </div>

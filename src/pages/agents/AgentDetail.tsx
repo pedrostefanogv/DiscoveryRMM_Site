@@ -89,6 +89,7 @@ import {
 import { useSensorsRealtime } from '@/hooks/useSensorsRealtime';
 import { buildRecommendedSensorRequests } from '@/components/agents/sensorUtils';
 import { buildCorrelationId } from '@/pages/automation/automationTasksUtils';
+import { getLinuxDistroMeta, isLinuxAgent } from '@/utils/agentPlatform';
 
 // formatBytes, formatDate, formatSocketFamily — importadas de ./agentDetailUtils
 
@@ -96,8 +97,8 @@ import { buildCorrelationId } from '@/pages/automation/automationTasksUtils';
  * Abas do detalhe do agente, no mesmo "segmented control" usado em
  * Clientes/Sites (DetailTabs). "Info" é a aba principal e a aba inicial.
  */
-function buildAgentDetailTabs(): DetailTab<AgentDetailDataTab>[] {
-  return [
+function buildAgentDetailTabs(isLinux = false): DetailTab<AgentDetailDataTab>[] {
+  const allTabs: DetailTab<AgentDetailDataTab>[] = [
     { id: 'info', label: 'Info', icon: "info" },
     {
       // Visão completa dos campos customizados: o card "Informações" mostra só
@@ -130,6 +131,8 @@ function buildAgentDetailTabs(): DetailTab<AgentDetailDataTab>[] {
     { id: 'sensors', label: 'Sensores', icon: "monitoring" },
     { id: 'logs', label: 'Logs', icon: "article" },
   ];
+  if (!isLinux) return allTabs;
+  return allTabs.filter((tab) => tab.id !== 'windowsUpdates' && tab.id !== 'autostart');
 }
 
 function printerStatusColor(status: string | null): 'success' | 'warning' | 'danger' | 'slate' {
@@ -184,7 +187,7 @@ export default function AgentDetail() {
   // continua compartilhável, mas o botão "Voltar" (e o voltar do navegador)
   // saem da página de detalhes em vez de percorrer as abas visitadas.
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeDataTab = useMemo(
+  const rawActiveDataTab = useMemo(
     () => agentDetailTabFromSlug(searchParams.get('tab')),
     [searchParams],
   );
@@ -328,6 +331,12 @@ export default function AgentDetail() {
   const wakeOnLan = useWakeOnLan();
   const sendAgentNotification = useSendAgentNotification();
   const agent = useAgent(id!);
+  const isLinux = isLinuxAgent(agent.data);
+  const isHeadlessLinux = isLinux && !agent.data?.loggedUser?.trim();
+  const activeDataTab: AgentDetailDataTab =
+    isLinux && (rawActiveDataTab === 'windowsUpdates' || rawActiveDataTab === 'autostart')
+      ? AGENT_DETAIL_DEFAULT_TAB
+      : rawActiveDataTab;
   const heartbeatSummaryJson = useAgentHeartbeatSummary(id!);
   const hw = useAgentHardware(id!);
   // Campos customizados visíveis no portal (webRead): alimenta o resumo do card
@@ -953,7 +962,11 @@ export default function AgentDetail() {
 
     setIsOpeningRemoteControl(true);
     try {
-      await openRemoteSessionPopup({ agentId: id, kind: 'screen', transport: 'nats' });
+      await openRemoteSessionPopup(
+        isLinux
+          ? { agentId: id, kind: 'terminal', transport: 'nats', tab: 'terminal' }
+          : { agentId: id, kind: 'screen', transport: 'nats' },
+      );
       toast.success('Sessão remota iniciada com sucesso.');
     } catch (error) {
       const message = error instanceof Error
@@ -1280,6 +1293,18 @@ export default function AgentDetail() {
             {isOnlineNow ? 'Online' : 'Offline'}
           </span>
         </Badge>
+        {(() => {
+          const distro = getLinuxDistroMeta(a);
+          if (!distro) return null;
+          return (
+            <span
+              className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium ${distro.badgeClassName}`}
+              title={distro.label}
+            >
+              {distro.shortLabel}
+            </span>
+          );
+        })()}
         {isZeroTouchPending && (
           <>
             <Badge color="warning">Zero-Touch: aguardando aprovação</Badge>
@@ -1339,37 +1364,41 @@ export default function AgentDetail() {
                 disabled={isOpeningRemoteControl || !canReachAgent}
                 title={canReachAgent ? undefined : offlineLiveHint}
               >
-                <Icon name="desktop_windows" className="h-4 w-4" />
-                {isOpeningRemoteControl ? 'Abrindo remoto...' : 'Controle remoto'}
+                <Icon name={isLinux ? 'terminal' : 'desktop_windows'} className="h-4 w-4" />
+                {isOpeningRemoteControl ? 'Abrindo remoto...' : (isLinux ? 'Controle remoto (Terminal)' : 'Controle remoto')}
                 {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">offline</span>}
               </button>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={() => {
-                  setIsPowerMenuOpen(false);
-                  handleOpenSupportChat();
-                }}
-                disabled={!canReachAgent}
-                title={canReachAgent ? undefined : offlineLiveHint}
-              >
-                <Icon name="chat" className="h-4 w-4" />
-                Abrir chat
-                {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">offline</span>}
-              </button>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={handleOpenNotification}
-                disabled={!canExecuteAgent}
-                title={!canExecuteAgent
-                  ? 'Sem permissão para executar ações no agente'
-                  : canReachAgent ? undefined : offlineQueueHint}
-              >
-                <Icon name="notifications" className="h-4 w-4" />
-                Enviar notificação
-                {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
-              </button>
+              {!isHeadlessLinux && (
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={() => {
+                    setIsPowerMenuOpen(false);
+                    handleOpenSupportChat();
+                  }}
+                  disabled={!canReachAgent}
+                  title={canReachAgent ? undefined : offlineLiveHint}
+                >
+                  <Icon name="chat" className="h-4 w-4" />
+                  Abrir chat
+                  {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">offline</span>}
+                </button>
+              )}
+              {!isHeadlessLinux && (
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={handleOpenNotification}
+                  disabled={!canExecuteAgent}
+                  title={!canExecuteAgent
+                    ? 'Sem permissão para executar ações no agente'
+                    : canReachAgent ? undefined : offlineQueueHint}
+                >
+                  <Icon name="notifications" className="h-4 w-4" />
+                  Enviar notificação
+                  {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
+                </button>
+              )}
 
               <div className="border-t border-border" />
 
@@ -1436,7 +1465,7 @@ export default function AgentDetail() {
                     aria-label="Opções avançadas"
                     className="w-full border-t border-border/60 bg-surface-light/60 pl-4 sm:absolute sm:right-full sm:top-0 sm:z-50 sm:w-auto sm:min-w-[200px] sm:overflow-hidden sm:rounded-lg sm:border sm:border-border sm:bg-surface sm:pl-0 sm:shadow-xl"
                   >
-                    {ADVANCED_ACTIONS.map((action) => (
+                    {ADVANCED_ACTIONS.filter((action) => !(isLinux && action.kind === 'restart-advanced')).map((action) => (
                       <button
                         key={action.kind}
                         type="button"
@@ -1498,7 +1527,7 @@ export default function AgentDetail() {
                           daqui: agora vivem no submenu "Avançado". "Bloquear
                           sessão" — o único verbo restante de POWER_ACTION_VERBS —
                           continua no submenu de energia. */}
-                      {POWER_ACTION_VERBS.map((verb) => (
+                      {!isHeadlessLinux && POWER_ACTION_VERBS.map((verb) => (
                         <button
                           key={verb.kind}
                           type="button"
@@ -1888,7 +1917,7 @@ export default function AgentDetail() {
 
       {/* Abas do agente: Info (principal) · Anotações · Histórico de labels · dados */}
       <DetailTabs
-        tabs={buildAgentDetailTabs()}
+        tabs={buildAgentDetailTabs(isLinuxAgent(agent.data))}
         active={activeDataTab}
         onChange={handleSelectDataTab}
         ariaLabel="Seções do agente"
@@ -2664,9 +2693,15 @@ export default function AgentDetail() {
         onClose={() => { if (!isRecoveringAgent) setRecoveryConfirmOpen(false); }}
         onConfirm={() => { void handleRecoverAgent(); }}
         message={
-          <>
-            O agente <span className="font-semibold">{deleteConfirmName}</span> vai <span className="font-semibold">APAGAR a configuração local</span> em <span className="font-semibold">C:\ProgramData\Discovery</span> — config, banco, logs, caches e a identidade mTLS/P2P — além de limpar o cache de artefatos P2P em <span className="font-semibold">%WINDIR%\Temp\Discovery</span>, e em seguida <span className="font-semibold">reiniciar o serviço</span>. São preservados apenas o <span className="font-semibold">token de comunicação com a API</span> e o <span className="font-semibold">endereço do servidor</span>. Os <span className="font-semibold">logs e o histórico local serão perdidos</span>.
-          </>
+          isLinux ? (
+            <>
+              O agente <span className="font-semibold">{deleteConfirmName}</span> vai <span className="font-semibold">APAGAR a configuração local</span> em <span className="font-semibold">/etc/discovery-rmm</span> e <span className="font-semibold">/var/lib/discovery-rmm</span> — config, banco, logs, caches e a identidade mTLS/P2P — e em seguida <span className="font-semibold">reiniciar o serviço</span>. São preservados apenas o <span className="font-semibold">token de comunicação com a API</span> e o <span className="font-semibold">endereço do servidor</span>. Os <span className="font-semibold">logs e o histórico local serão perdidos</span>.
+            </>
+          ) : (
+            <>
+              O agente <span className="font-semibold">{deleteConfirmName}</span> vai <span className="font-semibold">APAGAR a configuração local</span> em <span className="font-semibold">C:\ProgramData\Discovery</span> — config, banco, logs, caches e a identidade mTLS/P2P — além de limpar o cache de artefatos P2P em <span className="font-semibold">%WINDIR%\Temp\Discovery</span>, e em seguida <span className="font-semibold">reiniciar o serviço</span>. São preservados apenas o <span className="font-semibold">token de comunicação com a API</span> e o <span className="font-semibold">endereço do servidor</span>. Os <span className="font-semibold">logs e o histórico local serão perdidos</span>.
+            </>
+          )
         }
       />
 

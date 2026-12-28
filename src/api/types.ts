@@ -187,6 +187,7 @@ export interface Agent {
   zeroTouchPending?: boolean;
   operatingSystem: string | null;
   osVersion: string | null;
+  platform?: string | null;
   agentVersion: string | null;
   commitHash?: string | null;
   isOnline: boolean;
@@ -2527,6 +2528,7 @@ export interface CreateAgentRequest {
   displayName: string | null;
   operatingSystem: string | null;
   osVersion: string | null;
+  platform?: string | null;
   agentVersion: string | null;
 }
 

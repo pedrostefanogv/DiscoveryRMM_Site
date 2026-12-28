@@ -8,6 +8,7 @@ import {
   type AgentCardAgent,
 } from './AgentCard';
 import { getAgentLastSeen, isAgentOnlineNow, isAgentStaleNow } from '@/utils/agentStatus';
+import { getLinuxDistroMeta } from '@/utils/agentPlatform';
 import { batteryFromMetrics, machineTypeLabel } from '@/utils/agentPower';
 import { BatteryGauge } from '@/components/ui';
 
@@ -158,7 +159,24 @@ export function AgentListView({
                   </div>
                 </td>
                 <td className="hidden px-4 py-3 text-muted-foreground md:table-cell">
-                  {a.operatingSystem ?? '—'}{a.osVersion ? ` · ${a.osVersion}` : ''}
+                  {(() => {
+                    const distro = getLinuxDistroMeta(a);
+                    return (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {distro && (
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none ${distro.badgeClassName}`}
+                            title={distro.label}
+                          >
+                            {distro.shortLabel}
+                          </span>
+                        )}
+                        <span className="truncate">
+                          {a.operatingSystem ?? '—'}{a.osVersion ? ` · ${a.osVersion}` : ''}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </td>
                 <td className="hidden px-4 py-3 font-mono text-muted lg:table-cell">
                   {a.lastIpAddress ?? '—'}

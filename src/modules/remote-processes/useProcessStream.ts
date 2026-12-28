@@ -29,6 +29,8 @@ export interface ProcessInfo {
     pid: number;
     parentPid: number;
     name: string;
+    user?: string;
+    commandLine?: string;
     threads: number;
     priorityBase: number;
     cpuPercent: number;

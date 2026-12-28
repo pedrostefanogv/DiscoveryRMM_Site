@@ -3,6 +3,7 @@ import { Icon, Badge, MetricBar, BatteryGauge } from '@/components/ui';
 import { agentRebootTooltip, hasPendingReboot } from '@/utils/agentReboot';
 import type { Agent } from '@/api';
 import { getAgentLastSeen, isAgentOnlineNow, isAgentStaleNow } from '@/utils/agentStatus';
+import { getLinuxDistroMeta, isLinuxAgent } from '@/utils/agentPlatform';
 import { formatDateCompact } from '@/utils/format';
 import {
   batteryFromMetrics,
@@ -56,6 +57,7 @@ export function isWindowsServerOs(os: string | null | undefined): boolean {
 /** Campos mínimos de SO de um agente (subconjunto de Agent). */
 export type AgentOsIdentity = {
   operatingSystem?: string | null;
+  platform?: string | null;
   isServer?: boolean | null;
   productType?: string | null;
 };
@@ -70,6 +72,8 @@ export type AgentOsIdentity = {
  * perderiam o ícone.
  */
 export function isAgentWindowsServer(agent: AgentOsIdentity): boolean {
+  if (isLinuxAgent(agent)) return false;
+
   const productType = agent.productType?.trim();
   if (productType) {
     // ProductType "1" = workstation, "2" = controlador de domínio,
@@ -127,6 +131,7 @@ export function getAgentDeviceIcon(
 export function getAgentDeviceIconBoxClass(agent: AgentOsIdentity & AgentMachineLike): string {
   if (isAgentWindowsServer(agent)) return 'bg-warning/15';
   if (isAgentLaptop(agent)) return 'bg-accent/15';
+  if (isLinuxAgent(agent)) return 'bg-accent/15';
   return 'bg-primary/15';
 }
 
@@ -143,7 +148,7 @@ export function getAgentOsIcon(os: string | null | undefined, isServer?: boolean
   // isServer === false vence o texto: não reintroduz o glifo de servidor.
   if (isServer !== false && isWindowsServerOs(os)) return windowsServerIcon();
   if (lower.includes('windows')) return <Icon name="desktop_windows" className="h-5 w-5 text-primary" />;
-  if (lower.includes('linux') || lower.includes('ubuntu') || lower.includes('debian') || lower.includes('centos')) {
+  if (isLinuxAgent({ operatingSystem: os })) {
     return <Icon name="dns" className="h-5 w-5 text-accent" />;
   }
   if (lower.includes('mac') || lower.includes('darwin')) return <Icon name="phone_iphone" className="h-5 w-5 text-foreground" />;
@@ -215,6 +220,7 @@ export function AgentCard({
   // monta a coleção (AgentList/LiveAgentHeartbeatCard), então aqui não há
   // risco de mostrar leitura velha como se fosse atual.
   const battery = batteryFromMetrics(agent.heartbeatMetrics);
+  const linuxDistro = getLinuxDistroMeta(agent);
 
   return (
     <div
@@ -341,6 +347,14 @@ export function AgentCard({
       <div className="space-y-1.5 text-xs">
         <div className="flex items-center gap-2 text-muted">
           <Icon name="monitoring" className="h-3.5 w-3.5 shrink-0 text-muted" />
+          {linuxDistro && (
+            <span
+              className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none ${linuxDistro.badgeClassName}`}
+              title={linuxDistro.label}
+            >
+              {linuxDistro.shortLabel}
+            </span>
+          )}
           <span className="truncate">{agent.operatingSystem ?? '—'}{agent.osVersion ? ` · ${agent.osVersion}` : ''}</span>
         </div>
         <div className="flex items-center gap-2 text-muted">

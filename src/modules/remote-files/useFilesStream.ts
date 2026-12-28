@@ -161,7 +161,6 @@ export function useFilesStream({
     const freshCredsRef = useRef(getFreshCredentials);
     freshCredsRef.current = getFreshCredentials;
     const agentSupportsBinaryRef = useRef(false);
-    const agentDataSubjectRef = useRef(false);
 
     const subj = natsSubject.replace(/-/g, '');
     const reqSubject = `${subj}.files.req`;
@@ -190,7 +189,6 @@ export function useFilesStream({
         let mounted = true;
         mountedRef.current = true;
         agentSupportsBinaryRef.current = false;
-        agentDataSubjectRef.current = false;
 
         const subjectAllowList = [respSubject, readySubject, progressSubject, webrtcOutSubject];
         const buildCreds = (token: string): NatsCredentialsResponse => ({
@@ -313,7 +311,6 @@ export function useFilesStream({
                 agentSupportsBinaryRef.current = true;
             }
             if (info.dataSubject === true && !dataSubActive && hasRawSub && rawService.subscribeRaw) {
-                agentDataSubjectRef.current = true;
                 dataSubActive = true;
                 if (!subjectAllowList.includes(dataSubject)) {
                     subjectAllowList.push(dataSubject);
@@ -438,7 +435,6 @@ export function useFilesStream({
                 ...(extra ?? {}),
             };
             const rawService = service as unknown as RawCapableNatsService;
-            const targetPutSubject = agentDataSubjectRef.current ? dataSubject : reqSubject;
 
             const handlePublishError = (e: Error) => {
                 const pend = pendingRef.current.get(rid);
@@ -460,7 +456,9 @@ export function useFilesStream({
                 if (webRtcPeerRef.current?.send('files', frame)) {
                     return;
                 }
-                void rawService.publishRaw(targetPutSubject, frame).catch(handlePublishError);
+                // .files.data é estritamente agent→viewer (subscribe-only para downloads);
+                // uploads binários ('put') sempre publicam em .files.req.
+                void rawService.publishRaw(reqSubject, frame).catch(handlePublishError);
                 return;
             }
 
@@ -475,7 +473,7 @@ export function useFilesStream({
             }
             void service.publish(reqSubject, jsonPayload).catch(handlePublishError);
         });
-    }, [dataSubject, reqSubject, waitForReady]);
+    }, [reqSubject, waitForReady]);
 
     const onReady = useCallback((callback: (info: FilesReadyInfo) => void) => {
         readyCallbacksRef.current.add(callback);

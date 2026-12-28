@@ -30,6 +30,7 @@ import { POWER_ACTION_VERBS, getPowerActionVerb, powerVerbIcon, type PowerAction
 import { ADVANCED_ACTIONS, ADVANCED_MENU_ICON } from '@/components/agents/advancedActions';
 import type { Agent, PowerActionKind } from '@/api';
 import { getAgentLastSeen, isAgentOnlineNow, isAgentPossiblyOnline, isAgentStaleNow } from '@/utils/agentStatus';
+import { getAgentPlatform, isLinuxAgent } from '@/utils/agentPlatform';
 import { hasPendingWindowsUpdatePowerOption } from '@/utils/agentReboot';
 import { requestFullInventory } from '@/utils/agentInventoryRefresh';
 import InventoryRefreshModal from '@/components/agents/InventoryRefreshModal';
@@ -51,6 +52,7 @@ import { openAgentSupportChatWindow } from './agentSupportChatLauncher';
 type AgentWithClient = Agent & { clientName: string; clientId: string; siteName?: string };
 type ContextMenuState = { x: number; y: number; agent: AgentWithClient } | null;
 type ProvisioningFilter = 'all' | 'pendingApproval' | 'approved' | 'deleted';
+type PlatformFilter = 'all' | 'windows' | 'linux';
 type AgentSortField = 'name' | 'site' | 'client' | 'lastSeen' | 'status';
 type SortDirection = 'asc' | 'desc';
 const DELETED_PAGE_SIZE = 200;
@@ -204,6 +206,10 @@ export default function AgentList() {
     const raw = searchParams.get('prov');
     return raw === 'pendingApproval' || raw === 'approved' || raw === 'deleted' ? raw : 'all';
   });
+  const [filterPlatform, setFilterPlatform] = useState<PlatformFilter>(() => {
+    const raw = searchParams.get('platform');
+    return raw === 'windows' || raw === 'linux' ? raw : 'all';
+  });
   const [filterLabel, setFilterLabel] = useState(() => searchParams.get('label') ?? '');
   // Filtro/coluna por campo customizado do agente (campos visíveis no portal).
   const [filterCustomField, setFilterCustomField] = useState(() => searchParams.get('cf') ?? '');
@@ -272,6 +278,11 @@ export default function AgentList() {
   const contextAgentOnlineNow = contextMenu
     ? isAgentOnlineNow(contextMenu.agent, now)
     : false;
+  const contextAgentIsLinux = contextMenu
+    ? isLinuxAgent(contextMenu.agent)
+    : false;
+  const contextAgentIsHeadlessLinux =
+    contextAgentIsLinux && !contextMenu?.agent.loggedUser?.trim();
   const offlineHint = 'Máquina offline — sessão ao vivo indisponível';
   const offlineQueueHint = 'Máquina offline — o comando entra na fila e é entregue quando o agente reconectar';
   // Hard delete (exclusão definitiva) — exige digitar o nome do agente.
@@ -469,13 +480,18 @@ export default function AgentList() {
 
   const openRemoteControl = async (agent: AgentWithClient) => {
     setContextMenu(null);
+    const linux = isLinuxAgent(agent);
 
     try {
       // Redireciona para o novo acesso remoto nativo (transporte primário: NATS)
-      openRemoteSessionPopup({ agentId: agent.id, kind: 'screen', transport: 'nats' });
+      await openRemoteSessionPopup(
+        linux
+          ? { agentId: agent.id, kind: 'terminal', transport: 'nats', tab: 'terminal' }
+          : { agentId: agent.id, kind: 'screen', transport: 'nats' },
+      );
       return;
     } catch (error) {
-      // Erros são tratados internamente pelo openRemoteSessionPopup (toast/notificação)
+      toast.error(error instanceof Error ? error.message : 'Falha ao abrir o acesso remoto.');
     }
   };
 
@@ -1113,6 +1129,8 @@ export default function AgentList() {
     if (filterProvisioning === 'deleted') return false;
     if (filterProvisioning === 'pendingApproval' && !a.zeroTouchPending) return false;
     if (filterProvisioning === 'approved' && a.zeroTouchPending) return false;
+    if (filterPlatform === 'linux' && !isLinuxAgent(a)) return false;
+    if (filterPlatform === 'windows' && getAgentPlatform(a) !== 'windows') return false;
     if (filterLabel && !labelFilterIds.has(a.id)) return false;
     if (
       filterCustomField
@@ -1140,7 +1158,7 @@ export default function AgentList() {
       );
     }
     return true;
-  }), [agentsWithStableIp, filterStatus, filterClient, filterSite, filterProvisioning, deferredSearch, filterLabel, labelFilterIds, labelsByAgentId, filterCustomField, filterCustomFieldValue, customFieldIndex, now]);
+  }), [agentsWithStableIp, filterStatus, filterClient, filterSite, filterProvisioning, filterPlatform, deferredSearch, filterLabel, labelFilterIds, labelsByAgentId, filterCustomField, filterCustomFieldValue, customFieldIndex, now]);
 
   const filtered = useMemo(
     () => [...baseFiltered].sort((a, b) => compareAgentsBySort(a, b, sortBy, sortDirection, now)),
@@ -1181,6 +1199,7 @@ export default function AgentList() {
     if (filterSite) next.set('site', filterSite);
     if (filterStatus !== 'all') next.set('status', filterStatus);
     if (filterProvisioning !== 'all') next.set('prov', filterProvisioning);
+    if (filterPlatform !== 'all') next.set('platform', filterPlatform);
     if (filterLabel) next.set('label', filterLabel);
     if (filterCustomField) next.set('cf', filterCustomField);
     if (filterCustomFieldValue) next.set('cfv', filterCustomFieldValue);
@@ -1195,6 +1214,7 @@ export default function AgentList() {
     filterSite,
     filterStatus,
     filterProvisioning,
+    filterPlatform,
     filterLabel,
     filterCustomField,
     filterCustomFieldValue,
@@ -1227,6 +1247,7 @@ export default function AgentList() {
     filterSite ||
     filterStatus !== 'all' ||
     filterProvisioning !== 'all' ||
+    filterPlatform !== 'all' ||
     filterLabel ||
     filterCustomField,
   );
@@ -1237,6 +1258,7 @@ export default function AgentList() {
     setFilterSite('');
     setFilterStatus('all');
     setFilterProvisioning('all');
+    setFilterPlatform('all');
     setFilterLabel('');
     setFilterCustomField('');
     setFilterCustomFieldValue('');
@@ -1312,6 +1334,12 @@ export default function AgentList() {
     { value: 'approved', label: 'Autorizados' },
     { value: 'pendingApproval', label: 'Aguardando aprovação' },
     { value: 'deleted', label: 'Excluídos' },
+  ];
+
+  const platformOptions = [
+    { value: 'all', label: 'Todas as plataformas' },
+    { value: 'windows', label: 'Windows' },
+    { value: 'linux', label: 'Linux' },
   ];
 
   const sortOptions: Array<{ value: AgentSortField; label: string }> = [
@@ -1493,6 +1521,7 @@ export default function AgentList() {
                 filterSite,
                 filterStatus !== 'all' ? filterStatus : '',
                 filterProvisioning !== 'all' ? filterProvisioning : '',
+                filterPlatform !== 'all' ? filterPlatform : '',
               ].filter(Boolean).length}
               onClear={clearAllFilters}
             >
@@ -1532,6 +1561,14 @@ export default function AgentList() {
                   setContextMenu(null);
                 }}
               />
+              <Select
+                label="Plataforma"
+                aria-label="Filtrar por plataforma"
+                options={platformOptions}
+                value={filterPlatform}
+                disabled={showDeleted}
+                onChange={e => setFilterPlatform(e.target.value as PlatformFilter)}
+              />
             </MobileFilterDrawer>
           ) : (
             <>
@@ -1570,6 +1607,14 @@ export default function AgentList() {
                   if (value === 'deleted') setDeletedPage(1);
                   setContextMenu(null);
                 }}
+              />
+              <Select
+                fullWidth={false}
+                aria-label="Filtrar por plataforma"
+                options={platformOptions}
+                value={filterPlatform}
+                disabled={showDeleted}
+                onChange={e => setFilterPlatform(e.target.value as PlatformFilter)}
               />
             </>
           )}
@@ -1932,20 +1977,22 @@ export default function AgentList() {
               disabled={!contextAgentOnline}
               title={contextAgentOnline ? undefined : offlineHint}
             >
-              <Icon name="desktop_windows" className="h-4 w-4" />
-              Acesso remoto
+              <Icon name={contextAgentIsLinux ? 'terminal' : 'desktop_windows'} className="h-4 w-4" />
+              {contextAgentIsLinux ? 'Acesso remoto (Terminal)' : 'Acesso remoto'}
               {!contextAgentOnline && <MenuTag label="offline" />}
             </button>
-            <button
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-              onClick={() => openSupportChat(contextMenu.agent)}
-              disabled={!contextAgentOnline}
-              title={contextAgentOnline ? undefined : offlineHint}
-            >
-              <Icon name="chat" className="h-4 w-4" />
-              Abrir chat
-              {!contextAgentOnline && <MenuTag label="offline" />}
-            </button>
+            {!contextAgentIsHeadlessLinux && (
+              <button
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => openSupportChat(contextMenu.agent)}
+                disabled={!contextAgentOnline}
+                title={contextAgentOnline ? undefined : offlineHint}
+              >
+                <Icon name="chat" className="h-4 w-4" />
+                Abrir chat
+                {!contextAgentOnline && <MenuTag label="offline" />}
+              </button>
+            )}
             <button
               className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
               onClick={() => {
@@ -1961,30 +2008,33 @@ export default function AgentList() {
             {/* "Recoletar inventário", "Ver debug" e "Recovery" saíram do topo:
                 agora vivem no submenu "Avançado" logo abaixo, junto dos dois
                 reinícios especiais. */}
-            <button
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-              onClick={() => openNotificationModal(contextMenu.agent)}
-              disabled={!canExecuteAgent}
-              title={!canExecuteAgent
-                ? 'Sem permissão para executar ações no agente'
-                : contextAgentOnline ? undefined : offlineQueueHint}
-            >
-              <Icon name="notifications" className="h-4 w-4" />
-              Enviar notificação
-              {!canExecuteAgent && <Badge>sem permissão</Badge>}
-              {canExecuteAgent && !contextAgentOnline && <MenuTag label="na fila" />}
-            </button>
+            {!contextAgentIsHeadlessLinux && (
+              <button
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => openNotificationModal(contextMenu.agent)}
+                disabled={!canExecuteAgent}
+                title={!canExecuteAgent
+                  ? 'Sem permissão para executar ações no agente'
+                  : contextAgentOnline ? undefined : offlineQueueHint}
+              >
+                <Icon name="notifications" className="h-4 w-4" />
+                Enviar notificação
+                {!canExecuteAgent && <Badge>sem permissão</Badge>}
+                {canExecuteAgent && !contextAgentOnline && <MenuTag label="na fila" />}
+              </button>
+            )}
             {/* Windows Update do agente. Diferente de "Atualizar agente" (auto-update
-                do BINÁRIO), aqui é Windows Update. Aparece SEMPRE — online e
+                do BINÁRIO), aqui é Windows Update. Aparece SEMPRE em agentes Windows — online e
                 offline: as três primeiras ações viram comando persistido e são
                 entregues quando o agente reconectar, então o sinal de online não
                 é bloqueio (só a permissão é). Mesmo comportamento do submenu
                 Patches do menu de contexto compartilhado (AgentContextMenu). */}
-            <div
-              className="relative flex w-full"
-              onMouseEnter={event => openPatchesSubmenu(event.currentTarget)}
-              onMouseLeave={() => setPatchesSubmenuOpen(false)}
-            >
+            {!contextAgentIsLinux && (
+              <div
+                className="relative flex w-full"
+                onMouseEnter={event => openPatchesSubmenu(event.currentTarget)}
+                onMouseLeave={() => setPatchesSubmenuOpen(false)}
+              >
               <button
                 type="button"
                 aria-haspopup="menu"
@@ -2064,6 +2114,7 @@ export default function AgentList() {
                 </div>
               )}
             </div>
+            )}
             {isAgentOnlineNow(contextMenu.agent, now) && (
               <div
                 className="relative flex w-full"
@@ -2108,7 +2159,7 @@ export default function AgentList() {
                         do submenu de energia: agora vivem no submenu "Avançado"
                         (advancedActions.tsx). "Bloquear sessão" — o único verbo
                         restante — continua aqui. */}
-                    {POWER_ACTION_VERBS.map(verb => (
+                    {!contextAgentIsHeadlessLinux && POWER_ACTION_VERBS.map(verb => (
                       <Fragment key={verb.kind}>
                         {verb.separatorBefore && <div className="my-1 border-t border-border" />}
                         <button
@@ -2190,7 +2241,7 @@ export default function AgentList() {
                   className="fixed z-[60] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
                   style={{ left: advancedSubmenuAnchor.right, top: advancedSubmenuAnchor.top }}
                 >
-                  {ADVANCED_ACTIONS.map(action => {
+                  {ADVANCED_ACTIONS.filter(action => !(contextAgentIsLinux && action.kind === 'restart-advanced')).map(action => {
                     const isInventory = action.kind === 'inventory';
                     const isDebug = action.kind === 'debug';
                     const isRecovery = action.kind === 'recovery';

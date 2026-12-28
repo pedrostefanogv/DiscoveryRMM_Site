@@ -5,6 +5,7 @@ import {
 export interface OpenRemoteSessionParams {
   agentId: string;
   ticketId?: string;
+  tab?: string;
   kind?: StartRemoteSessionRequest["kind"];
   transport?: StartRemoteSessionRequest["transport"];
   quality?: StartRemoteSessionRequest["quality"];
@@ -28,6 +29,7 @@ export class PopupBlockedError extends Error {
 export async function openRemoteSessionPopup({
   agentId,
   ticketId,
+  tab,
 }: OpenRemoteSessionParams) {
   // URL enxuta (fix 17/09): a popup inicia a sessão sob DEMANDA (botão
   // "Conectar" de cada aba) — transport/quality/codec da URL eram legado do
@@ -45,6 +47,7 @@ export async function openRemoteSessionPopup({
   const query = new URLSearchParams({
     agentId,
     ...(ticketId ? { ticketId } : {}),
+    ...(tab ? { tab } : {}),
   });
 
   const popup = window.open(

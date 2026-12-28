@@ -1,4 +1,5 @@
 import { formatDateTime } from '@/utils/format';
+import { buildLinuxInstallOneLiner } from '@/utils/agentPlatform';
 import { useEffect, useRef, useState } from 'react';
 import { Icon, Badge, Button, Input, Modal, Select, TextArea } from '@/components/ui';
 import { SendDeployInviteEmailForm } from './SendDeployInviteEmailForm';
@@ -95,6 +96,23 @@ export function CreateDeployTokenModal({
     }
   };
 
+  const linuxInstallCommand = generated?.rawToken
+    ? buildLinuxInstallOneLiner(
+        typeof window !== 'undefined' ? window.location.origin : '',
+        generated.rawToken,
+      )
+    : '';
+
+  const handleCopyLinux = async () => {
+    if (!linuxInstallCommand) return;
+    try {
+      await navigator.clipboard.writeText(linuxInstallCommand);
+      toast.success('Comando Linux copiado para a área de transferência');
+    } catch {
+      toast.error('Não foi possível copiar o comando Linux');
+    }
+  };
+
   return (
     <Modal open={open} onClose={onClose} title="Criar Token de Deploy">
       <div className="space-y-4">
@@ -164,6 +182,23 @@ export function CreateDeployTokenModal({
                 <Icon name="content_copy" className="h-4 w-4" /> Copiar Token
               </Button>
             </div>
+            {linuxInstallCommand ? (
+              <div className="space-y-2 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <Icon name="terminal" className="h-3.5 w-3.5 text-accent" />
+                    Instalação rápida Linux
+                  </span>
+                  <Button variant="secondary" size="sm" onClick={() => { void handleCopyLinux(); }}>
+                    <Icon name="content_copy" className="h-3.5 w-3.5" />
+                    Copiar Linux
+                  </Button>
+                </div>
+                <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2 font-mono text-[11px] text-foreground">
+                  {linuxInstallCommand}
+                </pre>
+              </div>
+            ) : null}
             {emailFormOpen && generated.rawToken ? (
               <div className="border-t border-border pt-3">
                 <SendDeployInviteEmailForm
