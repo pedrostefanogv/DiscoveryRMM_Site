@@ -1,5 +1,5 @@
 import { formatBytes } from "@/utils/format";
-import { AppApprovalScopeType } from "@/api/types";
+import { AppApprovalScopeType, AutomationScriptType } from "@/api/types";
 import type {
   SensorChannel,
   SensorChannelCatalog,
@@ -1129,6 +1129,102 @@ export interface SensorOptions {
   expectedBodyContains?: string;
   /** HttpProbe: cabeçalhos HTTP extras. */
   headers?: Record<string, string>;
+  /** Inline script options per OS (fallback: inlineContent / inlineShell). */
+  windowsInlineContent?: string;
+  windowsInlineShell?: string;
+  linuxInlineContent?: string;
+  linuxInlineShell?: string;
+  inlineContent?: string;
+  inlineShell?: string;
+}
+
+/** Normaliza o tipo de script (enum numérico, string numérica ou nome) para AutomationScriptType. */
+export function normalizeAutomationScriptType(
+  scriptType: AutomationScriptType | string | number | null | undefined,
+): AutomationScriptType | null {
+  if (scriptType === null || scriptType === undefined || scriptType === "") return null;
+  if (typeof scriptType === "number") {
+    return Object.values(AutomationScriptType).includes(scriptType)
+      ? (scriptType as AutomationScriptType)
+      : null;
+  }
+  const normalized = String(scriptType).trim().toLowerCase();
+  if (normalized === "powershell" || normalized === String(AutomationScriptType.PowerShell)) {
+    return AutomationScriptType.PowerShell;
+  }
+  if (normalized === "shell" || normalized === String(AutomationScriptType.Shell)) {
+    return AutomationScriptType.Shell;
+  }
+  if (normalized === "python" || normalized === String(AutomationScriptType.Python)) {
+    return AutomationScriptType.Python;
+  }
+  if (normalized === "batch" || normalized === String(AutomationScriptType.Batch)) {
+    return AutomationScriptType.Batch;
+  }
+  if (normalized === "custom" || normalized === String(AutomationScriptType.Custom)) {
+    return AutomationScriptType.Custom;
+  }
+  return null;
+}
+
+/**
+ * Verifica se um script do catálogo é compatível com o SO alvo:
+ * - Windows: exclui Shell (1)
+ * - Linux: exclui PowerShell (0) e Batch (3)
+ */
+export function isScriptCompatibleWithOs(
+  scriptType: AutomationScriptType | string | number | null | undefined,
+  os: "Windows" | "Linux",
+): boolean {
+  const normalized = normalizeAutomationScriptType(scriptType);
+  if (os === "Windows") {
+    return normalized !== AutomationScriptType.Shell;
+  }
+  return (
+    normalized !== AutomationScriptType.PowerShell &&
+    normalized !== AutomationScriptType.Batch
+  );
+}
+
+/** Tipos built-in exclusivos de Windows (ocultos em agentes Linux). */
+export const WINDOWS_ONLY_SENSOR_TYPES: ReadonlySet<string> = new Set([
+  "ADConsistency",
+  "DefenderStatus",
+  "BitLocker",
+  "WindowsUpdateStatus",
+  "ScheduledTaskStatus",
+  "EventLogRate",
+]);
+
+/** Rótulos e cores do direcionamento de SO (TargetOs). */
+export const SENSOR_TARGET_OS_OPTIONS = [
+  { value: "All", label: "Ambos (Windows e Linux)" },
+  { value: "Windows", label: "Windows" },
+  { value: "Linux", label: "Linux" },
+] as const;
+
+export function sensorTargetOsLabel(targetOs: string | null | undefined): string {
+  switch (targetOs) {
+    case "Windows":
+      return "Windows";
+    case "Linux":
+      return "Linux";
+    default:
+      return "Ambos";
+  }
+}
+
+export function sensorTargetOsBadgeColor(
+  targetOs: string | null | undefined,
+): "primary" | "warning" | "slate" {
+  switch (targetOs) {
+    case "Windows":
+      return "primary";
+    case "Linux":
+      return "warning";
+    default:
+      return "slate";
+  }
 }
 
 /** Lê o objeto de optionsJson; JSON inválido/vazio vira objeto vazio. */
@@ -1176,6 +1272,18 @@ export function sensorOptionsFromJson(raw: string | null | undefined): SensorOpt
     expectedBodyContains:
       typeof parsed.expectedBodyContains === "string" ? parsed.expectedBodyContains : "",
     ...(headers ? { headers } : {}),
+    windowsInlineContent:
+      typeof parsed.windowsInlineContent === "string" ? parsed.windowsInlineContent : "",
+    windowsInlineShell:
+      typeof parsed.windowsInlineShell === "string" ? parsed.windowsInlineShell : "",
+    linuxInlineContent:
+      typeof parsed.linuxInlineContent === "string" ? parsed.linuxInlineContent : "",
+    linuxInlineShell:
+      typeof parsed.linuxInlineShell === "string" ? parsed.linuxInlineShell : "",
+    inlineContent:
+      typeof parsed.inlineContent === "string" ? parsed.inlineContent : "",
+    inlineShell:
+      typeof parsed.inlineShell === "string" ? parsed.inlineShell : "",
   };
 }
 
@@ -1212,6 +1320,21 @@ export function mergeSensorOptionsJson(
       merged.headers = options.headers;
     } else {
       delete merged.headers;
+    }
+  }
+  for (const key of [
+    "windowsInlineContent",
+    "windowsInlineShell",
+    "linuxInlineContent",
+    "linuxInlineShell",
+    "inlineContent",
+    "inlineShell",
+  ] as const) {
+    const val = options[key];
+    if (val !== undefined) {
+      const trimmed = key.endsWith("Shell") ? val.trim() : val;
+      if (trimmed.trim()) merged[key] = trimmed;
+      else delete merged[key];
     }
   }
   return Object.keys(merged).length === 0 ? null : JSON.stringify(merged);

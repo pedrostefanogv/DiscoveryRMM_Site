@@ -15,6 +15,11 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Badge, Button, Card, CardHeader, Icon, PageHeader, Select, TextArea } from "@/components/ui";
 import { useAutomationScripts } from "@/hooks/useAutomation";
+import type { SensorTargetOs } from "@/api/types";
+import {
+  SENSOR_TARGET_OS_OPTIONS,
+  isScriptCompatibleWithOs,
+} from "@/components/agents/sensorUtils";
 import {
   SCRIPT_EXIT_PRESETS,
   SCRIPT_EXIT_SEVERITIES,
@@ -43,11 +48,22 @@ export default function ScriptSensorEditorPage() {
   const [searchParams] = useSearchParams();
   const scripts = useAutomationScripts({ limit: 100, activeOnly: true });
 
-  /** Valores vindos do modal (scriptId + JSONs já digitados). */
+  /** Valores vindos do modal (targetOs + scriptId/linuxScriptId + JSONs já digitados). */
+  const [targetOs, setTargetOs] = useState<SensorTargetOs>(() => {
+    const raw = searchParams.get("targetOs");
+    return raw === "Windows" || raw === "Linux" || raw === "All" ? raw : "All";
+  });
   const [scriptId, setScriptId] = useState(() => searchParams.get("scriptId") ?? "");
+  const [linuxScriptId, setLinuxScriptId] = useState(() => searchParams.get("linuxScriptId") ?? "");
   const [extractorsJson, setExtractorsJson] = useState(() => searchParams.get("extractorsJson") ?? "");
   const [exitCodeMapJson, setExitCodeMapJson] = useState(() => searchParams.get("exitCodeMapJson") ?? "");
   const [channelKeys, setChannelKeys] = useState(() => searchParams.get("channels") ?? "");
+  const windowsScriptMode = searchParams.get("windowsScriptMode");
+  const windowsInlineShell = searchParams.get("windowsInlineShell");
+  const windowsInlineContent = searchParams.get("windowsInlineContent");
+  const linuxScriptMode = searchParams.get("linuxScriptMode");
+  const linuxInlineShell = searchParams.get("linuxInlineShell");
+  const linuxInlineContent = searchParams.get("linuxInlineContent");
   const [copied, setCopied] = useState<string | null>(null);
 
   const declared = useMemo(() => parseChannelKeys(channelKeys), [channelKeys]);
@@ -83,17 +99,40 @@ export default function ScriptSensorEditorPage() {
   /** Volta ao formulário do agente levando os JSONs já validados. */
   function voltarAoFormulario() {
     const params = new URLSearchParams();
+    params.set("targetOs", targetOs);
     if (scriptId) params.set("scriptId", scriptId);
+    if (linuxScriptId) params.set("linuxScriptId", linuxScriptId);
+    if (windowsScriptMode === "inline") {
+      params.set("windowsScriptMode", "inline");
+      if (windowsInlineShell) params.set("windowsInlineShell", windowsInlineShell);
+      if (windowsInlineContent) params.set("windowsInlineContent", windowsInlineContent);
+    }
+    if (linuxScriptMode === "inline") {
+      params.set("linuxScriptMode", "inline");
+      if (linuxInlineShell) params.set("linuxInlineShell", linuxInlineShell);
+      if (linuxInlineContent) params.set("linuxInlineContent", linuxInlineContent);
+    }
     params.set("extractorsJson", extractorsJson);
     params.set("exitCodeMapJson", exitCodeMapJson);
     if (channelKeys) params.set("channels", channelKeys);
     navigate(`/sensors?${params.toString()}`);
   }
-  const scriptOptions = useMemo(() => {
-    const items = scripts.data?.items ?? [];
+  const windowsScriptOptions = useMemo(() => {
+    const items = (scripts.data?.items ?? []).filter((item) =>
+      isScriptCompatibleWithOs(item.scriptType, "Windows"),
+    );
     return [
       { value: "", label: "(nenhum — só copiar o JSON)" },
-      ...items.map((item) => ({ value: item.id, label: item.name })),
+      ...items.map((item) => ({ value: item.id, label: `${item.name} v${item.version}` })),
+    ];
+  }, [scripts.data]);
+  const linuxScriptOptions = useMemo(() => {
+    const items = (scripts.data?.items ?? []).filter((item) =>
+      isScriptCompatibleWithOs(item.scriptType, "Linux"),
+    );
+    return [
+      { value: "", label: "(nenhum — só copiar o JSON)" },
+      ...items.map((item) => ({ value: item.id, label: `${item.name} v${item.version}` })),
     ];
   }, [scripts.data]);
 
@@ -155,12 +194,30 @@ export default function ScriptSensorEditorPage() {
           <div className="space-y-4 p-4"
           >
             <Select
-              label="Script do catálogo"
-              options={scriptOptions}
-              value={scriptId}
-              onChange={(event) => setScriptId(event.target.value)}
-              hint="O sensor executa este script no agente; a autoria do código é feita em Automação › Scripts."
+              label="Sistema Operacional Alvo"
+              options={[...SENSOR_TARGET_OS_OPTIONS]}
+              value={targetOs}
+              onChange={(event) => setTargetOs(event.target.value as SensorTargetOs)}
+              hint="Define quais scripts serão exigidos e em quais agentes este sensor será aplicado."
             />
+            {(targetOs === "Windows" || targetOs === "All") && (
+              <Select
+                label="Script Windows (catálogo)"
+                options={windowsScriptOptions}
+                value={scriptId}
+                onChange={(event) => setScriptId(event.target.value)}
+                hint="PowerShell, Batch ou Python. A edição inline também pode ser feita no modal do sensor."
+              />
+            )}
+            {(targetOs === "Linux" || targetOs === "All") && (
+              <Select
+                label="Script Linux (catálogo)"
+                options={linuxScriptOptions}
+                value={linuxScriptId}
+                onChange={(event) => setLinuxScriptId(event.target.value)}
+                hint="Shell (bash/sh) ou Python. A edição inline também pode ser feita no modal do sensor."
+              />
+            )}
             <TextArea
               label="Canais de métrica (chaves)"
               value={channelKeys}

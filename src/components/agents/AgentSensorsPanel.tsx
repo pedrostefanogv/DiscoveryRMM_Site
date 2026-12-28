@@ -40,6 +40,8 @@ import {
   sensorScopeLabel,
   sensorSparklineValues,
   sensorStatusMeta,
+  sensorTargetOsBadgeColor,
+  sensorTargetOsLabel,
   sensorTypeLabel,
 } from "./sensorUtils";
 
@@ -85,6 +87,8 @@ interface AgentSensorsPanelProps {
   recommendedProgress: { done: number; total: number } | null;
   clientId: string | null;
   siteId: string | null;
+  /** True quando o agente é Linux (pré-seleciona TargetOs e oculta tipos exclusivos de Windows). */
+  isLinux?: boolean;
 }
 
 /** Estado do menu "⋯" de uma linha (posição na viewport + sensor). */
@@ -428,6 +432,7 @@ export default function AgentSensorsPanel({
   recommendedProgress,
   clientId,
   siteId,
+  isLinux = false,
 }: AgentSensorsPanelProps) {
   const nowMs = useNowTick(15_000);
   const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
@@ -551,6 +556,11 @@ export default function AgentSensorsPanel({
                 </span>
               ) : null}
               {sensor.isInherited ? <Badge color="slate">herdado</Badge> : null}
+              {sensor.targetOs && sensor.targetOs !== "All" ? (
+                <Badge color={sensorTargetOsBadgeColor(sensor.targetOs)}>
+                  {sensorTargetOsLabel(sensor.targetOs)}
+                </Badge>
+              ) : null}
               {isSensorMuted(sensor.mutedUntil, nowMs) ? (
                 <Badge color="slate">Silenciado</Badge>
               ) : null}
@@ -1107,6 +1117,7 @@ export default function AgentSensorsPanel({
           agentId={agentId}
           clientId={clientId}
           siteId={siteId}
+          isLinux={isLinux}
           sensor={editingSensor}
           isSaving={isSaving}
           onSave={onSaveSensor}

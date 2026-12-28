@@ -28,6 +28,7 @@ import type {
   SensorSeverity,
   SensorStatus,
   SensorStatusStrip,
+  SensorTargetOs,
   SensorType,
   SensorUpsertRequest,
 } from "./types";
@@ -182,6 +183,7 @@ const UNIT_NAMES: readonly SensorChannelUnit[] = [
   "Celsius",
 ];
 const COMPARISON_NAMES: readonly SensorComparison[] = ["LowerIsWorse", "HigherIsWorse"];
+const TARGET_OS_NAMES: readonly SensorTargetOs[] = ["All", "Windows", "Linux"];
 
 /** Vínculo do sensor com o auto-ticket. OnEscalation é o default do backend. */
 const AUTO_TICKET_POLICY_NAMES: readonly SensorAutoTicketPolicy[] = [
@@ -487,6 +489,9 @@ function normalizeSensorItem(raw: unknown): SensorItem {
     ),
     scriptId: asNullableString(pick(record, "scriptId")),
     scriptName: asNullableString(pick(record, "scriptName")),
+    targetOs: normalizeEnum(pick(record, "targetOs"), TARGET_OS_NAMES, "All"),
+    linuxScriptId: asNullableString(pick(record, "linuxScriptId")),
+    linuxScriptName: asNullableString(pick(record, "linuxScriptName")),
     chartJson: asNullableString(pick(record, "chartJson")),
     optionsJson: asNullableString(pick(record, "optionsJson")),
     displayOrder: asInteger(pick(record, "displayOrder")),
@@ -632,6 +637,9 @@ function normalizeSensorDefinition(raw: unknown): SensorDefinition {
     optionsJson: asNullableString(pick(record, "optionsJson")),
     scriptId: asNullableString(pick(record, "scriptId")),
     scriptName: asNullableString(pick(record, "scriptName")),
+    targetOs: normalizeEnum(pick(record, "targetOs"), TARGET_OS_NAMES, "All"),
+    linuxScriptId: asNullableString(pick(record, "linuxScriptId")),
+    linuxScriptName: asNullableString(pick(record, "linuxScriptName")),
     channels: normalizeSensorChannels(pick(record, "channels")),
     extractorsJson: asNullableString(pick(record, "extractorsJson")),
     exitCodeMapJson: asNullableString(pick(record, "exitCodeMapJson")),
@@ -962,6 +970,7 @@ export type {
   SensorSeverity,
   SensorStatus,
   SensorStatusStrip,
+  SensorTargetOs,
   SensorType,
   SensorUpsertRequest,
 };

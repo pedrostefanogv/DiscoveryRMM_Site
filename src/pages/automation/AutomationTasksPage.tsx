@@ -28,6 +28,7 @@ import { TaskFormModal } from "./components/TaskFormModal";
 import {
   AppApprovalScopeType,
   AutomationNotificationMode,
+  AutomationTaskActionType,
   automationApi,
   type AutomationTaskDetail,
   type AutomationTaskSummary,
@@ -553,7 +554,18 @@ export default function AutomationTasksPage() {
         key: "action",
         header: "Ação",
         sortValue: (item) => actionDisplayLabel(item.actionType),
-        render: (item) => <Badge color="primary">{actionDisplayLabel(item.actionType)}</Badge>,
+        render: (item) => {
+          const isWindowsOnly =
+            normalizeActionType(item.actionType) !== AutomationTaskActionType.RunScript;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge color="primary">{actionDisplayLabel(item.actionType)}</Badge>
+              <Badge color={isWindowsOnly ? "primary" : "slate"}>
+                {isWindowsOnly ? "Windows" : "Windows + Linux"}
+              </Badge>
+            </div>
+          );
+        },
       },
       {
         key: "executionOrder",

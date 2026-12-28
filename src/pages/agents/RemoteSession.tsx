@@ -1968,7 +1968,7 @@ export default function RemoteSession() {
       if (cancelled || autoConnectFiredRef.current) return;
       const detectedLinux = isLinuxAgent({ operatingSystem: agentOsRef.current });
       const targetTab: Tab =
-        detectedLinux && (activeTab === 'screen' || activeTab === 'rdp' || activeTab === 'registry' || activeTab === 'proxy')
+        detectedLinux && (activeTab === 'screen' || activeTab === 'rdp' || activeTab === 'registry')
           ? 'terminal'
           : activeTab;
       if (targetTab !== activeTab) {
@@ -2008,10 +2008,10 @@ export default function RemoteSession() {
   const isHeadlessLinux = isLinux && !agentLoggedUser?.trim();
 
   // Em agentes Linux, garante que a aba ativa e o shell padrão nunca
-  // fiquem presos em 'screen'/'rdp'/'registry'/'proxy' ou 'powershell'.
+  // fiquem presos em 'screen'/'rdp'/'registry' ou 'powershell'.
   useEffect(() => {
     if (!isLinux) return;
-    if (activeTab === 'screen' || activeTab === 'rdp' || activeTab === 'registry' || activeTab === 'proxy') {
+    if (activeTab === 'screen' || activeTab === 'rdp' || activeTab === 'registry') {
       setActiveTab('terminal');
     }
     if (shell === 'powershell' || shell === 'cmd') {
@@ -2030,7 +2030,7 @@ export default function RemoteSession() {
     { key: 'proxy', label: 'Proxy' },
   ];
   const tabs = isLinux
-    ? allTabs.filter((t) => t.key !== 'screen' && t.key !== 'rdp' && t.key !== 'registry' && t.key !== 'proxy')
+    ? allTabs.filter((t) => t.key !== 'screen' && t.key !== 'rdp' && t.key !== 'registry')
     : allTabs;
 
   const activeSession = sessions[activeTab];

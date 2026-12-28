@@ -5549,6 +5549,9 @@ export type SensorChannelUnit =
 /** Direção da comparação dos limiares. */
 export type SensorComparison = "LowerIsWorse" | "HigherIsWorse";
 
+/** Sistema operacional alvo do sensor (All=0, Windows=1, Linux=2). */
+export type SensorTargetOs = "All" | "Windows" | "Linux";
+
 /** Tipo do evento do histórico do sensor. */
 export type SensorEventKind =
   | "FirstRun"
@@ -5627,6 +5630,9 @@ export interface SensorDefinition {
   optionsJson: string | null;
   scriptId: string | null;
   scriptName: string | null;
+  targetOs?: SensorTargetOs;
+  linuxScriptId?: string | null;
+  linuxScriptName?: string | null;
   channels: SensorChannel[];
   extractorsJson: string | null;
   exitCodeMapJson: string | null;
@@ -5707,6 +5713,9 @@ export interface SensorItem {
   minSeverityToAlert: SensorSeverity;
   scriptId: string | null;
   scriptName: string | null;
+  targetOs?: SensorTargetOs;
+  linuxScriptId?: string | null;
+  linuxScriptName?: string | null;
   chartJson: string | null;
   /**
    * JSON livre de opções do sensor. Carrega a histerese (`sustainSamples`) e
@@ -5837,6 +5846,8 @@ export interface SensorUpsertRequest {
   monitoredChannel?: string | null;
   optionsJson?: string | null;
   scriptId?: string | null;
+  targetOs?: SensorTargetOs | null;
+  linuxScriptId?: string | null;
   channels?: SensorChannel[] | null;
   extractorsJson?: string | null;
   exitCodeMapJson?: string | null;
@@ -5869,6 +5880,8 @@ export interface SensorListParams {
   search?: string;
   /** Recorte por tipo de sensor. */
   sensorType?: SensorType;
+  /** Recorte por sistema operacional alvo. */
+  targetOs?: SensorTargetOs;
   /** Recorte por ativo/inativo (ausente = ambos, com includeInactive). */
   isActive?: boolean;
   /** Página (1-based) e tamanho da página. */

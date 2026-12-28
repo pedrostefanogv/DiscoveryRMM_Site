@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Badge, Button, Icon, Input, Loading, Modal, Select, TextArea } from "@/components/ui";
-import { AppApprovalScopeType } from "@/api/types";
+import { AppApprovalScopeType, AutomationScriptType } from "@/api/types";
 import { describeSensorsError } from "@/api/sensors";
 import type {
   AutoTicketImpact,
@@ -13,6 +13,7 @@ import type {
   SensorDefinition,
   SensorItem,
   SensorSeverity,
+  SensorTargetOs,
   SensorType,
   SensorUpsertRequest,
 } from "@/api";
@@ -24,7 +25,9 @@ import {
   SENSOR_COMPARISON_LABELS,
   SENSOR_COMPARISON_OPTIONS,
   SENSOR_SEVERITY_OPTIONS,
+  SENSOR_TARGET_OS_OPTIONS,
   SENSOR_TYPE_GUIDE,
+  WINDOWS_ONLY_SENSOR_TYPES,
   sensorGuideExamples,
   sensorThresholdHint,
   SENSOR_THRESHOLD_REQUIRED_TYPES,
@@ -38,6 +41,8 @@ import {
   defaultMonitoredChannel,
   describeSustainSamples,
   emptySensorChannelRow,
+  isScriptCompatibleWithOs,
+  normalizeAutomationScriptType,
   sensorChannelRowsFromChannels,
   sensorChannelsFromRows,
   mergeSensorOptionsJson,
@@ -63,6 +68,7 @@ const MAX_TIMEOUT_SECONDS = 3_600;
 const MIN_FAILS_BEFORE_ALERT = 1;
 const MAX_FAILS_BEFORE_ALERT = 100;
 const MAX_NAME_LENGTH = 200;
+const MAX_INLINE_QUERY_PARAM_LENGTH = 1500;
 
 interface FormValues {
   name: string;
@@ -94,7 +100,15 @@ interface FormValues {
   minSeverityToAlert: SensorSeverity;
   severityWhenFailing: SensorSeverity;
   isActive: boolean;
+  targetOs: SensorTargetOs;
   scriptId: string;
+  linuxScriptId: string;
+  windowsScriptMode: "catalog" | "inline";
+  windowsInlineContent: string;
+  windowsInlineShell: string;
+  linuxScriptMode: "catalog" | "inline";
+  linuxInlineContent: string;
+  linuxInlineShell: string;
   extractorsJson: string;
   exitCodeMapJson: string;
   // ── Vínculo com o auto-ticket ──────────────────────────────────────────
@@ -138,7 +152,15 @@ const TAB_ERROR_FIELDS: Record<SensorModalTab, Array<keyof FormErrors>> = {
     "autoTicketImpact",
     "autoTicketMinDurationSeconds",
   ],
-  script: ["scriptId", "channels", "extractorsJson", "exitCodeMapJson"],
+  script: [
+    "scriptId",
+    "linuxScriptId",
+    "windowsInlineContent",
+    "linuxInlineContent",
+    "channels",
+    "extractorsJson",
+    "exitCodeMapJson",
+  ],
 };
 
 function tabHasError(tab: SensorModalTab, errors: FormErrors): boolean {
@@ -165,7 +187,13 @@ function emptyValues(
   agentId: string,
   clientId: string | null,
   siteId: string | null,
+  isLinuxAgentContext = false,
 ): FormValues {
+  const defaultTargetOs: SensorTargetOs = agentId
+    ? isLinuxAgentContext
+      ? "Linux"
+      : "Windows"
+    : "All";
   return {
     name: "",
     key: "",
@@ -192,7 +220,15 @@ function emptyValues(
     minSeverityToAlert: "Warning",
     severityWhenFailing: "Critical",
     isActive: true,
+    targetOs: defaultTargetOs,
     scriptId: "",
+    linuxScriptId: "",
+    windowsScriptMode: "catalog",
+    windowsInlineContent: "",
+    windowsInlineShell: "powershell",
+    linuxScriptMode: "catalog",
+    linuxInlineContent: "",
+    linuxInlineShell: "bash",
     extractorsJson: "",
     exitCodeMapJson: "",
     autoTicketPolicy: "OnEscalation",
@@ -203,6 +239,48 @@ function emptyValues(
 
 function numberToInput(value: number | null | undefined): string {
   return value === null || value === undefined ? "" : String(value);
+}
+
+function hydrateScriptFields(
+  targetOs: SensorTargetOs,
+  scriptId: string | null | undefined,
+  linuxScriptId: string | null | undefined,
+  options: ReturnType<typeof sensorOptionsFromJson>,
+) {
+  const isLinuxOnly = targetOs === "Linux";
+  const rawScriptId = scriptId ?? "";
+  const rawLinuxScriptId = linuxScriptId ?? "";
+  const legacyInlineContent = options.inlineContent ?? "";
+  const legacyInlineShell = options.inlineShell ?? "";
+
+  const effectiveLinuxScriptId =
+    isLinuxOnly && !rawLinuxScriptId && rawScriptId ? rawScriptId : rawLinuxScriptId;
+
+  const hasWindowsInline = Boolean(
+    options.windowsInlineContent || (!isLinuxOnly && !rawScriptId && legacyInlineContent),
+  );
+  const hasLinuxInline = Boolean(
+    options.linuxInlineContent || (isLinuxOnly && legacyInlineContent),
+  );
+
+  return {
+    scriptId: rawScriptId,
+    linuxScriptId: effectiveLinuxScriptId,
+    windowsScriptMode: (hasWindowsInline ? "inline" : "catalog") as "catalog" | "inline",
+    windowsInlineContent: isLinuxOnly
+      ? options.windowsInlineContent || ""
+      : options.windowsInlineContent || legacyInlineContent || "",
+    windowsInlineShell: isLinuxOnly
+      ? options.windowsInlineShell || "powershell"
+      : options.windowsInlineShell || legacyInlineShell || "powershell",
+    linuxScriptMode: (hasLinuxInline ? "inline" : "catalog") as "catalog" | "inline",
+    linuxInlineContent: isLinuxOnly
+      ? options.linuxInlineContent || legacyInlineContent || ""
+      : options.linuxInlineContent || "",
+    linuxInlineShell: isLinuxOnly
+      ? options.linuxInlineShell || legacyInlineShell || "bash"
+      : options.linuxInlineShell || "bash",
+  };
 }
 
 /**
@@ -217,6 +295,7 @@ function valuesFromItem(
 ): FormValues {
   // sustainSamples/restartIfStopped não têm coluna no contrato: vêm do optionsJson.
   const options = sensorOptionsFromJson(item.optionsJson);
+  const targetOs: SensorTargetOs = item.targetOs ?? "All";
   return {
     name: item.name,
     key: item.key ?? "",
@@ -248,7 +327,8 @@ function valuesFromItem(
     minSeverityToAlert: item.minSeverityToAlert,
     severityWhenFailing: "Critical",
     isActive: true,
-    scriptId: item.scriptId ?? "",
+    targetOs,
+    ...hydrateScriptFields(targetOs, item.scriptId, item.linuxScriptId, options),
     extractorsJson: "",
     exitCodeMapJson: "",
     // O SensorItemDto não carrega estes campos; assume-se o default (que é o
@@ -265,6 +345,7 @@ function valuesFromDefinition(
   siteId: string | null,
 ): FormValues {
   const options = sensorOptionsFromJson(definition.optionsJson);
+  const targetOs: SensorTargetOs = definition.targetOs ?? "All";
   return {
     name: definition.name,
     key: definition.key ?? "",
@@ -296,7 +377,8 @@ function valuesFromDefinition(
     minSeverityToAlert: definition.minSeverityToAlert,
     severityWhenFailing: definition.severityWhenFailing,
     isActive: definition.isActive,
-    scriptId: definition.scriptId ?? "",
+    targetOs,
+    ...hydrateScriptFields(targetOs, definition.scriptId, definition.linuxScriptId, options),
     extractorsJson: definition.extractorsJson ?? "",
     exitCodeMapJson: definition.exitCodeMapJson ?? "",
     autoTicketPolicy: definition.autoTicketPolicy ?? "OnEscalation",
@@ -321,6 +403,7 @@ function validate(
   values: FormValues,
   channelRows: SensorChannelRow[],
   catalog?: SensorChannelCatalog | null,
+  isSharedPythonScript = false,
 ): FormErrors {
   const errors: FormErrors = {};
   const name = values.name.trim();
@@ -451,8 +534,29 @@ function validate(
   }
 
   if (values.sensorType === "Script") {
-    if (!values.scriptId.trim()) {
-      errors.scriptId = "Sensor de script exige um script do catálogo.";
+    const needsWindows = values.targetOs === "Windows" || values.targetOs === "All";
+    const needsLinux = values.targetOs === "Linux" || values.targetOs === "All";
+    if (needsWindows) {
+      if (values.windowsScriptMode === "inline") {
+        if (!values.windowsInlineContent.trim()) {
+          errors.windowsInlineContent = "Informe o conteúdo do script inline para Windows.";
+        }
+      } else if (!values.scriptId.trim()) {
+        errors.scriptId = "Selecione um script Windows do catálogo (ou mude para modo inline).";
+      }
+    }
+    if (needsLinux) {
+      const canReusePythonFromWindows =
+        values.targetOs === "All" &&
+        values.windowsScriptMode === "catalog" &&
+        isSharedPythonScript;
+      if (values.linuxScriptMode === "inline") {
+        if (!values.linuxInlineContent.trim()) {
+          errors.linuxInlineContent = "Informe o conteúdo do script inline para Linux.";
+        }
+      } else if (!values.linuxScriptId.trim() && !canReusePythonFromWindows) {
+        errors.linuxScriptId = "Selecione um script Linux do catálogo (ou mude para modo inline).";
+      }
     }
     // O backend recusa sensor de script sem canal declarado: o editor estruturado
     // valida chave obrigatória (e chaves repetidas) antes de montar o request.
@@ -546,7 +650,19 @@ function buildRequest(
     autoTicketMinDurationSeconds: Number(values.autoTicketMinDurationSeconds || "0"),
     autoTicketImpact: values.autoTicketImpact,
     isActive: values.isActive,
-    scriptId: isScript ? values.scriptId.trim() || null : null,
+    targetOs: values.targetOs,
+    scriptId:
+      isScript &&
+      (values.targetOs === "Windows" || values.targetOs === "All") &&
+      values.windowsScriptMode === "catalog"
+        ? values.scriptId.trim() || null
+        : null,
+    linuxScriptId:
+      isScript &&
+      (values.targetOs === "Linux" || values.targetOs === "All") &&
+      values.linuxScriptMode === "catalog"
+        ? values.linuxScriptId.trim() || null
+        : null,
     extractorsJson: isScript ? values.extractorsJson.trim() || null : null,
     exitCodeMapJson: isScript ? values.exitCodeMapJson.trim() || null : null,
     // Preserva os canais já declarados do sensor de script (não há editor aqui).
@@ -557,6 +673,38 @@ function buildRequest(
       // O reinício só faz sentido para sensor de serviço; nos demais o campo é
       // ignorado pelo agente, mas gravamos explicitamente para não herdar lixo.
       restartIfStopped: values.sensorType === "Service" ? values.restartIfStopped : false,
+      // Sempre limpa chaves inline legadas para evitar conflito com catálogo ou chaves por SO.
+      inlineContent: "",
+      inlineShell: "",
+      ...(isScript
+        ? {
+            windowsInlineContent:
+              (values.targetOs === "Windows" || values.targetOs === "All") &&
+              values.windowsScriptMode === "inline"
+                ? values.windowsInlineContent
+                : "",
+            windowsInlineShell:
+              (values.targetOs === "Windows" || values.targetOs === "All") &&
+              values.windowsScriptMode === "inline"
+                ? values.windowsInlineShell || "powershell"
+                : "",
+            linuxInlineContent:
+              (values.targetOs === "Linux" || values.targetOs === "All") &&
+              values.linuxScriptMode === "inline"
+                ? values.linuxInlineContent
+                : "",
+            linuxInlineShell:
+              (values.targetOs === "Linux" || values.targetOs === "All") &&
+              values.linuxScriptMode === "inline"
+                ? values.linuxInlineShell || "bash"
+                : "",
+          }
+        : {
+            windowsInlineContent: "",
+            windowsInlineShell: "",
+            linuxInlineContent: "",
+            linuxInlineShell: "",
+          }),
       ...(values.sensorType === "HttpProbe"
         ? {
             insecureSkipVerify: values.httpInsecureSkipVerify,
@@ -601,6 +749,8 @@ interface SensorFormModalProps {
   agentId: string;
   clientId: string | null;
   siteId: string | null;
+  /** True quando aberto a partir de um agente Linux. */
+  isLinux?: boolean;
   /** Sensor em edição; null = criar. */
   sensor: SensorItem | null;
   isSaving: boolean;
@@ -620,12 +770,15 @@ export default function SensorFormModal({
   agentId,
   clientId,
   siteId,
+  isLinux = false,
   sensor,
   isSaving,
   onSave,
 }: SensorFormModalProps) {
   const navigate = useNavigate();
-  const [values, setValues] = useState<FormValues>(() => emptyValues(agentId, clientId, siteId));
+  const [values, setValues] = useState<FormValues>(() =>
+    emptyValues(agentId, clientId, siteId, isLinux),
+  );
   const [activeTab, setActiveTab] = useState<SensorModalTab>("general");
   const tabRefs = useRef<Record<SensorModalTab, HTMLButtonElement | null>>({
     general: null,
@@ -672,7 +825,7 @@ export default function SensorFormModal({
     setMonitoredChannelTouched(false);
     setActiveTab("general");
     if (!sensor) {
-      setValues(emptyValues(agentId, clientId, siteId));
+      setValues(emptyValues(agentId, clientId, siteId, isLinux));
       setChannelRows([]);
       return;
     }
@@ -686,7 +839,7 @@ export default function SensorFormModal({
     // Sem a definição na listagem, usa o item da aba (evita formulário vazio).
     setValues(valuesFromItem(sensor, clientId, siteId));
     setChannelRows(sensorChannelRowsFromChannels(sensor.channels));
-  }, [open, sensor, definition, definitions.isLoading, agentId, clientId, siteId]);
+  }, [open, sensor, definition, definitions.isLoading, agentId, clientId, siteId, isLinux]);
 
   // Depois que o catálogo chega (ou o tipo muda), garante que a seleção seja um
   // canal thresholdable do tipo e que a unidade do limiar seja a do canal.
@@ -743,13 +896,77 @@ export default function SensorFormModal({
     values.criticalThreshold,
   ]);
 
+  const isSharedPythonScript = useMemo(() => {
+    const id = values.scriptId.trim();
+    if (!id) return false;
+    const found = scripts.data?.items?.find((item) => item.id === id);
+    return found
+      ? normalizeAutomationScriptType(found.scriptType) === AutomationScriptType.Python
+      : false;
+  }, [scripts.data, values.scriptId]);
+
+  // Ao editar um sensor TargetOs="All" que usa um script Python compartilhado
+  // sem linuxScriptId explícito, auto-hidrata linuxScriptId para refletir na UI.
+  useEffect(() => {
+    if (!open || !sensor) return;
+    if (
+      values.sensorType === "Script" &&
+      values.targetOs === "All" &&
+      values.windowsScriptMode === "catalog" &&
+      values.linuxScriptMode === "catalog" &&
+      !values.linuxScriptId.trim() &&
+      isSharedPythonScript
+    ) {
+      setValues((current) =>
+        current.linuxScriptId.trim() || current.linuxScriptMode !== "catalog"
+          ? current
+          : { ...current, linuxScriptId: current.scriptId },
+      );
+    }
+  }, [
+    open,
+    sensor,
+    values.sensorType,
+    values.targetOs,
+    values.windowsScriptMode,
+    values.linuxScriptMode,
+    values.linuxScriptId,
+    isSharedPythonScript,
+  ]);
+
   /**
    * Leva o estado atual do formulário para /sensors/script: o editor dedicado
    * recebe os JSONs já digitados, então nada do que foi preenchido se perde.
    */
   function abrirEditorCompleto() {
     const params = new URLSearchParams();
+    params.set("targetOs", values.targetOs);
     if (values.scriptId.trim()) params.set("scriptId", values.scriptId.trim());
+    if (values.linuxScriptId.trim()) params.set("linuxScriptId", values.linuxScriptId.trim());
+    if (values.windowsScriptMode === "inline") {
+      params.set("windowsScriptMode", "inline");
+      if (values.windowsInlineShell.trim()) {
+        params.set("windowsInlineShell", values.windowsInlineShell.trim());
+      }
+      if (
+        values.windowsInlineContent.trim() &&
+        values.windowsInlineContent.length <= MAX_INLINE_QUERY_PARAM_LENGTH
+      ) {
+        params.set("windowsInlineContent", values.windowsInlineContent);
+      }
+    }
+    if (values.linuxScriptMode === "inline") {
+      params.set("linuxScriptMode", "inline");
+      if (values.linuxInlineShell.trim()) {
+        params.set("linuxInlineShell", values.linuxInlineShell.trim());
+      }
+      if (
+        values.linuxInlineContent.trim() &&
+        values.linuxInlineContent.length <= MAX_INLINE_QUERY_PARAM_LENGTH
+      ) {
+        params.set("linuxInlineContent", values.linuxInlineContent);
+      }
+    }
     if (values.extractorsJson.trim()) params.set("extractorsJson", values.extractorsJson);
     if (values.exitCodeMapJson.trim()) params.set("exitCodeMapJson", values.exitCodeMapJson);
     const chaves = channelRows.map((row) => row.key.trim()).filter(Boolean);
@@ -844,18 +1061,36 @@ export default function SensorFormModal({
     ...(sites.data ?? []).map((item) => ({ value: item.id, label: item.name })),
   ];
 
-  const scriptOptions = useMemo(() => {
-    const options = [{ value: "", label: "Selecione o script..." }];
+  const windowsScriptOptions = useMemo(() => {
+    const options = [{ value: "", label: "Selecione o script Windows..." }];
     for (const script of scripts.data?.items ?? []) {
+      if (!isScriptCompatibleWithOs(script.scriptType, "Windows")) continue;
       options.push({ value: script.id, label: `${script.name} v${script.version}` });
     }
-    // Sensor já vinculado a um script inativo: mantém a opção para não parecer
-    // que o vínculo sumiu ao abrir o formulário.
     if (values.scriptId && !options.some((option) => option.value === values.scriptId)) {
       options.push({ value: values.scriptId, label: "Script atual (indisponível na lista)" });
     }
     return options;
   }, [scripts.data, values.scriptId]);
+
+  const linuxScriptOptions = useMemo(() => {
+    const options = [{ value: "", label: "Selecione o script Linux..." }];
+    for (const script of scripts.data?.items ?? []) {
+      if (!isScriptCompatibleWithOs(script.scriptType, "Linux")) continue;
+      options.push({ value: script.id, label: `${script.name} v${script.version}` });
+    }
+    if (values.linuxScriptId && !options.some((option) => option.value === values.linuxScriptId)) {
+      options.push({ value: values.linuxScriptId, label: "Script Linux atual (indisponível na lista)" });
+    }
+    return options;
+  }, [scripts.data, values.linuxScriptId]);
+
+  const availableSensorTypeOptions = useMemo(() => {
+    if (values.targetOs === "Linux" || (isLinux && values.scopeType === AppApprovalScopeType.Agent)) {
+      return SENSOR_TYPE_OPTIONS.filter((opt) => !WINDOWS_ONLY_SENSOR_TYPES.has(opt.value));
+    }
+    return SENSOR_TYPE_OPTIONS;
+  }, [values.targetOs, isLinux, values.scopeType]);
 
   const isEditing = Boolean(sensor);
   const isScript = values.sensorType === "Script";
@@ -973,7 +1208,7 @@ export default function SensorFormModal({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (catalogBlocked) return;
-    const nextErrors = validate(values, channelRows, catalog);
+    const nextErrors = validate(values, channelRows, catalog, isSharedPythonScript);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
       const firstErrorTab = tabForErrors(nextErrors);
@@ -1166,9 +1401,22 @@ export default function SensorFormModal({
                 <FormSection title="Tipo e Alvo">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Select
+                      label="Sistema Operacional Alvo"
+                      value={values.targetOs}
+                      options={[...SENSOR_TARGET_OS_OPTIONS]}
+                      onChange={(event) => {
+                        const nextOs = event.target.value as SensorTargetOs;
+                        setField("targetOs", nextOs);
+                        if (nextOs === "Linux" && WINDOWS_ONLY_SENSOR_TYPES.has(values.sensorType)) {
+                          handleTypeChange("DiskSpace");
+                        }
+                      }}
+                      hint="Define em quais sistemas operacionais o sensor será aplicado."
+                    />
+                    <Select
                       label="Tipo"
                       value={values.sensorType}
-                      options={SENSOR_TYPE_OPTIONS}
+                      options={availableSensorTypeOptions}
                       onChange={(event) => handleTypeChange(event.target.value as SensorType)}
                       error={errors.sensorType}
                     />
@@ -1577,13 +1825,130 @@ export default function SensorFormModal({
             {activeTab === "script" && isScript ? (
               <FormSection title="Script">
                 <Select
-                  label="Script do catálogo"
-                  value={values.scriptId}
-                  options={scriptOptions}
-                  onChange={(event) => setField("scriptId", event.target.value)}
-                  error={errors.scriptId}
-                  hint="O script deve emitir as métricas no protocolo MDZ_METRIC."
+                  label="Sistema Operacional Alvo"
+                  value={values.targetOs}
+                  options={[...SENSOR_TARGET_OS_OPTIONS]}
+                  onChange={(event) => setField("targetOs", event.target.value as SensorTargetOs)}
+                  hint="Escolha Windows, Linux ou Ambos (exige script para os dois sistemas)."
                 />
+
+                {(values.targetOs === "Windows" || values.targetOs === "All") ? (
+                  <div className="space-y-3 rounded-lg border border-border bg-surface-light/60 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                        Script Windows
+                      </p>
+                      <div className="flex gap-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={values.windowsScriptMode === "catalog" ? "primary" : "ghost"}
+                          onClick={() => setField("windowsScriptMode", "catalog")}
+                        >
+                          Catálogo
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={values.windowsScriptMode === "inline" ? "primary" : "ghost"}
+                          onClick={() => setField("windowsScriptMode", "inline")}
+                        >
+                          Inline
+                        </Button>
+                      </div>
+                    </div>
+                    {values.windowsScriptMode === "catalog" ? (
+                      <Select
+                        label="Script Windows do catálogo"
+                        value={values.scriptId}
+                        options={windowsScriptOptions}
+                        onChange={(event) => setField("scriptId", event.target.value)}
+                        error={errors.scriptId}
+                        hint="O script deve emitir as métricas no protocolo MDZ_METRIC."
+                      />
+                    ) : (
+                      <div className="space-y-2">
+                        <Select
+                          label="Interpretador"
+                          value={values.windowsInlineShell}
+                          options={[
+                            { value: "powershell", label: "PowerShell" },
+                            { value: "cmd", label: "CMD / Batch" },
+                            { value: "python", label: "Python" },
+                          ]}
+                          onChange={(event) => setField("windowsInlineShell", event.target.value)}
+                        />
+                        <TextArea
+                          label="Conteúdo do script Windows"
+                          value={values.windowsInlineContent}
+                          rows={5}
+                          onChange={(event) => setField("windowsInlineContent", event.target.value)}
+                          error={errors.windowsInlineContent}
+                          placeholder='Write-Output "MDZ_METRIC:valor=42"'
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                {(values.targetOs === "Linux" || values.targetOs === "All") ? (
+                  <div className="space-y-3 rounded-lg border border-border bg-surface-light/60 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                        Script Linux
+                      </p>
+                      <div className="flex gap-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={values.linuxScriptMode === "catalog" ? "primary" : "ghost"}
+                          onClick={() => setField("linuxScriptMode", "catalog")}
+                        >
+                          Catálogo
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={values.linuxScriptMode === "inline" ? "primary" : "ghost"}
+                          onClick={() => setField("linuxScriptMode", "inline")}
+                        >
+                          Inline
+                        </Button>
+                      </div>
+                    </div>
+                    {values.linuxScriptMode === "catalog" ? (
+                      <Select
+                        label="Script Linux do catálogo"
+                        value={values.linuxScriptId}
+                        options={linuxScriptOptions}
+                        onChange={(event) => setField("linuxScriptId", event.target.value)}
+                        error={errors.linuxScriptId}
+                        hint="Aceita Shell (bash/sh) ou Python. Deve emitir MDZ_METRIC."
+                      />
+                    ) : (
+                      <div className="space-y-2">
+                        <Select
+                          label="Interpretador"
+                          value={values.linuxInlineShell}
+                          options={[
+                            { value: "bash", label: "Bash" },
+                            { value: "sh", label: "POSIX sh" },
+                            { value: "python3", label: "Python 3" },
+                          ]}
+                          onChange={(event) => setField("linuxInlineShell", event.target.value)}
+                        />
+                        <TextArea
+                          label="Conteúdo do script Linux"
+                          value={values.linuxInlineContent}
+                          rows={5}
+                          onChange={(event) => setField("linuxInlineContent", event.target.value)}
+                          error={errors.linuxInlineContent}
+                          placeholder='echo "MDZ_METRIC:valor=42"'
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : null}
                 <div className="space-y-2 rounded-lg border border-border bg-surface-light/60 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>

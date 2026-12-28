@@ -184,6 +184,8 @@ interface AgentPoliciesPanelProps {
   onForceSync: () => void;
   /** Estado online do agente (avisa quando comandos vão para a fila). */
   agentOnline?: boolean;
+  /** True quando o agente é Linux (exibe nota sobre isolamento de políticas Windows). */
+  isLinux?: boolean;
   /** Permissão Automation.Execute — habilita "Executar agora" e "Pré-carga P2P". */
   canExecute?: boolean;
   onRunPolicyNow?: (policy: AgentAutomationTaskPolicy) => Promise<void> | void;
@@ -216,6 +218,7 @@ export default function AgentPoliciesPanel({
   isForcing,
   onForceSync,
   agentOnline = true,
+  isLinux = false,
   canExecute = false,
   onRunPolicyNow,
   runningTaskId = null,
@@ -621,6 +624,14 @@ export default function AgentPoliciesPanel({
           ) : null}
         </span>
       </p>
+      {isLinux ? (
+        <p className='mb-3 flex items-start gap-2 rounded-lg border border-border bg-surface-light px-3 py-2 text-xs text-muted-foreground'>
+          <Icon name='info' className='mt-0.5 h-3.5 w-3.5 shrink-0 text-primary' />
+          <span>
+            Agente Linux: políticas de Loja Windows (Winget / Chocolatey / Custom Windows), campanhas P2P Windows e Windows Update são filtradas automaticamente e não são aplicadas a este host.
+          </span>
+        </p>
+      ) : null}
 
       {!canView ? (
         <EmptyState

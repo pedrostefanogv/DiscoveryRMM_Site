@@ -16,9 +16,12 @@ import {
 } from "@/components/ui";
 import SensorFormModal from "@/components/agents/SensorFormModal";
 import {
+  SENSOR_TARGET_OS_OPTIONS,
   SENSOR_TYPE_OPTIONS,
   formatSensorInterval,
   sensorScopeLabel,
+  sensorTargetOsBadgeColor,
+  sensorTargetOsLabel,
   sensorTypeLabel,
 } from "@/components/agents/sensorUtils";
 import { useClients } from "@/hooks/useClients";
@@ -36,6 +39,7 @@ import type {
   SensorDefinition,
   SensorItem,
   SensorListParams,
+  SensorTargetOs,
   SensorType,
   SensorUpsertRequest,
 } from "@/api";
@@ -144,6 +148,9 @@ function sensorItemFromDefinition(definition: SensorDefinition): SensorItem {
     minSeverityToAlert: definition.minSeverityToAlert,
     scriptId: definition.scriptId,
     scriptName: definition.scriptName,
+    targetOs: definition.targetOs,
+    linuxScriptId: definition.linuxScriptId,
+    linuxScriptName: definition.linuxScriptName,
     chartJson: definition.chartJson,
     optionsJson: definition.optionsJson,
     displayOrder: definition.displayOrder,
@@ -169,6 +176,7 @@ export default function SensorsManagePage({ embedded = false }: { embedded?: boo
   const selectedClientId = searchParams.get("clientId") ?? "";
   const selectedSiteId = searchParams.get("siteId") ?? "";
   const selectedType = (searchParams.get("sensorType") ?? "") as SensorType | "";
+  const selectedTargetOs = (searchParams.get("targetOs") ?? "") as SensorTargetOs | "";
   const selectedStatus = searchParams.get("status") ?? "";
   const urlSearch = searchParams.get("q") ?? "";
 
@@ -213,11 +221,12 @@ export default function SensorsManagePage({ embedded = false }: { embedded?: boo
     if (selectedClientId) params.clientId = selectedClientId;
     if (selectedSiteId) params.siteId = selectedSiteId;
     if (selectedType) params.sensorType = selectedType;
+    if (selectedTargetOs) params.targetOs = selectedTargetOs;
     if (selectedStatus === "active") params.isActive = true;
     if (selectedStatus === "inactive") params.isActive = false;
     if (urlSearch) params.search = urlSearch;
     return params;
-  }, [selectedClientId, selectedSiteId, selectedType, selectedStatus, urlSearch]);
+  }, [selectedClientId, selectedSiteId, selectedType, selectedTargetOs, selectedStatus, urlSearch]);
 
   const definitions = useSensorDefinitions(listParams);
   const createSensor = useCreateSensor();
@@ -239,7 +248,7 @@ export default function SensorsManagePage({ embedded = false }: { embedded?: boo
 
   const items = definitions.data ?? [];
   const hasFilters = Boolean(
-    selectedClientId || selectedSiteId || selectedType || selectedStatus || urlSearch,
+    selectedClientId || selectedSiteId || selectedType || selectedTargetOs || selectedStatus || urlSearch,
   );
 
   const clientOptions = useMemo(
@@ -258,6 +267,10 @@ export default function SensorsManagePage({ embedded = false }: { embedded?: boo
   );
   const typeOptions = useMemo(
     () => [{ value: "", label: "Todos os tipos" }, ...SENSOR_TYPE_OPTIONS],
+    [],
+  );
+  const targetOsOptions = useMemo(
+    () => [{ value: "", label: "Todos os SOs" }, ...SENSOR_TARGET_OS_OPTIONS],
     [],
   );
 
@@ -364,6 +377,16 @@ export default function SensorsManagePage({ embedded = false }: { embedded?: boo
         header: "Tipo",
         sortValue: (item) => sensorTypeLabel(item.sensorType),
         render: (item) => <span className="text-foreground">{sensorTypeLabel(item.sensorType)}</span>,
+      },
+      {
+        key: "targetOs",
+        header: "SO",
+        sortValue: (item) => sensorTargetOsLabel(item.targetOs),
+        render: (item) => (
+          <Badge color={sensorTargetOsBadgeColor(item.targetOs)}>
+            {sensorTargetOsLabel(item.targetOs)}
+          </Badge>
+        ),
       },
       {
         key: "scopeType",
@@ -539,6 +562,13 @@ export default function SensorsManagePage({ embedded = false }: { embedded?: boo
             options={typeOptions}
           />
           <Select
+            label="SO"
+            fullWidth={false}
+            value={selectedTargetOs}
+            onChange={(event) => applyFilters({ targetOs: event.target.value })}
+            options={targetOsOptions}
+          />
+          <Select
             label="Status"
             fullWidth={false}
             value={selectedStatus}
@@ -558,7 +588,7 @@ export default function SensorsManagePage({ embedded = false }: { embedded?: boo
               variant="ghost"
               onClick={() => {
                 setSearchText("");
-                applyFilters({ clientId: "", siteId: "", sensorType: "", status: "", q: "" });
+                applyFilters({ clientId: "", siteId: "", sensorType: "", targetOs: "", status: "", q: "" });
               }}
             >
               <Icon name="refresh" className="h-4 w-4" />

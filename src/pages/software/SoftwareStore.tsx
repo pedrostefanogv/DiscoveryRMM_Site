@@ -16,6 +16,13 @@ export default function SoftwareStore() {
         description="Catálogo de apps com aprovação por escopo e trilha de auditoria."
       />
 
+      <div className="flex items-start gap-2 rounded-lg border border-border bg-surface-light px-3 py-2 text-xs text-muted-foreground">
+        <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+        <span>
+          As políticas e o catálogo da Loja (Winget / Chocolatey / pacotes Custom Windows) aplicam-se exclusivamente a endpoints Windows e não são entregues a agentes Linux.
+        </span>
+      </div>
+
       <Card>
         <div className="flex flex-wrap gap-2">
           <Button

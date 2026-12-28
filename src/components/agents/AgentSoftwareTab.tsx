@@ -42,6 +42,7 @@ interface AgentSoftwareTabProps {
   agentId: string;
   agentName: string;
   isOnline: boolean;
+  isLinux?: boolean;
   canExecute: boolean;
   softwareSnapshot: ReturnType<typeof useAgentSoftwareSnapshot>;
 }
@@ -50,6 +51,7 @@ export function AgentSoftwareTab({
   agentId,
   agentName,
   isOnline,
+  isLinux = false,
   canExecute,
   softwareSnapshot,
 }: AgentSoftwareTabProps) {
@@ -331,7 +333,7 @@ export function AgentSoftwareTab({
             toast.success('Nome copiado.');
           },
         },
-        ...(softwareMenu.item.updateAvailable
+        ...(!isLinux && softwareMenu.item.updateAvailable
           ? [
               {
                 key: 'update',
@@ -352,7 +354,7 @@ export function AgentSoftwareTab({
               } satisfies ContextMenuItem,
             ]
           : []),
-        ...(softwareMenu.item.uninstallAvailable
+        ...(!isLinux && softwareMenu.item.uninstallAvailable
           ? [
               {
                 key: 'uninstall',
@@ -392,20 +394,22 @@ export function AgentSoftwareTab({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!canExecute}
-              onClick={() => setInstallModalOpen(true)}
-              title={
-                !canExecute
-                  ? 'Sem permissão para executar ações no agente'
-                  : 'Buscar aplicativo na loja para instalar no agente'
-              }
-            >
-              <Icon name="download" className="h-4 w-4" />
-              Instalar aplicativo
-            </Button>
+            {!isLinux && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!canExecute}
+                onClick={() => setInstallModalOpen(true)}
+                title={
+                  !canExecute
+                    ? 'Sem permissão para executar ações no agente'
+                    : 'Buscar aplicativo na loja para instalar no agente'
+                }
+              >
+                <Icon name="download" className="h-4 w-4" />
+                Instalar aplicativo
+              </Button>
+            )}
             {softwareUpdatesTotal > 0 && (
               <Button
                 size="sm"
@@ -439,6 +443,14 @@ export function AgentSoftwareTab({
             </Button>
           </div>
         </div>
+        {isLinux && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-border bg-surface-light px-3 py-2.5 text-xs text-muted-foreground">
+            <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <span>
+              Inventário em modo somente leitura para Linux. A Loja de Aplicativos (Winget / Chocolatey / pacotes Custom Windows) aplica-se exclusivamente a endpoints Windows.
+            </span>
+          </div>
+        )}
         {software.isLoading ? (
           <Loading message="Carregando inventário de aplicativos..." />
         ) : software.isError ? (
@@ -756,7 +768,7 @@ export function AgentSoftwareTab({
               <Button variant="secondary" onClick={() => setSoftwareDetails(null)}>
                 Fechar
               </Button>
-              {softwareDetails.updateAvailable && (
+              {!isLinux && softwareDetails.updateAvailable && (
                 <Button
                   variant="secondary"
                   onClick={() => {
@@ -770,7 +782,7 @@ export function AgentSoftwareTab({
                   Atualizar
                 </Button>
               )}
-              {softwareDetails.uninstallAvailable && (
+              {!isLinux && softwareDetails.uninstallAvailable && (
                 <Button
                   variant="danger"
                   onClick={() => {

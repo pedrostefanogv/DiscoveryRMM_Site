@@ -2275,6 +2275,7 @@ export default function AgentDetail() {
                 agentId={id!}
                 agentName={a.displayName ?? a.hostname}
                 isOnline={isOnlineNow}
+                isLinux={isLinux}
                 canExecute={canExecuteAgent}
                 softwareSnapshot={softwareSnapshot}
               />
@@ -2497,6 +2498,7 @@ export default function AgentDetail() {
                   recommendedProgress={recommendedSensorsProgress}
                   clientId={agent.data?.clientId ?? null}
                   siteId={agent.data?.siteId ?? null}
+                  isLinux={isLinux}
                 />
               </div>
             )}
@@ -2510,6 +2512,7 @@ export default function AgentDetail() {
                   canForceSync={canExecuteAutomation}
                   canExecute={canExecuteAutomation}
                   agentOnline={isOnlineNow}
+                  isLinux={isLinux}
                   policies={agentPolicies.data}
                   isLoading={agentPolicies.isLoading}
                   isError={Boolean(agentPolicies.isError)}
