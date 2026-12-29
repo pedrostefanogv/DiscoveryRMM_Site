@@ -485,13 +485,23 @@ export function formatAgentOsDetail(
   return remainder || rawVer;
 }
 
-export function buildLinuxInstallOneLiner(serverUrl: string, rawTokenOrEnrollment: string): string {
+export interface LinuxInstallOneLinerOptions {
+  /** Quando `true`, prefixa `bash` com `sudo`. Padrão: `false` (como root, compatível com Debian/Proxmox minimal). */
+  useSudo?: boolean;
+}
+
+export function buildLinuxInstallOneLiner(
+  serverUrl: string,
+  rawTokenOrEnrollment: string,
+  options?: LinuxInstallOneLinerOptions,
+): string {
   const cleanUrl = serverUrl.trim().replace(/\/+$/, '');
   const cleanValue = rawTokenOrEnrollment.trim();
+  const runner = options?.useSudo ? 'sudo bash' : 'bash';
   if (!cleanValue) {
-    return `curl -fsSL ${cleanUrl}/api/v1/agent-install/install.sh | sudo bash -s -- --auto-provisioning`;
+    return `curl -fsSL ${cleanUrl}/api/v1/agent-install/install.sh | ${runner} -s -- --auto-provisioning`;
   }
   const flag = cleanValue.includes('@') ? '--enrollment' : '--token';
   const safeVal = cleanValue.replace(/'/g, "'\\''");
-  return `curl -fsSL ${cleanUrl}/api/v1/agent-install/install.sh | sudo bash -s -- ${flag}='${safeVal}'`;
+  return `curl -fsSL ${cleanUrl}/api/v1/agent-install/install.sh | ${runner} -s -- ${flag}='${safeVal}'`;
 }

@@ -707,7 +707,7 @@ export default function DeployTokens() {
     <div className="space-y-6">
       <PageHeader
         title="Instalação de Agentes"
-        description="Gere convites de instalação por comando PowerShell, arquivo .dagent ou link e gerencie os deploy tokens. O zero-touch sem código fica separado, na aba de criação."
+        description="Gere convites por cliente e site para Windows, Linux ou envio por e-mail, e gerencie os tokens emitidos."
       />
 
       <Card>
@@ -813,7 +813,7 @@ export default function DeployTokens() {
               <Card>
                 <CardHeader
                   title="Instalar com convite"
-                  subtitle="Gere uma credencial e entregue o mesmo convite por comando PowerShell, arquivo .dagent ou link."
+                  subtitle="Configure a validade do convite e escolha a plataforma (Windows, Linux ou E-mail) na etapa seguinte."
                 />
                 <div className="space-y-5">
                   <div className="rounded-xl border border-border bg-surface-light p-3">
@@ -881,13 +881,10 @@ export default function DeployTokens() {
                     </label>
                   </div>
 
-                  <div className="rounded-xl border border-border bg-surface-light px-4 py-3 text-xs text-muted">
-                    O convite é exibido uma única vez depois de criado: guarde o comando, o arquivo
-                    <code className="mx-1">.dagent</code> ou o link. Para ajustar o script, abra
-                    “Configurar script” no painel do convite — o mesmo convite é reemitido, sem novo token.
-                  </div>
-
-                  <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                    <p className="text-xs text-muted">
+                      O convite é exibido uma única vez após gerado.
+                    </p>
                     <Button
                       onClick={handleCreateInvite}
                       loading={createToken.isPending}
@@ -901,30 +898,37 @@ export default function DeployTokens() {
               </Card>
             )}
 
-            <Card>
-              <CardHeader
-                title="Zero-touch sem código"
-                subtitle="Para máquinas sem convite: baixa e instala o instalador genérico e segue a política de zero-touch/P2P já existente. Não usa o token nem o servidor do convite acima."
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="secondary"
-                  onClick={handleDownloadGenericInstaller}
-                  loading={downloadGenericInstaller.isPending}
-                >
-                  <Icon name="download" className="h-4 w-4" />
-                  Baixar instalador zero-touch
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => refreshAgentUpdateBuild.mutate()}
-                  loading={refreshAgentUpdateBuild.isPending}
-                >
-                  <Icon name="refresh" className="h-4 w-4" />
-                  Rebuildar agente de atualização
-                </Button>
+            <section className="rounded-xl border border-dashed border-border bg-surface/60 p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-0.5">
+                  <h3 className="text-sm font-semibold text-foreground">Zero-touch sem código</h3>
+                  <p className="text-xs text-muted">
+                    Instalador genérico para máquinas sem convite. Não usa o token nem o servidor do convite acima.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleDownloadGenericInstaller}
+                    loading={downloadGenericInstaller.isPending}
+                  >
+                    <Icon name="download" className="h-4 w-4" />
+                    Baixar instalador zero-touch
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    title="Ação de manutenção: força um novo build do agente de atualização."
+                    onClick={() => refreshAgentUpdateBuild.mutate()}
+                    loading={refreshAgentUpdateBuild.isPending}
+                  >
+                    <Icon name="refresh" className="h-4 w-4" />
+                    Rebuildar agente de atualização
+                  </Button>
+                </div>
               </div>
-            </Card>
+            </section>
           </div>
         ) : (
           <div className="space-y-4">

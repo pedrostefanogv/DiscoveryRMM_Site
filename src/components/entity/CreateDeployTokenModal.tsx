@@ -1,11 +1,14 @@
 import { formatDateTime } from '@/utils/format';
 import { buildLinuxInstallOneLiner } from '@/utils/agentPlatform';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, Badge, Button, Input, Modal, Select, TextArea } from '@/components/ui';
+import { DetailTabs, type DetailTab } from '@/components/entity/DetailTabs';
 import { SendDeployInviteEmailForm } from './SendDeployInviteEmailForm';
 import { useCreateDeployToken } from '@/hooks/useDeployTokens';
 import type { DeployToken } from '@/api';
 import toast from 'react-hot-toast';
+
+type GeneratedTab = 'token' | 'linux' | 'email';
 
 interface CreateDeployTokenModalProps {
   open: boolean;
@@ -36,8 +39,15 @@ export function CreateDeployTokenModal({
   const [expiresInHours, setExpiresInHours] = useState<number | null>(24);
   const [multiUse, setMultiUse] = useState(false);
   const [generatedMultiUse, setGeneratedMultiUse] = useState(false);
-  const [emailFormOpen, setEmailFormOpen] = useState(false);
+  const [generatedTab, setGeneratedTab] = useState<GeneratedTab>('token');
+  const [linuxUseSudo, setLinuxUseSudo] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'token' | 'linux' | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const prevOpen = useRef(open);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (open && !prevOpen.current) {
@@ -46,13 +56,26 @@ export function CreateDeployTokenModal({
       setExpiresInHours(24);
       setMultiUse(false);
       setGeneratedMultiUse(false);
-      setEmailFormOpen(false);
+      setGeneratedTab('token');
+      setLinuxUseSudo(false);
+      setCopiedKey(null);
       create.reset();
     }
     prevOpen.current = open;
   }, [open, defaultSiteId, sites, create]);
 
   const generated = create.data ?? null;
+
+  const generatedTabs = useMemo<DetailTab<GeneratedTab>[]>(() => {
+    const list: DetailTab<GeneratedTab>[] = [
+      { id: 'token', label: 'Token', icon: 'key' },
+      { id: 'linux', label: 'Linux', icon: 'terminal' },
+    ];
+    if (generated?.rawToken) {
+      list.push({ id: 'email', label: 'E-mail', icon: 'send' });
+    }
+    return list;
+  }, [generated?.rawToken]);
 
   const handleCreate = () => {
     if (!clientId) {
@@ -76,7 +99,7 @@ export function CreateDeployTokenModal({
       {
         onSuccess: (token) => {
           setGeneratedMultiUse(requestedMultiUse);
-          setEmailFormOpen(false);
+          setGeneratedTab('token');
           toast.success('Token de deploy criado com sucesso');
           onCreated?.(token);
         },
@@ -85,11 +108,20 @@ export function CreateDeployTokenModal({
     );
   };
 
+  const markCopied = (key: 'token' | 'linux') => {
+    setCopiedKey(key);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedKey(current => (current === key ? null : current));
+    }, 2000);
+  };
+
   const handleCopy = async () => {
     const value = generated?.rawToken;
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
+      markCopied('token');
       toast.success('Token copiado para a área de transferência');
     } catch {
       toast.error('Não foi possível copiar o token');
@@ -100,6 +132,7 @@ export function CreateDeployTokenModal({
     ? buildLinuxInstallOneLiner(
         typeof window !== 'undefined' ? window.location.origin : '',
         generated.rawToken,
+        { useSudo: linuxUseSudo },
       )
     : '';
 
@@ -107,6 +140,7 @@ export function CreateDeployTokenModal({
     if (!linuxInstallCommand) return;
     try {
       await navigator.clipboard.writeText(linuxInstallCommand);
+      markCopied('linux');
       toast.success('Comando Linux copiado para a área de transferência');
     } catch {
       toast.error('Não foi possível copiar o comando Linux');
@@ -132,84 +166,126 @@ export function CreateDeployTokenModal({
           placeholder="Ex: onboarding de novo agente"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          rows={3}
+          rows={2}
         />
 
-        <Input
-          label="Expira em (horas)"
-          type="number"
-          min={1}
-          value={expiresInHours ?? ''}
-          onChange={(e) => {
-            const raw = e.target.value;
-            setExpiresInHours(raw === '' ? null : Number(raw));
-          }}
-        />
-
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          <input
-            type="checkbox"
-            checked={multiUse}
-            onChange={(e) => setMultiUse(e.target.checked)}
-            className="rounded border-border bg-surface-light"
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label="Expira em (horas)"
+            type="number"
+            min={1}
+            value={expiresInHours ?? ''}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setExpiresInHours(raw === '' ? null : Number(raw));
+            }}
           />
-          Permitir multiuso
-        </label>
+
+          <label className="flex cursor-pointer items-center gap-2 self-end rounded-xl border border-border bg-surface-light px-3 py-2.5 text-sm text-muted-foreground hover:text-foreground">
+            <input
+              type="checkbox"
+              checked={multiUse}
+              onChange={(e) => setMultiUse(e.target.checked)}
+              className="rounded border-border bg-surface-light"
+            />
+            Permitir multiuso
+          </label>
+        </div>
 
         {generated && (
-          <div className="space-y-3 rounded-lg border border-border bg-black/20 p-3">
-            <p className="text-xs uppercase tracking-wide text-muted">Token gerado</p>
-            <p className="break-all font-mono text-sm text-foreground">{generated.rawToken ?? ''}</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge color={generatedMultiUse ? 'accent' : 'slate'}>
-                {generatedMultiUse ? 'Multiuso' : 'Uso único'}
-              </Badge>
-              <Badge color="slate">
-                Expira: {generated.expiresAt ? formatDateTime(generated.expiresAt) : 'Sem expiração'}
-              </Badge>
+          <div className="space-y-3 rounded-xl border border-border bg-black/20 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge color={generatedMultiUse ? 'accent' : 'slate'}>
+                  {generatedMultiUse ? 'Multiuso' : 'Uso único'}
+                </Badge>
+                <Badge color="slate">
+                  Expira: {generated.expiresAt ? formatDateTime(generated.expiresAt) : 'Sem expiração'}
+                </Badge>
+              </div>
+              <span className="text-[11px] text-warning">Exibido uma única vez</span>
             </div>
-            <div className="flex flex-wrap justify-end gap-2">
-              {generated.rawToken ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => setEmailFormOpen((prev) => !prev)}
-                >
-                  <Icon name="send" className="h-4 w-4" />
-                  {emailFormOpen ? 'Ocultar envio por e-mail' : 'Enviar por e-mail'}
-                </Button>
-              ) : null}
-              <Button variant="secondary" onClick={handleCopy}>
-                <Icon name="content_copy" className="h-4 w-4" /> Copiar Token
-              </Button>
-            </div>
-            {linuxInstallCommand ? (
-              <div className="space-y-2 border-t border-border pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                    <Icon name="terminal" className="h-3.5 w-3.5 text-accent" />
-                    Instalação rápida Linux
-                  </span>
-                  <Button variant="secondary" size="sm" onClick={() => { void handleCopyLinux(); }}>
-                    <Icon name="content_copy" className="h-3.5 w-3.5" />
-                    Copiar Linux
+
+            <DetailTabs
+              tabs={generatedTabs}
+              active={generatedTab}
+              onChange={setGeneratedTab}
+              ariaLabel="Formas de usar o token gerado"
+              panelIdPrefix="create-deploy-token-result"
+            />
+
+            <div
+              id="create-deploy-token-result-panel"
+              role="tabpanel"
+              aria-labelledby={`create-deploy-token-result-tab-${generatedTab}`}
+            >
+              <div hidden={generatedTab !== 'token'} className="space-y-3">
+                <p className="break-all rounded-lg bg-black/30 p-2.5 font-mono text-sm text-foreground">
+                  {generated.rawToken ?? ''}
+                </p>
+                <div className="flex justify-end">
+                  <Button variant="secondary" size="sm" onClick={() => { void handleCopy(); }}>
+                    <Icon name={copiedKey === 'token' ? 'check' : 'content_copy'} className="h-4 w-4" />
+                    {copiedKey === 'token' ? 'Copiado' : 'Copiar Token'}
                   </Button>
                 </div>
-                <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2 font-mono text-[11px] text-foreground">
+              </div>
+
+              <div hidden={generatedTab !== 'linux'} className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex rounded-lg border border-border bg-surface p-0.5" role="group" aria-label="Modo de execução Linux">
+                    <button
+                      type="button"
+                      aria-pressed={!linuxUseSudo}
+                      onClick={() => setLinuxUseSudo(false)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        !linuxUseSudo
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Como root
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={linuxUseSudo}
+                      onClick={() => setLinuxUseSudo(true)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        linuxUseSudo
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Com sudo
+                    </button>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => { void handleCopyLinux(); }}>
+                    <Icon name={copiedKey === 'linux' ? 'check' : 'content_copy'} className="h-3.5 w-3.5" />
+                    {copiedKey === 'linux' ? 'Copiado' : 'Copiar Linux'}
+                  </Button>
+                </div>
+                <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2.5 font-mono text-[11px] text-foreground">
                   {linuxInstallCommand}
                 </pre>
+                <p className="text-[11px] text-muted">
+                  {!linuxUseSudo
+                    ? 'Execute como root (compatível com Proxmox e Debian minimal sem sudo).'
+                    : 'Execute com um usuário que possua permissão de sudo.'}
+                </p>
               </div>
-            ) : null}
-            {emailFormOpen && generated.rawToken ? (
-              <div className="border-t border-border pt-3">
-                <SendDeployInviteEmailForm
-                  key={generated.id}
-                  tokenId={generated.id}
-                  rawToken={generated.rawToken}
-                  multiUse={generatedMultiUse}
-                  compact
-                />
-              </div>
-            ) : null}
+
+              {generated.rawToken ? (
+                <div hidden={generatedTab !== 'email'}>
+                  <SendDeployInviteEmailForm
+                    key={generated.id}
+                    tokenId={generated.id}
+                    rawToken={generated.rawToken}
+                    multiUse={generatedMultiUse}
+                    compact
+                  />
+                </div>
+              ) : null}
+            </div>
           </div>
         )}
 

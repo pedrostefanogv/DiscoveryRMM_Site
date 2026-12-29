@@ -558,4 +558,68 @@ describe('DeployTokens', () => {
       expect(anchorClick).toHaveBeenCalled();
     });
   });
+
+  it('exibe abas Windows, Linux e E-mail e alterna comando Linux entre root (padrão) e sudo', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    renderPage('/deploy?client=c1&site=s1');
+    await generateInvite();
+
+    const windowsTab = screen.getByRole('tab', { name: /^Windows$/i });
+    const linuxTab = screen.getByRole('tab', { name: /^Linux$/i });
+    const emailTab = screen.getByRole('tab', { name: /^E-mail$/i });
+
+    expect(windowsTab.getAttribute('aria-selected')).toBe('true');
+    expect(linuxTab.getAttribute('aria-selected')).toBe('false');
+    expect(emailTab.getAttribute('aria-selected')).toBe('false');
+
+    // Prefixo de painel distinto das abas superiores (evita colisão de IDs no DOM).
+    expect(linuxTab.getAttribute('aria-controls')).toBe('deploy-invite-method-panel');
+    expect(
+      screen.getByRole('tab', { name: /Instalar com convite/i }).getAttribute('aria-controls'),
+    ).toBe('deploy-tabs-panel');
+
+    fireEvent.click(linuxTab);
+    expect(linuxTab.getAttribute('aria-selected')).toBe('true');
+
+    const rootCommand =
+      "curl -fsSL https://rmm.example.com/api/v1/agent-install/install.sh | bash -s -- --enrollment='raw-secret-token@https://rmm.example.com'";
+    const sudoCommand =
+      "curl -fsSL https://rmm.example.com/api/v1/agent-install/install.sh | sudo bash -s -- --enrollment='raw-secret-token@https://rmm.example.com'";
+
+    // Padrão: como root (sem sudo).
+    expect(screen.getByText(rootCommand)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Copiar comando Linux/i }));
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith(rootCommand));
+
+    fireEvent.click(screen.getByRole('button', { name: /^Com sudo$/i }));
+    expect(screen.getByText(sudoCommand)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Como root \(sem sudo\)/i }));
+    expect(screen.getByText(rootCommand)).toBeTruthy();
+  });
+
+  it('preserva o rascunho de e-mail ao alternar entre abas do convite e descarta ao fechar', async () => {
+    renderPage('/deploy?client=c1&site=s1');
+    await generateInvite();
+
+    fireEvent.click(screen.getByRole('tab', { name: /^E-mail$/i }));
+    const emailInput = screen.getByLabelText(/E-mail do destinatário/i) as HTMLInputElement;
+    fireEvent.change(emailInput, { target: { value: 'admin@empresa.com.br' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: /^Linux$/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /^E-mail$/i }));
+
+    expect((screen.getByLabelText(/E-mail do destinatário/i) as HTMLInputElement).value).toBe(
+      'admin@empresa.com.br',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Fechar painel/i }));
+    expect(screen.queryByLabelText(/E-mail do destinatário/i)).toBeNull();
+  });
 });
