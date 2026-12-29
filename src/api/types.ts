@@ -2898,6 +2898,7 @@ export interface KnowledgeArticle {
   category: string | null;
   tags: string[];
   createdBy: string | null;
+  updatedBy?: string | null;
   lastEditedBy: string | null;
   lastEditedAt: string | null;
   status: ArticleStatus;
@@ -3971,6 +3972,7 @@ export interface ReportExecution {
   startedAt: string | null;
   finishedAt: string | null;
   createdBy: string | null;
+  updatedBy?: string | null;
 }
 
 export interface CreateReportTemplateRequest {
@@ -4037,6 +4039,7 @@ export interface ReportTemplateHistory {
   isActive: boolean;
   createdAt: string;
   createdBy: string | null;
+  updatedBy?: string | null;
 }
 
 export interface ReportAutocompleteItem {
@@ -5565,6 +5568,14 @@ export type SensorChannelUnit =
   | "Days"
   | "Celsius";
 
+/** Tipo lógico de um campo coletado pelo sensor. */
+export type SensorFieldDataType =
+  | "Number"
+  | "Boolean"
+  | "String"
+  | "DateTime"
+  | "Enum";
+
 /** Direção da comparação dos limiares. */
 export type SensorComparison = "LowerIsWorse" | "HigherIsWorse";
 
@@ -5592,6 +5603,12 @@ export interface SensorChannel {
   /** Metadados do catálogo (também presentes nos canais de definição/item). */
   thresholdable?: boolean;
   defaultComparison?: SensorComparison | null;
+  /** Tipo lógico do campo (Number/Boolean em channels_json; String/DateTime/Enum em meta_json). */
+  dataType?: SensorFieldDataType;
+  /** Quando false, o campo não é persistido. */
+  store?: boolean;
+  /** Quando null/omitido, rollup agrega apenas o canal primário. */
+  rollup?: boolean | null;
 }
 
 /**
@@ -5618,6 +5635,7 @@ export interface SensorDefinition {
   key: string | null;
   name: string;
   description: string | null;
+  runbook?: string | null;
   sensorType: SensorType;
   scopeType: AppApprovalScopeType;
   clientId: string | null;
@@ -5673,6 +5691,7 @@ export interface SensorDefinition {
   createdAt: string | null;
   updatedAt: string | null;
   createdBy: string | null;
+  updatedBy?: string | null;
   /** True quando o sensor vem de um escopo superior (não é do próprio agente). */
   isInherited: boolean;
   sourceScope: AppApprovalScopeType | null;
@@ -5695,6 +5714,7 @@ export interface SensorItem {
   key: string | null;
   name: string;
   description: string | null;
+  runbook?: string | null;
   sensorType: SensorType;
   target: string | null;
   targetKey: string;
@@ -5707,6 +5727,7 @@ export interface SensorItem {
   comparison: SensorComparison;
   channels: SensorChannel[];
   currentChannels: Record<string, number>;
+  currentMeta?: Record<string, string>;
   primaryChannel: string | null;
   /** Override persistido (aditivo); null = sem override. */
   monitoredChannel?: string | null;
@@ -5849,6 +5870,7 @@ export interface SensorUpsertRequest {
   key?: string | null;
   name?: string | null;
   description?: string | null;
+  runbook?: string | null;
   sensorType?: SensorType;
   scopeType?: AppApprovalScopeType;
   clientId?: string | null;

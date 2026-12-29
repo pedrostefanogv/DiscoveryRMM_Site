@@ -9,6 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // e apenas o CLIENTE HTTP mockado: assim o teste cobre de verdade o caminho
 // api.listDefinitions -> tabela e delete -> sensorsApi.remove + invalidação do
 // cache (SENSOR_KEYS.all), em vez de validar apenas que um mock foi chamado.
+vi.mock("@/auth/authorization", () => ({
+  useAuthorization: () => ({ hasAnyPermission: () => true }),
+}));
+
 vi.mock("@/api/sensors", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/sensors")>();
   return {

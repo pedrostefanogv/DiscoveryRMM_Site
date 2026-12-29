@@ -55,6 +55,8 @@ interface AgentSensorsPanelProps {
   canCreate: boolean;
   /** Permissões Sensors.Edit/Delete — habilitam editar/excluir a definição. */
   canManage: boolean;
+  /** RBAC: false bloqueia scripts inline no modal (Admin/Manager = true). */
+  canUseInlineScript?: boolean;
   payload: AgentSensorsPayload | undefined;
   isLoading: boolean;
   isError: boolean;
@@ -225,6 +227,15 @@ function SensorDetailsBody({
         </p>
       ) : null}
 
+      {sensor.runbook ? (
+        <div className="rounded-lg border border-border bg-surface-light/60 px-2.5 py-2 text-xs">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+            Runbook / Ação N1
+          </p>
+          <p className="mt-1 whitespace-pre-wrap text-foreground">{sensor.runbook}</p>
+        </div>
+      ) : null}
+
       {Object.keys(sensor.currentChannels).length > 0 ? (
         <div>
           <p className="text-[11px] uppercase tracking-wide text-muted">Canais atuais</p>
@@ -236,6 +247,23 @@ function SensorDetailsBody({
               return (
                 <Badge key={key} color={key === sensor.primaryChannel ? "primary" : "slate"}>
                   {label}: {formatSensorChannelValue(key, value, unit)}
+                </Badge>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {sensor.currentMeta && Object.keys(sensor.currentMeta).length > 0 ? (
+        <div>
+          <p className="text-[11px] uppercase tracking-wide text-muted">Metadados coletados</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {Object.entries(sensor.currentMeta).map(([key, value]) => {
+              const channel = sensor.channels.find((item) => item.key === key);
+              const label = channel?.label || key;
+              return (
+                <Badge key={key} color="slate">
+                  {label}: {value}
                 </Badge>
               );
             })}
@@ -408,6 +436,7 @@ export default function AgentSensorsPanel({
   canExecute,
   canCreate,
   canManage,
+  canUseInlineScript = true,
   payload,
   isLoading,
   isError,
@@ -1118,6 +1147,7 @@ export default function AgentSensorsPanel({
           clientId={clientId}
           siteId={siteId}
           isLinux={isLinux}
+          canUseInlineScript={canUseInlineScript}
           sensor={editingSensor}
           isSaving={isSaving}
           onSave={onSaveSensor}

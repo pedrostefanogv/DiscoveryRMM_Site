@@ -12,6 +12,7 @@ import type {
   SensorCounts,
   SensorDefinition,
   SensorEvent,
+  SensorFieldDataType,
   SensorEventKind,
   SensorEventPage,
   SensorFleetAgent,
@@ -182,6 +183,25 @@ const UNIT_NAMES: readonly SensorChannelUnit[] = [
   "Days",
   "Celsius",
 ];
+
+const DATA_TYPE_NAMES: readonly SensorFieldDataType[] = [
+  "Number",
+  "Boolean",
+  "String",
+  "DateTime",
+  "Enum",
+];
+
+function asStringMap(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === "string" && entry.trim().length > 0) {
+      result[key] = entry;
+    }
+  }
+  return result;
+}
 const COMPARISON_NAMES: readonly SensorComparison[] = ["LowerIsWorse", "HigherIsWorse"];
 const TARGET_OS_NAMES: readonly SensorTargetOs[] = ["All", "Windows", "Linux"];
 
@@ -277,6 +297,20 @@ function normalizeSensorChannel(raw: unknown): SensorChannel {
     ...(pick(record, "defaultComparison") === undefined
       ? {}
       : { defaultComparison: normalizeNullableComparison(pick(record, "defaultComparison")) }),
+    ...(pick(record, "dataType") === undefined
+      ? {}
+      : { dataType: normalizeEnum(pick(record, "dataType"), DATA_TYPE_NAMES, "Number") }),
+    ...(pick(record, "store") === undefined
+      ? {}
+      : { store: pick(record, "store") === null ? true : asBoolean(pick(record, "store")) }),
+    ...(pick(record, "rollup") === undefined
+      ? {}
+      : {
+          rollup:
+            pick(record, "rollup") === null
+              ? null
+              : asBoolean(pick(record, "rollup")),
+        }),
   };
 }
 
@@ -433,6 +467,7 @@ function normalizeSensorItem(raw: unknown): SensorItem {
     key: asNullableString(pick(record, "key")),
     name: asString(pick(record, "name")),
     description: asNullableString(pick(record, "description")),
+    runbook: asNullableString(pick(record, "runbook")),
     sensorType: normalizeEnum(pick(record, "sensorType"), TYPE_NAMES, "Script"),
     target: asNullableString(pick(record, "target")),
     targetKey: asString(pick(record, "targetKey")),
@@ -445,6 +480,7 @@ function normalizeSensorItem(raw: unknown): SensorItem {
     comparison: normalizeEnum(pick(record, "comparison"), COMPARISON_NAMES, "HigherIsWorse"),
     channels: normalizeSensorChannels(pick(record, "channels")),
     currentChannels: asNumberMap(pick(record, "currentChannels")),
+    currentMeta: asStringMap(pick(record, "currentMeta")),
     primaryChannel: asNullableString(pick(record, "primaryChannel")),
     monitoredChannel: asNullableString(pick(record, "monitoredChannel")),
     primaryValue: asNumber(pick(record, "primaryValue")),
@@ -617,6 +653,7 @@ function normalizeSensorDefinition(raw: unknown): SensorDefinition {
     key: asNullableString(pick(record, "key")),
     name: asString(pick(record, "name")),
     description: asNullableString(pick(record, "description")),
+    runbook: asNullableString(pick(record, "runbook")),
     sensorType: normalizeEnum(pick(record, "sensorType"), TYPE_NAMES, "Script"),
     scopeType: normalizeScope(pick(record, "scopeType"), AppApprovalScopeType.Agent),
     clientId: asNullableString(pick(record, "clientId")),
@@ -958,6 +995,7 @@ export type {
   SensorCounts,
   SensorDefinition,
   SensorEvent,
+  SensorFieldDataType,
   SensorEventKind,
   SensorEventPage,
   SensorItem,

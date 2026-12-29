@@ -344,6 +344,12 @@ export default function AgentDetail() {
     'sensors.*',
     'admin.*',
   ]);
+  const canUseInlineSensorScripts = hasAnyPermission([
+    'Sensors.Delete',
+    'sensors.delete',
+    'sensors.*',
+    'admin.*',
+  ]);
   const deleteAgent = useDeleteAgent();
   const approveZeroTouch = useApproveZeroTouch();
   const restartAgent = useRestartAgent();
@@ -2675,6 +2681,7 @@ export default function AgentDetail() {
                   canExecute={canRunSensors}
                   canCreate={canCreateSensors}
                   canManage={canManageSensors}
+                  canUseInlineScript={canUseInlineSensorScripts}
                   payload={agentSensors.data}
                   isLoading={agentSensors.isLoading}
                   isError={Boolean(agentSensors.isError)}

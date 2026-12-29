@@ -43,10 +43,22 @@ interface ModalProps {
   onClose: () => void;
   title: string;
   children: ReactNode;
+  footer?: ReactNode;
   maxWidth?: string;
+  heightClassName?: string;
+  bodyClassName?: string;
 }
 
-export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }: ModalProps) {
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+  footer,
+  maxWidth = 'max-w-lg',
+  heightClassName,
+  bodyClassName,
+}: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
@@ -130,7 +142,7 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`animate-modal-in flex max-h-[calc(100dvh-2rem)] w-full ${maxWidth} flex-col rounded-xl border border-border bg-surface shadow-2xl outline-none`}
+        className={`animate-modal-in flex max-h-[calc(100dvh-2rem)] w-full ${maxWidth} ${heightClassName ?? ''} flex-col rounded-xl border border-border bg-surface shadow-2xl outline-none`}
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6 sm:py-4">
@@ -144,7 +156,13 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
           </button>
         </div>
         {/* Body — rola quando o conteúdo excede a viewport (modais longos). */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4">{children}</div>
+        <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4 ${bodyClassName ?? ''}`}>{children}</div>
+        {/* Footer fixo opcional — mantém ações primárias sempre visíveis. */}
+        {footer ? (
+          <div className="shrink-0 border-t border-border bg-surface px-4 py-3 sm:px-6">
+            {footer}
+          </div>
+        ) : null}
       </div>
     </div>
   );

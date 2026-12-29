@@ -49,7 +49,7 @@ beforeEach(() => {
 describe("editor de sensor de script", () => {
   it("mostra o seletor de script do catálogo", () => {
     renderPage();
-    expect(screen.getByText("Backup diário")).toBeTruthy();
+    expect(screen.getByText(/Backup diário/)).toBeTruthy();
     expect(screen.getByText(/Protocolo MDZ no stdout/)).toBeTruthy();
   });
 

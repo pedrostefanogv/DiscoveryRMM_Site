@@ -30,6 +30,11 @@ import {
   parseExtractorsJson,
   validateScriptSensor,
 } from "@/utils/sensorScriptValidation";
+import {
+  clearSensorScriptDraft,
+  loadSensorScriptDraft,
+  saveSensorScriptDraft,
+} from "@/components/agents/sensor-form/sensorScriptDraft";
 /** Chaves de canal separadas por vírgula/linha, na ordem digitada. */
 function parseChannelKeys(raw: string): string[] {
   const seen = new Set<string>();
@@ -48,22 +53,24 @@ export default function ScriptSensorEditorPage() {
   const [searchParams] = useSearchParams();
   const scripts = useAutomationScripts({ limit: 100, activeOnly: true });
 
-  /** Valores vindos do modal (targetOs + scriptId/linuxScriptId + JSONs já digitados). */
+  const existingDraft = useMemo(() => loadSensorScriptDraft(), []);
+  /** Valores vindos do modal (draft em sessionStorage > query params). */
   const [targetOs, setTargetOs] = useState<SensorTargetOs>(() => {
+    if (existingDraft?.targetOs) return existingDraft.targetOs;
     const raw = searchParams.get("targetOs");
     return raw === "Windows" || raw === "Linux" || raw === "All" ? raw : "All";
   });
-  const [scriptId, setScriptId] = useState(() => searchParams.get("scriptId") ?? "");
-  const [linuxScriptId, setLinuxScriptId] = useState(() => searchParams.get("linuxScriptId") ?? "");
-  const [extractorsJson, setExtractorsJson] = useState(() => searchParams.get("extractorsJson") ?? "");
-  const [exitCodeMapJson, setExitCodeMapJson] = useState(() => searchParams.get("exitCodeMapJson") ?? "");
-  const [channelKeys, setChannelKeys] = useState(() => searchParams.get("channels") ?? "");
-  const windowsScriptMode = searchParams.get("windowsScriptMode");
-  const windowsInlineShell = searchParams.get("windowsInlineShell");
-  const windowsInlineContent = searchParams.get("windowsInlineContent");
-  const linuxScriptMode = searchParams.get("linuxScriptMode");
-  const linuxInlineShell = searchParams.get("linuxInlineShell");
-  const linuxInlineContent = searchParams.get("linuxInlineContent");
+  const [scriptId, setScriptId] = useState(() => existingDraft?.scriptId ?? searchParams.get("scriptId") ?? "");
+  const [linuxScriptId, setLinuxScriptId] = useState(() => existingDraft?.linuxScriptId ?? searchParams.get("linuxScriptId") ?? "");
+  const [extractorsJson, setExtractorsJson] = useState(() => existingDraft?.extractorsJson ?? searchParams.get("extractorsJson") ?? "");
+  const [exitCodeMapJson, setExitCodeMapJson] = useState(() => existingDraft?.exitCodeMapJson ?? searchParams.get("exitCodeMapJson") ?? "");
+  const [channelKeys, setChannelKeys] = useState(() => existingDraft?.channelsCsv ?? searchParams.get("channels") ?? "");
+  const windowsScriptMode = existingDraft?.windowsScriptMode ?? searchParams.get("windowsScriptMode");
+  const windowsInlineShell = existingDraft?.windowsInlineShell ?? searchParams.get("windowsInlineShell");
+  const windowsInlineContent = existingDraft?.windowsInlineContent ?? searchParams.get("windowsInlineContent");
+  const linuxScriptMode = existingDraft?.linuxScriptMode ?? searchParams.get("linuxScriptMode");
+  const linuxInlineShell = existingDraft?.linuxInlineShell ?? searchParams.get("linuxInlineShell");
+  const linuxInlineContent = existingDraft?.linuxInlineContent ?? searchParams.get("linuxInlineContent");
   const [copied, setCopied] = useState<string | null>(null);
 
   const declared = useMemo(() => parseChannelKeys(channelKeys), [channelKeys]);
@@ -96,27 +103,35 @@ export default function ScriptSensorEditorPage() {
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  /** Volta ao formulário do agente levando os JSONs já validados. */
+  /** Volta ao formulário do agente levando os valores via sessionStorage (sem truncar scripts inline). */
   function voltarAoFormulario() {
-    const params = new URLSearchParams();
-    params.set("targetOs", targetOs);
-    if (scriptId) params.set("scriptId", scriptId);
-    if (linuxScriptId) params.set("linuxScriptId", linuxScriptId);
-    if (windowsScriptMode === "inline") {
-      params.set("windowsScriptMode", "inline");
-      if (windowsInlineShell) params.set("windowsInlineShell", windowsInlineShell);
-      if (windowsInlineContent) params.set("windowsInlineContent", windowsInlineContent);
-    }
-    if (linuxScriptMode === "inline") {
-      params.set("linuxScriptMode", "inline");
-      if (linuxInlineShell) params.set("linuxInlineShell", linuxInlineShell);
-      if (linuxInlineContent) params.set("linuxInlineContent", linuxInlineContent);
-    }
-    params.set("extractorsJson", extractorsJson);
-    params.set("exitCodeMapJson", exitCodeMapJson);
-    if (channelKeys) params.set("channels", channelKeys);
-    navigate(`/sensors?${params.toString()}`);
+    saveSensorScriptDraft({
+      returnPath: existingDraft?.returnPath || "/sensors/manage",
+      targetOs,
+      scriptId,
+      linuxScriptId,
+      windowsScriptMode: windowsScriptMode === "inline" ? "inline" : "catalog",
+      windowsInlineShell: windowsInlineShell ?? "powershell",
+      windowsInlineContent: windowsInlineContent ?? "",
+      linuxScriptMode: linuxScriptMode === "inline" ? "inline" : "catalog",
+      linuxInlineShell: linuxInlineShell ?? "bash",
+      linuxInlineContent: linuxInlineContent ?? "",
+      extractorsJson,
+      exitCodeMapJson,
+      channelsCsv: channelKeys,
+      applied: true,
+    });
+    const back = existingDraft?.returnPath || "/sensors/manage";
+    const sep = back.includes("?") ? "&" : "?";
+    navigate(`${back}${back.includes("new=1") ? "" : `${sep}new=1`}`);
   }
+  useEffect(() => {
+    return () => {
+      // Mantém o draft só se applied=true (voltarAoFormulario); senão limpa após sair.
+      const current = loadSensorScriptDraft();
+      if (current && !current.applied) clearSensorScriptDraft();
+    };
+  }, []);
   const windowsScriptOptions = useMemo(() => {
     const items = (scripts.data?.items ?? []).filter((item) =>
       isScriptCompatibleWithOs(item.scriptType, "Windows"),

@@ -140,8 +140,26 @@ describe("editor de canais do sensor Script", () => {
     ];
 
     expect(sensorChannelsFromRows(rows)).toEqual([
-      { key: "uso_cpu", label: "Uso de CPU", unit: "Percent", display: "chart", isPrimary: true },
-      { key: "fila", label: "fila", unit: "Count", display: "chart", isPrimary: false },
+      {
+        key: "uso_cpu",
+        label: "Uso de CPU",
+        unit: "Percent",
+        display: "chart",
+        isPrimary: true,
+        dataType: "Number",
+        store: true,
+        rollup: false,
+      },
+      {
+        key: "fila",
+        label: "fila",
+        unit: "Count",
+        display: "chart",
+        isPrimary: false,
+        dataType: "Number",
+        store: true,
+        rollup: false,
+      },
     ]);
   });
 
@@ -162,12 +180,28 @@ describe("editor de canais do sensor Script", () => {
   it("faz round-trip das linhas de uma definição existente", () => {
     const rows = sensorChannelRowsFromChannels(CHANNELS);
     expect(rows).toEqual([
-      { key: "uso_cpu", label: "Uso de CPU", unit: "Percent", isPrimary: true },
-      { key: "fila", label: "", unit: "Count", isPrimary: false },
+      {
+        key: "uso_cpu",
+        label: "Uso de CPU",
+        unit: "Percent",
+        dataType: "Number",
+        store: true,
+        rollup: true,
+        isPrimary: true,
+      },
+      {
+        key: "fila",
+        label: "",
+        unit: "Count",
+        dataType: "Number",
+        store: true,
+        rollup: false,
+        isPrimary: false,
+      },
     ]);
     expect(sensorChannelsFromRows(rows)).toEqual([
-      CHANNELS[0],
-      { ...CHANNELS[1], label: "fila" },
+      { ...CHANNELS[0], dataType: "Number", store: true, rollup: true },
+      { ...CHANNELS[1], label: "fila", dataType: "Number", store: true, rollup: false },
     ]);
   });
 

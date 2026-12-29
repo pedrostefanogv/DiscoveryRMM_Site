@@ -428,7 +428,7 @@ describe("abas WAI-ARIA e validação guiada no SensorFormModal", () => {
     expect(scriptTab).toBeTruthy();
 
     fireEvent.click(scriptTab);
-    expect(screen.getByLabelText("Script do catálogo")).toBeTruthy();
+    expect(screen.getByLabelText("Script Windows do catálogo")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: /Geral/ }));
     fireEvent.change(selectTipo(), { target: { value: "DiskSpace" } });
@@ -514,21 +514,21 @@ describe("select Métrica monitorada (catálogo do servidor)", () => {
     expect((screen.getByLabelText("Direção") as HTMLSelectElement).value).toBe("HigherIsWorse");
   });
 
-  it("em Script some o select e o editor de canais/primário continua na aba Script", () => {
+  it("em Script some o select e o editor de canais/primário fica na aba Campos", () => {
     renderModal();
     fireEvent.change(selectTipo(), { target: { value: "Script" } });
 
     expect(screen.queryByLabelText("Métrica monitorada")).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: /Script/ }));
-    expect(screen.getByText("Canais de métrica")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Adicionar canal/ }));
-    expect(screen.getByRole("checkbox", { name: "Canal 1 é o primário" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /Campos/ }));
+    expect(screen.getByText("Esquema de Campos Coletados")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Adicionar campo/ }));
+    expect(screen.getByRole("radio", { name: "Canal 1 é o primário" })).toBeTruthy();
   });
 
   it("Script mantém o select editável de Unidade dos limiares", () => {
     renderModal();
     fireEvent.change(selectTipo(), { target: { value: "Script" } });
-    fireEvent.click(screen.getByRole("tab", { name: /Limiares & Coleta/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Limiares/ }));
     const unit = screen.getByRole("combobox", { name: "Unidade dos limiares" });
     expect(unit).toBeTruthy();
   });

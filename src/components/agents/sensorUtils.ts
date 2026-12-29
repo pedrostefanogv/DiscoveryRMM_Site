@@ -7,6 +7,7 @@ import type {
   SensorChannelUnit,
   SensorComparison,
   SensorEventKind,
+  SensorFieldDataType,
   SensorItem,
   SensorSeries,
   SensorSeriesChannel,
@@ -948,26 +949,61 @@ export function sensorPrimaryChannelKey(
  * SensorChannel[] só no submit: assim o operador adiciona/remove canais sem
  * lidar com JSON, e o contrato da API continua o mesmo.
  */
+export const SENSOR_DATA_TYPE_LABELS: Record<SensorFieldDataType, string> = {
+  Number: "Número",
+  Boolean: "Booleano",
+  String: "Texto",
+  DateTime: "Data/Hora",
+  Enum: "Enum",
+};
+
+export const SENSOR_DATA_TYPE_OPTIONS: { value: SensorFieldDataType; label: string }[] = (
+  Object.keys(SENSOR_DATA_TYPE_LABELS) as SensorFieldDataType[]
+).map((value) => ({ value, label: SENSOR_DATA_TYPE_LABELS[value] }));
+
 export interface SensorChannelRow {
   key: string;
   label: string;
   unit: SensorChannelUnit;
+  dataType?: SensorFieldDataType;
+  store?: boolean;
+  rollup?: boolean;
   isPrimary: boolean;
 }
 
-/** Linha em branco para o botão "Adicionar canal". */
-export function emptySensorChannelRow(unit: SensorChannelUnit = "Count"): SensorChannelRow {
-  return { key: "", label: "", unit, isPrimary: false };
+/** Linha em branco para o botão "Adicionar campo". */
+export function emptySensorChannelRow(
+  unit: SensorChannelUnit = "Count",
+  dataType: SensorFieldDataType = "Number",
+): SensorChannelRow {
+  return {
+    key: "",
+    label: "",
+    unit,
+    dataType,
+    store: true,
+    rollup: false,
+    isPrimary: false,
+  };
 }
 
 /** Converte os canais de uma definição para as linhas do editor. */
 export function sensorChannelRowsFromChannels(channels: SensorChannel[]): SensorChannelRow[] {
-  return channels.map((channel) => ({
-    key: channel.key,
-    label: channel.label,
-    unit: channel.unit,
-    isPrimary: channel.isPrimary,
-  }));
+  return channels.map((channel) => {
+    const dataType: SensorFieldDataType = channel.dataType ?? "Number";
+    const isNumericOrBool = dataType === "Number" || dataType === "Boolean";
+    return {
+      key: channel.key,
+      label: channel.label,
+      unit: channel.unit,
+      dataType,
+      store: channel.store !== false,
+      rollup:
+        isNumericOrBool &&
+        (channel.rollup === true || (channel.rollup == null && channel.isPrimary)),
+      isPrimary: channel.isPrimary,
+    };
+  });
 }
 
 /**
@@ -976,7 +1012,7 @@ export function sensorChannelRowsFromChannels(channels: SensorChannel[]): Sensor
  * Regras de normalização (o servidor valida de novo, isto é só UX):
  * - chave vazia ou repetida é descartada;
  * - rótulo vazio cai para a chave;
- * - no máximo UM canal primário (o primeiro marcado ganha).
+ * - no máximo UM canal primário (o primeiro marcado ganha, apenas Number/Boolean).
  */
 export function sensorChannelsFromRows(rows: SensorChannelRow[]): SensorChannel[] {
   const channels: SensorChannel[] = [];
@@ -986,7 +1022,9 @@ export function sensorChannelsFromRows(rows: SensorChannelRow[]): SensorChannel[
     const key = row.key.trim();
     if (!key || usedKeys.has(key)) continue;
     usedKeys.add(key);
-    const isPrimary = row.isPrimary && !primaryTaken;
+    const dataType = row.dataType ?? "Number";
+    const isNumericOrBool = dataType === "Number" || dataType === "Boolean";
+    const isPrimary = isNumericOrBool && row.isPrimary && !primaryTaken;
     if (isPrimary) primaryTaken = true;
     channels.push({
       key,
@@ -994,6 +1032,9 @@ export function sensorChannelsFromRows(rows: SensorChannelRow[]): SensorChannel[
       unit: row.unit,
       display: "chart",
       isPrimary,
+      dataType,
+      store: row.store !== false,
+      rollup: isNumericOrBool ? row.rollup === true : false,
     });
   }
   return channels;
@@ -1136,6 +1177,15 @@ export interface SensorOptions {
   linuxInlineShell?: string;
   inlineContent?: string;
   inlineShell?: string;
+  /** Overrides opcionais por SO (target, args e envVars). */
+  windowsTarget?: string;
+  linuxTarget?: string;
+  windowsArguments?: string[];
+  linuxArguments?: string[];
+  windowsEnvVars?: string[];
+  linuxEnvVars?: string[];
+  /** Política de captura de stdout/stderr: onFailure (default) | always | none. */
+  captureOutput?: "onFailure" | "always" | "none";
 }
 
 /** Normaliza o tipo de script (enum numérico, string numérica ou nome) para AutomationScriptType. */
@@ -1284,6 +1334,28 @@ export function sensorOptionsFromJson(raw: string | null | undefined): SensorOpt
       typeof parsed.inlineContent === "string" ? parsed.inlineContent : "",
     inlineShell:
       typeof parsed.inlineShell === "string" ? parsed.inlineShell : "",
+    windowsTarget:
+      typeof parsed.windowsTarget === "string" ? parsed.windowsTarget : "",
+    linuxTarget:
+      typeof parsed.linuxTarget === "string" ? parsed.linuxTarget : "",
+    windowsArguments: Array.isArray(parsed.windowsArguments)
+      ? parsed.windowsArguments.filter((v): v is string => typeof v === "string")
+      : [],
+    linuxArguments: Array.isArray(parsed.linuxArguments)
+      ? parsed.linuxArguments.filter((v): v is string => typeof v === "string")
+      : [],
+    windowsEnvVars: Array.isArray(parsed.windowsEnvVars)
+      ? parsed.windowsEnvVars.filter((v): v is string => typeof v === "string")
+      : [],
+    linuxEnvVars: Array.isArray(parsed.linuxEnvVars)
+      ? parsed.linuxEnvVars.filter((v): v is string => typeof v === "string")
+      : [],
+    captureOutput:
+      parsed.captureOutput === "none" ||
+      parsed.captureOutput === "always" ||
+      parsed.captureOutput === "onFailure"
+        ? parsed.captureOutput
+        : "onFailure",
   };
 }
 
@@ -1329,13 +1401,32 @@ export function mergeSensorOptionsJson(
     "linuxInlineShell",
     "inlineContent",
     "inlineShell",
+    "windowsTarget",
+    "linuxTarget",
   ] as const) {
     const val = options[key];
     if (val !== undefined) {
-      const trimmed = key.endsWith("Shell") ? val.trim() : val;
+      const trimmed = key.endsWith("Shell") || key.endsWith("Target") ? val.trim() : val;
       if (trimmed.trim()) merged[key] = trimmed;
       else delete merged[key];
     }
+  }
+  for (const key of [
+    "windowsArguments",
+    "linuxArguments",
+    "windowsEnvVars",
+    "linuxEnvVars",
+  ] as const) {
+    const list = options[key];
+    if (list !== undefined) {
+      const clean = list.map((item) => item.trim()).filter(Boolean);
+      if (clean.length > 0) merged[key] = clean;
+      else delete merged[key];
+    }
+  }
+  if (options.captureOutput !== undefined) {
+    if (options.captureOutput === "onFailure") delete merged.captureOutput;
+    else merged.captureOutput = options.captureOutput;
   }
   return Object.keys(merged).length === 0 ? null : JSON.stringify(merged);
 }

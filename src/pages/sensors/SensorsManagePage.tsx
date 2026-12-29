@@ -26,6 +26,7 @@ import {
 } from "@/components/agents/sensorUtils";
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
+import { useAuthorization } from "@/auth/authorization";
 import {
   useCreateSensor,
   useDeleteSensor,
@@ -107,6 +108,7 @@ function sensorItemFromDefinition(definition: SensorDefinition): SensorItem {
     key: definition.key,
     name: definition.name,
     description: definition.description,
+    runbook: definition.runbook,
     sensorType: definition.sensorType,
     target: definition.target,
     targetKey: "",
@@ -172,6 +174,13 @@ function sensorItemFromDefinition(definition: SensorDefinition): SensorItem {
 export default function SensorsManagePage({ embedded = false }: { embedded?: boolean } = {}) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { hasAnyPermission } = useAuthorization();
+  const canUseInlineScript = hasAnyPermission([
+    "Sensors.Delete",
+    "sensors.delete",
+    "sensors.*",
+    "admin.*",
+  ]);
 
   const selectedClientId = searchParams.get("clientId") ?? "";
   const selectedSiteId = searchParams.get("siteId") ?? "";
@@ -640,6 +649,7 @@ export default function SensorsManagePage({ embedded = false }: { embedded?: boo
         agentId={editing?.agentId ?? ""}
         clientId={editing?.clientId ?? null}
         siteId={editing?.siteId ?? null}
+        canUseInlineScript={canUseInlineScript}
         sensor={editing ? sensorItemFromDefinition(editing) : null}
         isSaving={updateSensor.isPending}
         onSave={handleSave}
@@ -660,6 +670,7 @@ export default function SensorsManagePage({ embedded = false }: { embedded?: boo
         agentId=""
         clientId={selectedClientId || null}
         siteId={selectedSiteId || null}
+        canUseInlineScript={canUseInlineScript}
         sensor={null}
         isSaving={createSensor.isPending}
         onSave={handleSave}
