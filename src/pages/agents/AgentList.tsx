@@ -13,12 +13,14 @@ import {
 import toast from 'react-hot-toast';
 import { useClients } from '@/hooks/useClients';
 import { useAllSites } from '@/hooks/useSites';
-import { getDeleteAgentErrorMessage, getPurgeAgentErrorMessage, useApproveZeroTouch, useDeleteAgent, useDeletedAgents, usePowerAction, usePurgeAgent, useRecoverAgent, useRequestDecommission, useRestartAgent, useRestoreAgent, useSetAgentMachineType, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
+import { getDeleteAgentErrorMessage, getPurgeAgentErrorMessage, useApproveZeroTouch, useDeleteAgent, useDeletedAgents, usePowerAction, usePurgeAgent, useRecoverAgent, useRequestDecommission, useRestartAgent, useRestoreAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import { ApiError, agentUpdatesApi, agentsApi } from '@/api';
 import { Icon, Badge, ErrorDisplay, Input, Select, StatCard, Modal, MobileFilterDrawer, PageHeader, SkeletonCard, EmptyState, Button, ConfirmDialog, Pagination } from '@/components/ui';
 import { useIsBelowSm } from '@/hooks/useMediaQuery';
 import { TransferAgentModal } from '@/components/agents/TransferAgentModal';
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
+import { MachineTypeModal } from '@/components/agents/MachineTypeModal';
+import { REMOTE_ACCESS_MENU_ICON, getRemoteAccessModes, remoteAccessModeIcon } from '@/components/agents/remoteAccessActions';
 import { AgentCard, formatDateBrazil, resolveEffectiveMachineType } from '@/components/agents/AgentCard';
 import { AgentListView } from '@/components/agents/AgentListView';
 import PowerActionModal from '@/components/agents/PowerActionModal';
@@ -170,7 +172,6 @@ export default function AgentList() {
   const { natsConnected } = useRealtimeStatus();
   const clients = useClients();
   const deleteAgent = useDeleteAgent();
-  const setAgentMachineType = useSetAgentMachineType();
   const restoreAgent = useRestoreAgent();
   const purgeAgent = usePurgeAgent();
   const requestDecommission = useRequestDecommission();
@@ -290,8 +291,6 @@ export default function AgentList() {
   const contextAgentSupportsScreen = contextMenu
     ? agentSupportsRemoteScreen(contextMenu.agent)
     : true;
-  const contextAgentIsHeadlessLinux =
-    contextAgentIsLinux && !contextMenu?.agent.hasGraphicalSession && !contextMenu?.agent.loggedUser?.trim();
   const offlineHint = 'Máquina offline — sessão ao vivo indisponível';
   const offlineQueueHint = 'Máquina offline — o comando entra na fila e é entregue quando o agente reconectar';
   // Hard delete (exclusão definitiva) — exige digitar o nome do agente.
@@ -304,7 +303,7 @@ export default function AgentList() {
   const [updatingAgentId, setUpdatingAgentId] = useState<string | null>(null);
   const [transferAgent, setTransferAgent] = useState<AgentWithClient | null>(null);
   const [maintenanceModal, setMaintenanceModal] = useState<{ agent: AgentWithClient; mode: 'enable' | 'disable' } | null>(null);
-  const [machineTypeModal, setMachineTypeModal] = useState<{ agent: AgentWithClient; value: string } | null>(null);
+  const [machineTypeModalAgent, setMachineTypeModalAgent] = useState<AgentWithClient | null>(null);
   const [powerActionAgent, setPowerActionAgent] = useState<{ agent: AgentWithClient; action: "restart" | "shutdown" } | null>(null);
   const [updatePowerAction, setUpdatePowerAction] = useState<{ agent: AgentWithClient; action: "restart" | "shutdown" } | null>(null);
   // Verbo de energia genérico pendente de confirmação (BIOS/UEFI, Opções
@@ -330,6 +329,9 @@ export default function AgentList() {
   const advancedSubmenuRef = useRef<HTMLDivElement | null>(null);
   const [advancedSubmenuOpen, setAdvancedSubmenuOpen] = useState(false);
   const [advancedSubmenuAnchor, setAdvancedSubmenuAnchor] = useState<{ top: number; left: number; right: number } | null>(null);
+  const remoteSubmenuRef = useRef<HTMLDivElement | null>(null);
+  const [remoteSubmenuOpen, setRemoteSubmenuOpen] = useState(false);
+  const [remoteSubmenuAnchor, setRemoteSubmenuAnchor] = useState<{ top: number; left: number; right: number } | null>(null);
   const lastKnownIpByAgentRef = useRef<Map<string, string>>(new Map());
 
   // Lixeira: busca somente quando a visão de excluídos está aberta.
@@ -383,6 +385,8 @@ export default function AgentList() {
     setPatchesSubmenuAnchor(null);
     setAdvancedSubmenuOpen(false);
     setAdvancedSubmenuAnchor(null);
+    setRemoteSubmenuOpen(false);
+    setRemoteSubmenuAnchor(null);
   }, [contextMenu]);
 
   // Mantém o menu de contexto inteiro dentro da viewport (bordas direita/inferior).
@@ -452,6 +456,35 @@ export default function AgentList() {
     setAdvancedSubmenuOpen(true);
   };
 
+  useLayoutEffect(() => {
+    const el = remoteSubmenuRef.current;
+    if (!remoteSubmenuOpen || !remoteSubmenuAnchor || !el) return;
+
+    const margin = 8;
+    const rect = el.getBoundingClientRect();
+    let left = remoteSubmenuAnchor.right;
+    if (left + rect.width > window.innerWidth - margin) {
+      left = remoteSubmenuAnchor.left - rect.width;
+    }
+    left = Math.max(margin, Math.min(left, window.innerWidth - rect.width - margin));
+    const top = Math.max(margin, Math.min(remoteSubmenuAnchor.top, window.innerHeight - rect.height - margin));
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+  }, [remoteSubmenuOpen, remoteSubmenuAnchor]);
+
+  const openRemoteSubmenu = (anchor: HTMLElement) => {
+    const rect = anchor.getBoundingClientRect();
+    setRemoteSubmenuAnchor({ top: rect.top, left: rect.left, right: rect.right });
+    setRemoteSubmenuOpen(true);
+  };
+
+  const openRemoteTab = (agent: AgentWithClient, tab: string) => {
+    setContextMenu(null);
+    void openRemoteSessionPopup({ agentId: agent.id, tab }).catch((error) => {
+      toast.error(error instanceof Error ? error.message : 'Falha ao abrir o acesso remoto.');
+    });
+  };
+
   // Despacha o item do submenu "Avançado" pelo `kind` do catálogo
   // (advancedActions.tsx). Os reinícios especiais reutilizam o fluxo dos verbos
   // de energia (`handlePowerVerb`), que é quem abre o diálogo de confirmação.
@@ -486,23 +519,6 @@ export default function AgentList() {
     const rect = anchor.getBoundingClientRect();
     setPatchesSubmenuAnchor({ top: rect.top, left: rect.left, right: rect.right });
     setPatchesSubmenuOpen(true);
-  };
-
-  const openRemoteControl = async (agent: AgentWithClient) => {
-    setContextMenu(null);
-    const supportsScreen = agentSupportsRemoteScreen(agent);
-
-    try {
-      // Redireciona para o novo acesso remoto nativo (transporte primário: NATS)
-      await openRemoteSessionPopup(
-        supportsScreen
-          ? { agentId: agent.id, kind: 'screen', transport: 'nats' }
-          : { agentId: agent.id, kind: 'terminal', transport: 'nats', tab: 'terminal' },
-      );
-      return;
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Falha ao abrir o acesso remoto.');
-    }
   };
 
   // Chat de suporte com a MÁQUINA (conversa avulsa, sem chamado) numa janela
@@ -2017,19 +2033,62 @@ export default function AgentList() {
                 <span className="mt-0.5 block">Sessões ao vivo indisponíveis; comandos entram na fila.</span>
               </div>
             )}
-            <button
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-              onClick={() => {
-                void openRemoteControl(contextMenu.agent);
-              }}
-              disabled={!contextAgentOnline}
-              title={contextAgentOnline ? undefined : offlineHint}
+            <div
+              className="relative flex w-full"
+              onMouseEnter={event => openRemoteSubmenu(event.currentTarget)}
+              onMouseLeave={() => setRemoteSubmenuOpen(false)}
             >
-              <Icon name={contextAgentSupportsScreen ? 'desktop_windows' : 'terminal'} className="h-4 w-4" />
-              {contextAgentSupportsScreen ? 'Acesso remoto' : 'Acesso remoto (Terminal)'}
-              {!contextAgentOnline && <MenuTag label="offline" />}
-            </button>
-            {!contextAgentIsHeadlessLinux && (
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={remoteSubmenuOpen}
+                onClick={event => {
+                  if (!contextAgentOnline) return;
+                  openRemoteSubmenu(event.currentTarget);
+                }}
+                onFocus={event => {
+                  if (!contextAgentOnline) return;
+                  openRemoteSubmenu(event.currentTarget);
+                }}
+                disabled={!contextAgentOnline}
+                title={contextAgentOnline ? undefined : offlineHint}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Icon name={REMOTE_ACCESS_MENU_ICON} className="h-4 w-4" />
+                Acesso remoto
+                {!contextAgentOnline && <MenuTag label="offline" />}
+                <Icon name="chevron_right" className="ml-auto h-4 w-4" />
+              </button>
+              {remoteSubmenuOpen && remoteSubmenuAnchor && (
+                <div
+                  ref={remoteSubmenuRef}
+                  role="menu"
+                  aria-label="Opções de acesso remoto"
+                  className="fixed z-[60] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[190px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
+                  style={{ left: remoteSubmenuAnchor.right, top: remoteSubmenuAnchor.top }}
+                >
+                  {getRemoteAccessModes({
+                    isLinux: contextAgentIsLinux,
+                    supportsScreen: contextAgentSupportsScreen,
+                  }).map(mode => (
+                    <Fragment key={mode.tab}>
+                      {mode.separatorBefore && <div className="my-1 border-t border-border" />}
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+                        disabled={!contextAgentOnline}
+                        title={contextAgentOnline ? undefined : offlineHint}
+                        onClick={() => openRemoteTab(contextMenu.agent, mode.tab)}
+                      >
+                        {remoteAccessModeIcon(mode)}
+                        {mode.label}
+                      </button>
+                    </Fragment>
+                  ))}
+                </div>
+              )}
+            </div>
+            {!contextAgentIsLinux && (
               <button
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
                 onClick={() => openSupportChat(contextMenu.agent)}
@@ -2041,22 +2100,7 @@ export default function AgentList() {
                 {!contextAgentOnline && <MenuTag label="offline" />}
               </button>
             )}
-            <button
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-              onClick={() => {
-                void handleTriggerAgentUpdate(contextMenu.agent);
-              }}
-              disabled={updatingAgentId === contextMenu.agent.id}
-              title={contextAgentOnline ? undefined : offlineQueueHint}
-            >
-              <Icon name="refresh" className="h-4 w-4" />
-              {updatingAgentId === contextMenu.agent.id ? 'Disparando update...' : 'Atualizar agente'}
-              {!contextAgentOnline && <MenuTag label="na fila" />}
-            </button>
-            {/* "Recoletar inventário", "Ver debug" e "Recovery" saíram do topo:
-                agora vivem no submenu "Avançado" logo abaixo, junto dos dois
-                reinícios especiais. */}
-            {!contextAgentIsHeadlessLinux && (
+            {!contextAgentIsLinux && (
               <button
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
                 onClick={() => openNotificationModal(contextMenu.agent)}
@@ -2071,6 +2115,32 @@ export default function AgentList() {
                 {canExecuteAgent && !contextAgentOnline && <MenuTag label="na fila" />}
               </button>
             )}
+            <button
+              className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+              onClick={() => {
+                void handleTriggerAgentUpdate(contextMenu.agent);
+              }}
+              disabled={updatingAgentId === contextMenu.agent.id || !canExecuteAgent}
+              title={!canExecuteAgent
+                ? 'Sem permissão para executar ações no agente'
+                : contextAgentOnline ? undefined : offlineQueueHint}
+            >
+              <Icon name="refresh" className="h-4 w-4" />
+              {updatingAgentId === contextMenu.agent.id ? 'Atualizando...' : 'Atualizar agente'}
+              {!canExecuteAgent && <Badge>sem permissão</Badge>}
+              {canExecuteAgent && !contextAgentOnline && <MenuTag label="na fila" />}
+            </button>
+            <button
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
+              onClick={() => {
+                const targetId = contextMenu.agent.id;
+                setContextMenu(null);
+                navigate(`/automation/operations?agentId=${targetId}`);
+              }}
+            >
+              <Icon name="web_asset" className="h-4 w-4" />
+              Automação
+            </button>
             {/* Windows Update do agente. Diferente de "Atualizar agente" (auto-update
                 do BINÁRIO), aqui é Windows Update. Aparece SEMPRE em agentes Windows — online e
                 offline: as três primeiras ações viram comando persistido e são
@@ -2207,7 +2277,7 @@ export default function AgentList() {
                         do submenu de energia: agora vivem no submenu "Avançado"
                         (advancedActions.tsx). "Bloquear sessão" — o único verbo
                         restante — continua aqui. */}
-                    {!contextAgentIsHeadlessLinux && POWER_ACTION_VERBS.map(verb => (
+                    {!contextAgentIsLinux && POWER_ACTION_VERBS.map(verb => (
                       <Fragment key={verb.kind}>
                         {verb.separatorBefore && <div className="my-1 border-t border-border" />}
                         <button
@@ -2289,7 +2359,7 @@ export default function AgentList() {
                   className="fixed z-[60] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
                   style={{ left: advancedSubmenuAnchor.right, top: advancedSubmenuAnchor.top }}
                 >
-                  {ADVANCED_ACTIONS.filter(action => !(contextAgentIsLinux && action.kind === 'restart-advanced')).map(action => {
+                  {ADVANCED_ACTIONS.filter(action => !(contextAgentIsLinux && (action.kind === 'restart-advanced' || action.kind === 'restart-firmware'))).map(action => {
                     const isInventory = action.kind === 'inventory';
                     const isDebug = action.kind === 'debug';
                     const isRecovery = action.kind === 'recovery';
@@ -2308,7 +2378,7 @@ export default function AgentList() {
                       : isDebug
                         ? (remoteDebugAgentId === contextMenu.agent.id ? 'Abrindo debug...' : action.label)
                         : isRecovery
-                          ? (recoveringAgentId === contextMenu.agent.id ? 'Solicitando...' : action.label)
+                          ? (recoveringAgentId === contextMenu.agent.id ? 'Recuperando...' : action.label)
                           : action.label;
                     const title = isDebug
                       ? (contextAgentOnline ? action.hint : offlineHint)
@@ -2334,6 +2404,20 @@ export default function AgentList() {
                           {isRecovery && canExecuteAgent && !contextAgentOnline && <MenuTag label="na fila" />}
                           {isDebug && !contextAgentOnline && <MenuTag label="offline" />}
                         </button>
+                        {isDebug && canManageAgent && (
+                          <button
+                            type="button"
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
+                            onClick={() => {
+                              const target = contextMenu.agent;
+                              setContextMenu(null);
+                              setMachineTypeModalAgent(target);
+                            }}
+                          >
+                            <Icon name="devices" className="h-4 w-4" />
+                            Tipo de máquina
+                          </button>
+                        )}
                       </Fragment>
                     );
                   })}
@@ -2355,22 +2439,6 @@ export default function AgentList() {
             {canManageAgent && (
               <button
                 className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
-                onClick={() => {
-                  const target = contextMenu.agent;
-                  setContextMenu(null);
-                  setMachineTypeModal({
-                    agent: target,
-                    value: target.machineTypeOverride ?? '',
-                  });
-                }}
-              >
-                <Icon name="devices" className="h-4 w-4" />
-                Tipo de máquina
-              </button>
-            )}
-            {canManageAgent && (
-              <button
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
                 onClick={() => {
                   const target = contextMenu.agent;
                   setContextMenu(null);
@@ -2626,55 +2694,10 @@ export default function AgentList() {
         onClose={() => setMaintenanceModal(null)}
       />
 
-      <Modal
-        open={machineTypeModal !== null}
-        onClose={() => { if (!setAgentMachineType.isPending) setMachineTypeModal(null); }}
-        title="Definir tipo de máquina"
-      >
-        {machineTypeModal && (
-          <div className="space-y-4">
-            <p className="text-sm text-muted">
-              Agente: <strong className="text-foreground">{machineTypeModal.agent.displayName ?? machineTypeModal.agent.hostname}</strong>
-            </p>
-            <Select
-              label="Tipo de máquina"
-              value={machineTypeModal.value}
-              onChange={(e) => setMachineTypeModal(current => (current ? { ...current, value: e.target.value } : null))}
-              options={[
-                { value: '', label: 'Automático (detecção do agente)' },
-                { value: 'server', label: 'Servidor' },
-                { value: 'desktop', label: 'Desktop / Workstation' },
-                { value: 'notebook', label: 'Notebook' },
-                { value: 'tablet', label: 'Tablet' },
-              ]}
-            />
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" disabled={setAgentMachineType.isPending} onClick={() => setMachineTypeModal(null)}>
-                Cancelar
-              </Button>
-              <Button
-                loading={setAgentMachineType.isPending}
-                onClick={() => {
-                  const target = machineTypeModal;
-                  const payload = target.value === '' ? null : target.value;
-                  setAgentMachineType.mutate(
-                    { id: target.agent.id, machineType: payload },
-                    {
-                      onSuccess: () => {
-                        toast.success(payload ? 'Tipo de máquina atualizado.' : 'Tipo de máquina voltou para Automático.');
-                        setMachineTypeModal(null);
-                      },
-                      onError: (err) => toast.error(err instanceof Error ? err.message : 'Erro ao atualizar tipo de máquina.'),
-                    },
-                  );
-                }}
-              >
-                Salvar
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <MachineTypeModal
+        agent={machineTypeModalAgent}
+        onClose={() => setMachineTypeModalAgent(null)}
+      />
     </div>
   );
 }

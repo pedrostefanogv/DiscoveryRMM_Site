@@ -1,5 +1,5 @@
 import { formatDateTime } from '@/utils/format';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -56,6 +56,14 @@ import { ApiError, agentUpdatesApi, agentsApi, describeSensorsError } from '@/ap
 import { requestFullInventory } from '@/utils/agentInventoryRefresh';
 import InventoryRefreshModal from '@/components/agents/InventoryRefreshModal';
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
+import { MachineTypeModal } from '@/components/agents/MachineTypeModal';
+import { TransferAgentModal } from '@/components/agents/TransferAgentModal';
+import { REMOTE_ACCESS_MENU_ICON, getRemoteAccessModes, remoteAccessModeIcon } from '@/components/agents/remoteAccessActions';
+import {
+  useApproveAgentPendingWindowsUpdates,
+  useInstallApprovedWindowsUpdates,
+  useScanAgentWindowsUpdates,
+} from '@/hooks/useAgentWindowsUpdates';
 import { getLogLevelMeta, getTicketPriorityMeta } from '@/utils/labels';
 import { isAgentOnlineNow, isAgentPossiblyOnline } from '@/utils/agentStatus';
 import { useNowTick } from '@/hooks/useNowTick';
@@ -187,6 +195,13 @@ export default function AgentDetail() {
   const [recoveryConfirmOpen, setRecoveryConfirmOpen] = useState(false);
   const [isRecoveringAgent, setIsRecoveringAgent] = useState(false);
   const [maintenanceModalMode, setMaintenanceModalMode] = useState<'enable' | 'disable' | null>(null);
+  const [machineTypeModalOpen, setMachineTypeModalOpen] = useState(false);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [remoteSubmenuOpen, setRemoteSubmenuOpen] = useState(false);
+  const [patchesSubmenuOpen, setPatchesSubmenuOpen] = useState(false);
+  const scanWindowsUpdates = useScanAgentWindowsUpdates();
+  const approvePendingWindowsUpdates = useApproveAgentPendingWindowsUpdates();
+  const installApprovedWindowsUpdates = useInstallApprovedWindowsUpdates();
   // A aba ativa é lida da querystring (?tab=aplicativos, ?tab=tarefas-agendadas...).
   // A troca de aba usa `replace` para NÃO empilhar entradas no histórico: a URL
   // continua compartilhável, mas o botão "Voltar" (e o voltar do navegador)
@@ -276,6 +291,8 @@ export default function AgentDetail() {
   const canManageAgent = hasAnyPermission(['Agents.Edit', 'agents.*', 'admin.*']);
   // Ações de execução no agente (refresh/atualização) exigem Agents.Execute.
   const canExecuteAgent = hasAnyPermission(['Agents.Execute', 'Agents.Edit', 'agents.*', 'admin.*']);
+  const canExecutePatches = hasAnyPermission(['Patches.Execute', 'Patches.Edit', 'patches.*', 'admin.*']);
+  const canApprovePatches = hasAnyPermission(['Patches.Approve', 'Patches.Edit', 'patches.*', 'admin.*']);
   // A aba "Políticas" consulta um endpoint que exige Automation.View.
   const canViewAutomation = hasAnyPermission([
     'automation.*',
@@ -742,6 +759,8 @@ export default function AgentDetail() {
         // submenu ficaria "já aberto" na próxima abertura do menu.
         setPowerSubmenuOpen(false);
         setAdvancedSubmenuOpen(false);
+        setRemoteSubmenuOpen(false);
+        setPatchesSubmenuOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -856,8 +875,6 @@ export default function AgentDetail() {
   if (agent.isError || !a || !aWithHeartbeat) return <ErrorDisplay onRetry={() => agent.refetch()} />;
 
   const supportsScreen = agentSupportsRemoteScreen(aWithHeartbeat);
-  const isHeadlessLinux =
-    isLinux && !aWithHeartbeat.hasGraphicalSession && !aWithHeartbeat.loggedUser?.trim();
   const displayServerLabel = formatDisplayServerLabel(aWithHeartbeat.displayServer);
   const isOnlineNow = isAgentOnlineNow(aWithHeartbeat, now);
   agentOnlineRef.current = isOnlineNow;
@@ -1391,21 +1408,61 @@ export default function AgentDetail() {
                     <Icon name="close" className="h-4 w-4" />
                   </button>
                 </div>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={() => {
-                  setIsPowerMenuOpen(false);
-                  void handleOpenRemoteControl();
-                }}
-                disabled={isOpeningRemoteControl || !canReachAgent}
-                title={canReachAgent ? undefined : offlineLiveHint}
+              <div
+                className="relative flex w-full flex-col sm:flex-row"
+                onMouseEnter={() => { if (!isBelowSm && canReachAgent) setRemoteSubmenuOpen(true); }}
+                onMouseLeave={() => { if (!isBelowSm) setRemoteSubmenuOpen(false); }}
               >
-                <Icon name={supportsScreen ? 'desktop_windows' : 'terminal'} className="h-4 w-4" />
-                {isOpeningRemoteControl ? 'Abrindo remoto...' : (supportsScreen ? 'Controle remoto' : 'Controle remoto (Terminal)')}
-                {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">offline</span>}
-              </button>
-              {!isHeadlessLinux && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={remoteSubmenuOpen}
+                  className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0"
+                  onClick={() => {
+                    if (!canReachAgent) return;
+                    if (isBelowSm) {
+                      setRemoteSubmenuOpen((open) => !open);
+                    } else {
+                      setIsPowerMenuOpen(false);
+                      void handleOpenRemoteControl();
+                    }
+                  }}
+                  disabled={isOpeningRemoteControl || !canReachAgent}
+                  title={canReachAgent ? undefined : offlineLiveHint}
+                >
+                  <Icon name={REMOTE_ACCESS_MENU_ICON} className="h-4 w-4" />
+                  {isOpeningRemoteControl ? 'Abrindo remoto...' : 'Acesso remoto'}
+                  {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">offline</span>}
+                  {canReachAgent && <Icon name="chevron_right" className={`ml-auto h-4 w-4 transition-transform ${remoteSubmenuOpen ? 'rotate-90 sm:rotate-0' : ''}`} />}
+                </button>
+                {remoteSubmenuOpen && canReachAgent && (
+                  <div
+                    role="menu"
+                    aria-label="Opções de acesso remoto"
+                    className="w-full border-t border-border/60 bg-surface-light/60 pl-4 sm:absolute sm:right-full sm:top-0 sm:z-50 sm:w-auto sm:min-w-[190px] sm:overflow-hidden sm:rounded-lg sm:border sm:border-border sm:bg-surface sm:pl-0 sm:shadow-xl"
+                  >
+                    {getRemoteAccessModes({ isLinux, supportsScreen }).map((mode) => (
+                      <button
+                        key={mode.tab}
+                        type="button"
+                        className={`flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover sm:min-h-0 ${mode.separatorBefore ? 'border-t border-border' : ''}`}
+                        onClick={() => {
+                          setRemoteSubmenuOpen(false);
+                          setIsPowerMenuOpen(false);
+                          void openRemoteSessionPopup({ agentId: a.id, tab: mode.tab }).catch((error) => {
+                            toast.error(error instanceof Error ? error.message : 'Falha ao abrir o acesso remoto.');
+                          });
+                        }}
+                      >
+                        {remoteAccessModeIcon(mode)}
+                        {mode.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {!isLinux && (
                 <button
                   type="button"
                   className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
@@ -1421,7 +1478,7 @@ export default function AgentDetail() {
                   {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">offline</span>}
                 </button>
               )}
-              {!isHeadlessLinux && (
+              {!isLinux && (
                 <button
                   type="button"
                   className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
@@ -1459,9 +1516,6 @@ export default function AgentDetail() {
                 {isTriggeringAgentUpdate ? 'Atualizando...' : 'Atualizar agente'}
                 {!canReachAgent && <span aria-hidden="true" className="ml-auto rounded bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted-foreground">na fila</span>}
               </button>
-              {/* Recoleta completa e Recovery saíram daqui: agora vivem no
-                  submenu "Avançado" (advancedActions.tsx), junto de Ver Debug e
-                  dos dois reinícios especiais. */}
               <button
                 type="button"
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
@@ -1474,52 +1528,94 @@ export default function AgentDetail() {
                 Automação
               </button>
 
-              {/* Submenu "Avançado": operações de diagnóstico e reparo que antes
-                  ficavam no topo do menu (Ver Debug, Recoletar inventário,
-                  Recovery) ou dentro de "Energia" (os dois reinícios especiais).
-                  Catálogo/ordem vêm de advancedActions.tsx (fonte única dos três
-                  menus); aqui só se resolve o handler de cada kind. */}
-              <div
-                className="relative flex w-full flex-col sm:flex-row"
-                onMouseEnter={() => { if (!isBelowSm) setAdvancedSubmenuOpen(true); }}
-                onMouseLeave={() => { if (!isBelowSm) setAdvancedSubmenuOpen(false); }}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  aria-haspopup="menu"
-                  aria-expanded={advancedSubmenuOpen}
-                  onClick={() => setAdvancedSubmenuOpen((open) => !open)}
-                  className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover sm:min-h-0"
+              {!isLinux && (
+                <div
+                  className="relative flex w-full flex-col sm:flex-row"
+                  onMouseEnter={() => { if (!isBelowSm) setPatchesSubmenuOpen(true); }}
+                  onMouseLeave={() => { if (!isBelowSm) setPatchesSubmenuOpen(false); }}
                 >
-                  <Icon name={ADVANCED_MENU_ICON} className="h-4 w-4" />
-                  Avançado
-                  <Icon name="chevron_right" className={`ml-auto h-4 w-4 transition-transform ${advancedSubmenuOpen ? 'rotate-90 sm:rotate-0' : ''}`} />
-                </button>
-                {advancedSubmenuOpen && (
-                  <div
-                    role="menu"
-                    aria-label="Opções avançadas"
-                    className="w-full border-t border-border/60 bg-surface-light/60 pl-4 sm:absolute sm:right-full sm:top-0 sm:z-50 sm:w-auto sm:min-w-[200px] sm:overflow-hidden sm:rounded-lg sm:border sm:border-border sm:bg-surface sm:pl-0 sm:shadow-xl"
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={patchesSubmenuOpen}
+                    onClick={() => setPatchesSubmenuOpen((open) => !open)}
+                    className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover sm:min-h-0"
                   >
-                    {ADVANCED_ACTIONS.filter((action) => !(isLinux && action.kind === 'restart-advanced')).map((action) => (
+                    <Icon name="inventory_2" className="h-4 w-4" />
+                    Patches
+                    <Icon name="chevron_right" className={`ml-auto h-4 w-4 transition-transform ${patchesSubmenuOpen ? 'rotate-90 sm:rotate-0' : ''}`} />
+                  </button>
+                  {patchesSubmenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Ações de patches"
+                      className="w-full border-t border-border/60 bg-surface-light/60 pl-4 sm:absolute sm:right-full sm:top-0 sm:z-50 sm:w-auto sm:min-w-[200px] sm:overflow-hidden sm:rounded-lg sm:border sm:border-border sm:bg-surface sm:pl-0 sm:shadow-xl"
+                    >
                       <button
-                        key={action.kind}
                         type="button"
-                        className={`flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0 ${action.separatorBefore ? 'border-t border-border ' : ''}${action.danger ? 'text-danger hover:bg-danger/10' : 'text-foreground hover:bg-surface-hover'}`}
-                        onClick={() => handleAdvancedAction(action.kind)}
-                        disabled={isAdvancedActionDisabled(action.kind)}
-                        title={advancedActionTitle(action.kind)}
+                        disabled={!canExecutePatches || scanWindowsUpdates.isPending}
+                        onClick={() => {
+                          setPatchesSubmenuOpen(false);
+                          setIsPowerMenuOpen(false);
+                          void scanWindowsUpdates.mutateAsync({ agentId: a.id }).then(
+                            (res) => toast.success(res.message || 'Verificação de atualizações solicitada.'),
+                            (err) => toast.error(err instanceof Error ? err.message : 'Falha ao verificar atualizações.'),
+                          );
+                        }}
+                        className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0"
                       >
-                        {advancedActionIcon(action)}
-                        {advancedActionLabel(action.kind)}
+                        <Icon name="refresh" className="h-4 w-4" />
+                        {scanWindowsUpdates.isPending ? 'Verificando...' : 'Verificar atualizações'}
                       </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="border-t border-border" />
+                      <button
+                        type="button"
+                        disabled={!canApprovePatches || approvePendingWindowsUpdates.isPending}
+                        onClick={() => {
+                          setPatchesSubmenuOpen(false);
+                          setIsPowerMenuOpen(false);
+                          void approvePendingWindowsUpdates.mutateAsync({ agentId: a.id }).then(
+                            (res) => toast.success(res.message || 'Atualizações pendentes aprovadas.'),
+                            (err) => toast.error(err instanceof Error ? err.message : 'Falha ao aprovar atualizações.'),
+                          );
+                        }}
+                        className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0"
+                      >
+                        <Icon name="check_circle" className="h-4 w-4" />
+                        {approvePendingWindowsUpdates.isPending ? 'Aprovando...' : 'Aprovar pendentes'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canExecutePatches || installApprovedWindowsUpdates.isPending}
+                        onClick={() => {
+                          setPatchesSubmenuOpen(false);
+                          setIsPowerMenuOpen(false);
+                          void installApprovedWindowsUpdates.mutateAsync({ agentId: a.id }).then(
+                            (res) => toast.success(res.message || 'Instalação das atualizações aprovadas solicitada.'),
+                            (err) => toast.error(err instanceof Error ? err.message : 'Falha ao instalar atualizações.'),
+                          );
+                        }}
+                        className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0"
+                      >
+                        <Icon name="download" className="h-4 w-4" />
+                        {installApprovedWindowsUpdates.isPending ? 'Instalando...' : 'Instalar aprovadas'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPatchesSubmenuOpen(false);
+                          setIsPowerMenuOpen(false);
+                          navigate(`/agents/${a.id}?tab=atualizacoes`);
+                        }}
+                        className="flex min-h-11 w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover sm:min-h-0"
+                      >
+                        <Icon name="open_in_new" className="h-4 w-4" />
+                        Abrir aba de atualizações
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {isOnlineNow ? (
                 <div
@@ -1560,11 +1656,7 @@ export default function AgentDetail() {
                         <Icon name="power_settings_new" className="h-4 w-4" />
                         Desligar
                       </button>
-                      {/* Os reinícios em BIOS/UEFI e nas Opções Avançadas saíram
-                          daqui: agora vivem no submenu "Avançado". "Bloquear
-                          sessão" — o único verbo restante de POWER_ACTION_VERBS —
-                          continua no submenu de energia. */}
-                      {!isHeadlessLinux && POWER_ACTION_VERBS.map((verb) => (
+                      {!isLinux && POWER_ACTION_VERBS.map((verb) => (
                         <button
                           key={verb.kind}
                           type="button"
@@ -1577,7 +1669,7 @@ export default function AgentDetail() {
                           {verb.label}
                         </button>
                       ))}
-                      {hasPendingWindowsUpdatePowerOption(a) && (
+                      {!isLinux && hasPendingWindowsUpdatePowerOption(a) && (
                         <>
                           <button
                             type="button"
@@ -1607,9 +1699,6 @@ export default function AgentDetail() {
                           </button>
                         </>
                       )}
-                      {/* "Ligar" não aparece com o agente online: o despertar
-                          só faz sentido desligado, onde o item Wake-on-LAN é
-                          oferecido no lugar do submenu de energia. */}
                     </div>
                   )}
                 </div>
@@ -1624,6 +1713,63 @@ export default function AgentDetail() {
                   {wakeOnLan.isPending ? 'Enviando Wake-on-LAN...' : 'Wake-on-LAN'}
                 </button>
               )}
+
+              <div className="border-t border-border" />
+
+              <div
+                className="relative flex w-full flex-col sm:flex-row"
+                onMouseEnter={() => { if (!isBelowSm) setAdvancedSubmenuOpen(true); }}
+                onMouseLeave={() => { if (!isBelowSm) setAdvancedSubmenuOpen(false); }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={advancedSubmenuOpen}
+                  onClick={() => setAdvancedSubmenuOpen((open) => !open)}
+                  className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover sm:min-h-0"
+                >
+                  <Icon name={ADVANCED_MENU_ICON} className="h-4 w-4" />
+                  Avançado
+                  <Icon name="chevron_right" className={`ml-auto h-4 w-4 transition-transform ${advancedSubmenuOpen ? 'rotate-90 sm:rotate-0' : ''}`} />
+                </button>
+                {advancedSubmenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Opções avançadas"
+                    className="w-full border-t border-border/60 bg-surface-light/60 pl-4 sm:absolute sm:right-full sm:top-0 sm:z-50 sm:w-auto sm:min-w-[200px] sm:overflow-hidden sm:rounded-lg sm:border sm:border-border sm:bg-surface sm:pl-0 sm:shadow-xl"
+                  >
+                    {ADVANCED_ACTIONS.filter((action) => !(isLinux && (action.kind === 'restart-advanced' || action.kind === 'restart-firmware'))).map((action) => (
+                      <Fragment key={action.kind}>
+                        <button
+                          type="button"
+                          className={`flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0 ${action.separatorBefore ? 'border-t border-border ' : ''}${action.danger ? 'text-danger hover:bg-danger/10' : 'text-foreground hover:bg-surface-hover'}`}
+                          onClick={() => handleAdvancedAction(action.kind)}
+                          disabled={isAdvancedActionDisabled(action.kind)}
+                          title={advancedActionTitle(action.kind)}
+                        >
+                          {advancedActionIcon(action)}
+                          {advancedActionLabel(action.kind)}
+                        </button>
+                        {action.kind === 'debug' && canManageAgent && (
+                          <button
+                            type="button"
+                            className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover sm:min-h-0"
+                            onClick={() => {
+                              setAdvancedSubmenuOpen(false);
+                              setIsPowerMenuOpen(false);
+                              setMachineTypeModalOpen(true);
+                            }}
+                          >
+                            <Icon name="devices" className="h-4 w-4" />
+                            Tipo de máquina
+                          </button>
+                        )}
+                      </Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {isZeroTouchPending && canManageAgent && (
                 <button
@@ -1651,6 +1797,20 @@ export default function AgentDetail() {
                 >
                   <Icon name="build" className="h-4 w-4" />
                   {a.maintenanceEnabled ? 'Desativar modo de manutenção' : 'Ativar modo de manutenção'}
+                </button>
+              )}
+
+              {canManageAgent && (
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
+                  onClick={() => {
+                    setIsPowerMenuOpen(false);
+                    setTransferModalOpen(true);
+                  }}
+                >
+                  <Icon name="open_with" className="h-4 w-4" />
+                  Transferir agente
                 </button>
               )}
 
@@ -2828,6 +2988,17 @@ export default function AgentDetail() {
         mode={maintenanceModalMode ?? 'enable'}
         target={{ scope: 'agent', id: a.id, name: a.displayName ?? a.hostname }}
         onClose={() => setMaintenanceModalMode(null)}
+      />
+
+      <MachineTypeModal
+        agent={machineTypeModalOpen ? a : null}
+        onClose={() => setMachineTypeModalOpen(false)}
+      />
+
+      <TransferAgentModal
+        open={transferModalOpen}
+        onClose={() => setTransferModalOpen(false)}
+        agent={transferModalOpen ? a : null}
       />
     </div>
   );

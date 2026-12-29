@@ -11,6 +11,7 @@
      Estes são os valores do tema CLARO (variação mais escura); o tema escuro
      redefine abaixo e o branding do usuário sobrescreve em runtime. */
   --color-primary: #5154c6; /* indigo-500 escurecido ~18% */
+  --color-primary-foreground: #ffffff;
   --color-accent: #c23b7d;  /* pink-500 escurecido ~18% */
 
   /* Semânticos de estado — tema claro usa tons escuros para contraste em fundo claro.

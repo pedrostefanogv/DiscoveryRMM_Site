@@ -91,12 +91,14 @@ vi.mock('@/hooks/useAgents', () => ({
   usePowerAction: () => ({ isPending: false, mutate: vi.fn() }),
   useWakeOnLan: () => ({ isPending: false, mutate: vi.fn() }),
   useRecoverAgent: () => ({ isPending: false, mutateAsync: recoverMock }),
+  useSetAgentMachineType: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 
 // Aba "Atualizações": o painel/hook usam react-query. Stub para o teste de abas
 // não precisar de QueryClientProvider (a página sempre chama o snapshot p/ badge).
 vi.mock('@/hooks/useAgentWindowsUpdates', () => ({
   useAgentWindowsUpdates: () => ({ data: { items: [], totalCount: 0, page: 1, pageSize: 25, pendingCount: 0, installedCount: 0 }, isLoading: false, isError: false, refetch: vi.fn() }),
+  useApproveAgentPendingWindowsUpdates: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useAgentWindowsUpdateSnapshot: () => ({
     data: {
       agentId: 'a1',

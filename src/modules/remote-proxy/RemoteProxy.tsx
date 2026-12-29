@@ -220,7 +220,7 @@ export default function RemoteProxy({
   return (
     <div className="flex flex-col h-full bg-background text-foreground">
       {/* Barra principal: toggle segmentado HTTP/Túnel + entrada + Router + Status/Log */}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-surface border-b border-border">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 bg-surface border-b border-border text-xs">
         <div
           className="inline-flex rounded-md border border-border bg-background p-0.5 shrink-0"
           role="group"
@@ -231,7 +231,7 @@ export default function RemoteProxy({
             className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
               mode === 'http'
                 ? 'bg-primary text-primary-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
+                : 'text-muted hover:text-foreground'
             }`}
             onClick={() => setMode('http')}
           >
@@ -242,7 +242,7 @@ export default function RemoteProxy({
             className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
               mode === 'router'
                 ? 'bg-primary text-primary-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
+                : 'text-muted hover:text-foreground'
             }`}
             onClick={() => setMode('router')}
           >
@@ -252,11 +252,11 @@ export default function RemoteProxy({
 
         {mode === 'http' ? (
           <form onSubmit={handleSubmit} className="flex flex-1 min-w-[240px] items-center gap-2">
-            <div className="relative flex-1 min-w-[180px]">
+            <div className="relative flex-1 min-w-[220px]">
               <input
                 type="text"
-                className="w-full bg-background border border-border rounded-md px-3 py-1.5 text-sm text-foreground font-mono outline-none focus:border-primary/60"
-                placeholder="http://<ip-do-equipamento>/ (ex.: http://192.168.10.250:8006/)"
+                className="w-full bg-input border border-input-border rounded-md px-3 py-1.5 text-xs text-foreground placeholder:text-muted font-mono outline-none focus:border-primary/60"
+                placeholder="http://192.168.10.250:8006/"
                 value={url}
                 onChange={e => setUrl(e.target.value)}
                 aria-label="URL de destino na rede local"
@@ -264,7 +264,7 @@ export default function RemoteProxy({
             </div>
             <button
               type="submit"
-              className="px-3.5 py-1.5 bg-primary text-primary-foreground text-xs font-medium rounded-md hover:bg-primary/90 transition-colors shrink-0"
+              className="px-3.5 py-1.5 bg-primary text-white text-xs font-medium rounded-md hover:bg-primary/90 transition-colors shrink-0 border border-primary/50"
             >
               Navegar
             </button>
@@ -278,7 +278,7 @@ export default function RemoteProxy({
                   <button
                     key={d.url}
                     type="button"
-                    className="whitespace-nowrap rounded border border-border/70 bg-background px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                    className="whitespace-nowrap rounded border border-border bg-surface-light px-2 py-1 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
                     title={`${d.label} — ${d.url}`}
                     onClick={() => { setUrl(d.url); void navigate(d.url); }}
                   >
@@ -289,16 +289,16 @@ export default function RemoteProxy({
             )}
           </form>
         ) : (
-          <div className="flex flex-1 items-center text-xs text-muted-foreground">
+          <div className="flex flex-1 items-center text-xs text-muted">
             Tunelamento TCP/SSH/RDP, Proxy SOCKS5/HTTP e WebRTC P2P no aplicativo desktop.
           </div>
         )}
 
         {/* Grupo acoplado do Discovery Router */}
-        <div className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 shrink-0 overflow-hidden">
+        <div className="inline-flex items-center rounded-md border border-border bg-surface-light shrink-0 overflow-hidden">
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-50 whitespace-nowrap"
             disabled={!hasSession || routerBusy}
             onClick={() => void launchDesktopRouter('uri')}
             title="Abre o aplicativo Discovery Router instalado na máquina via discovery-router://"
@@ -310,10 +310,10 @@ export default function RemoteProxy({
             </svg>
             <span>{routerBusy ? 'Abrindo…' : 'Abrir no Router'}</span>
           </button>
-          <span className="h-4 w-px bg-primary/25" aria-hidden />
+          <span className="h-4 w-px bg-border" aria-hidden />
           <button
             type="button"
-            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-primary/90 transition-colors hover:bg-primary/20 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-50 whitespace-nowrap"
             disabled={!hasSession || routerBusy}
             onClick={() => void launchDesktopRouter('file')}
             title="Baixa um arquivo .drouter de uso único (apagado automaticamente ao abrir)"
@@ -346,8 +346,8 @@ export default function RemoteProxy({
             type="button"
             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors ${
               showLog
-                ? 'border-primary/40 bg-primary/10 text-primary'
-                : 'border-border text-muted-foreground hover:bg-surface-hover hover:text-foreground'
+                ? 'border-primary/40 bg-primary/15 text-foreground'
+                : 'border-border text-muted hover:bg-surface-hover hover:text-foreground'
             }`}
             onClick={() => setShowLog((v) => !v)}
             title="Mostrar/ocultar o log de status do proxy"
@@ -380,7 +380,7 @@ export default function RemoteProxy({
       )}
 
       {!hasSession && (
-        <div className="px-3 py-1 bg-surface text-muted-foreground text-xs">
+        <div className="px-3 py-1 bg-surface text-muted text-xs">
           Sessão do proxy não iniciada — clique em Conectar para abrir a sessão no agent.
         </div>
       )}
@@ -440,7 +440,7 @@ export default function RemoteProxy({
                           onClick={() => { setUrl(d.url); void navigate(d.url); }}
                         >
                           <span className="block font-medium text-foreground">{d.label}</span>
-                          <span className="block font-mono text-[11px] text-muted-foreground">
+                          <span className="block font-mono text-[11px] text-muted">
                             {d.url}
                           </span>
                           {d.fromCidr && (
@@ -451,7 +451,7 @@ export default function RemoteProxy({
                         </button>
                       ))}
                     </div>
-                    <p className="max-w-lg text-center text-xs text-muted-foreground">
+                    <p className="max-w-lg text-center text-xs text-muted">
                       Vêm da allowlist cadastrada em Configurações → Destinos do Proxy. Se o
                       endereço sugerido não for o equipamento, digite a URL correta na barra acima.
                     </p>
@@ -459,7 +459,7 @@ export default function RemoteProxy({
                 ) : (
                   <>
                     <p className="text-sm font-medium text-foreground mb-1">Nenhum destino cadastrado para este escopo</p>
-                    <p className="max-w-md text-center text-xs text-muted-foreground">
+                    <p className="max-w-md text-center text-xs text-muted">
                       O tráfego HTTP/HTTPS sai do agent pela allowlist configurada no servidor e
                       volta por este console via NATS. Para liberar destinos, use Configurações → Destinos do Proxy.
                     </p>
@@ -467,13 +467,13 @@ export default function RemoteProxy({
                       <p className="text-xs font-medium text-foreground mb-1">
                         Acesso local completo com Discovery Router
                       </p>
-                      <p className="text-[11px] text-muted-foreground mb-3">
+                      <p className="text-[11px] text-muted mb-3">
                         Exponha portas da LAN remota em <span className="font-mono">127.0.0.1</span> ou navegue via Proxy SOCKS5/HTTP com WebRTC P2P.
                       </p>
                       <div className="flex items-center justify-center gap-2">
                         <button
                           type="button"
-                          className="px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-md bg-primary text-white border border-primary/50 text-xs font-medium hover:bg-primary/90 disabled:opacity-50"
                           disabled={!hasSession || routerBusy}
                           onClick={() => void launchDesktopRouter('uri')}
                         >
@@ -481,7 +481,7 @@ export default function RemoteProxy({
                         </button>
                         <button
                           type="button"
-                          className="px-3 py-1.5 rounded-md border border-border bg-background text-xs text-foreground hover:bg-surface-hover disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-md border border-border bg-surface-light text-xs text-foreground hover:bg-surface-hover disabled:opacity-50"
                           disabled={!hasSession || routerBusy}
                           onClick={() => void launchDesktopRouter('file')}
                         >
@@ -500,28 +500,28 @@ export default function RemoteProxy({
           <div className="max-w-lg w-full rounded-xl border border-border bg-surface p-6 text-center space-y-4">
             <div className="space-y-1">
               <h3 className="text-base font-semibold text-foreground">Discovery RMM Router</h3>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-muted">
                 Conecte o aplicativo desktop diretamente a esta sessão para acessar serviços da rede local do agent como se estivessem em <span className="font-mono">127.0.0.1</span>.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-left text-xs">
-              <div className="rounded-lg border border-border/70 bg-background p-3">
+              <div className="rounded-lg border border-border bg-surface-light p-3">
                 <div className="font-medium text-foreground mb-0.5">Port Forwarding</div>
-                <div className="text-muted-foreground text-[11px]">Mapeie portas HTTP, HTTPS, RDP e SSH em localhost.</div>
+                <div className="text-muted text-[11px]">Mapeie portas HTTP, HTTPS, RDP e SSH em localhost.</div>
               </div>
-              <div className="rounded-lg border border-border/70 bg-background p-3">
+              <div className="rounded-lg border border-border bg-surface-light p-3">
                 <div className="font-medium text-foreground mb-0.5">Proxy SOCKS5 / HTTP</div>
-                <div className="text-muted-foreground text-[11px]">Navegue sites internos completos com CSS, JS e WebSockets.</div>
+                <div className="text-muted text-[11px]">Navegue sites internos completos com CSS, JS e WebSockets.</div>
               </div>
-              <div className="rounded-lg border border-border/70 bg-background p-3">
+              <div className="rounded-lg border border-border bg-surface-light p-3">
                 <div className="font-medium text-foreground mb-0.5">WebRTC P2P / NATS</div>
-                <div className="text-muted-foreground text-[11px]">Respeita a política de destinos de Acesso Remoto e cai ao fechar.</div>
+                <div className="text-muted text-[11px]">Respeita a política de destinos de Acesso Remoto e cai ao fechar.</div>
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               <button
                 type="button"
-                className="px-4 py-2 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50"
+                className="px-4 py-2 rounded-md bg-primary text-white border border-primary/50 text-xs font-medium hover:bg-primary/90 disabled:opacity-50"
                 disabled={!hasSession || routerBusy}
                 onClick={() => void launchDesktopRouter('uri')}
               >
@@ -529,7 +529,7 @@ export default function RemoteProxy({
               </button>
               <button
                 type="button"
-                className="px-4 py-2 rounded-md border border-border bg-background text-xs text-foreground hover:bg-surface-hover disabled:opacity-50"
+                className="px-4 py-2 rounded-md border border-border bg-surface-light text-xs text-foreground hover:bg-surface-hover disabled:opacity-50"
                 disabled={!hasSession || routerBusy}
                 onClick={() => void launchDesktopRouter('file')}
               >

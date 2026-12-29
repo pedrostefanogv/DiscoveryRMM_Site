@@ -283,7 +283,6 @@ export default function RemoteSession() {
   const [agentHasGraphicalSession, setAgentHasGraphicalSession] = useState<boolean | null>(null);
   const agentHasGraphicalSessionRef = useRef<boolean | null>(null);
   const [agentDisplayServer, setAgentDisplayServer] = useState<string | null>(null);
-  const [agentLoggedUser, setAgentLoggedUser] = useState<string | null>(null);
   const ticketId = searchParams.get('ticketId') || undefined;
   // Kinds para os quais o WebRTC está autorizado na config EFETIVA do site
   // (herdada). Vazio = WebRTC desligado, e toda sessão sobe em NATS.
@@ -628,7 +627,6 @@ export default function RemoteSession() {
         agentHasGraphicalSessionRef.current = agent.hasGraphicalSession ?? null;
         setAgentHasGraphicalSession(agent.hasGraphicalSession ?? null);
         setAgentDisplayServer(agent.displayServer ?? null);
-        setAgentLoggedUser(agent.loggedUser ?? null);
         setAgentMetadataLoaded(true);
         if (!agent.siteId) return;
 
@@ -2058,7 +2056,6 @@ export default function RemoteSession() {
     platform: agentPlatform,
     hasGraphicalSession: agentHasGraphicalSession,
   });
-  const isHeadlessLinux = isLinux && !agentHasGraphicalSession && !agentLoggedUser?.trim();
   const displayServerLabel = formatDisplayServerLabel(agentDisplayServer);
 
   // Em agentes Linux, garante que a aba ativa nunca fique presa em 'rdp'/'registry'
@@ -3248,7 +3245,7 @@ export default function RemoteSession() {
               )}
             </>
           )}
-          {agentId && !isHeadlessLinux && (
+          {agentId && !isLinux && (
             <button
               type="button"
               className="inline-flex items-center gap-1 px-2 py-1 bg-surface-hover hover:bg-border text-foreground rounded"
@@ -3289,7 +3286,7 @@ export default function RemoteSession() {
                   <Icon name="tune" className="h-5 w-5 shrink-0" />
                   <span className="truncate">Opções</span>
                 </button>
-                {agentId && !isHeadlessLinux && (
+                {agentId && !isLinux && (
                   <button
                     type="button"
                     onClick={handleOpenSupportChat}
@@ -3326,7 +3323,7 @@ export default function RemoteSession() {
                   <Icon name="refresh" className="h-5 w-5 shrink-0" />
                   <span className="truncate">Reconectar</span>
                 </button>
-                {agentId && !isHeadlessLinux && (
+                {agentId && !isLinux && (
                   <button
                     type="button"
                     onClick={handleOpenSupportChat}
@@ -3407,7 +3404,7 @@ export default function RemoteSession() {
                     <span className="truncate">Conectar</span>
                   </button>
                 )}
-                {agentId && !isHeadlessLinux && (
+                {agentId && !isLinux && (
                   <button
                     type="button"
                     onClick={handleOpenSupportChat}

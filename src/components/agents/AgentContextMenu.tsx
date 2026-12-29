@@ -5,6 +5,8 @@ import { ApiError, agentUpdatesApi, type PowerActionKind } from '@/api';
 import { Icon, ConfirmDialog, ContextMenu, type ContextMenuItem } from '@/components/ui';
 import { TransferAgentModal } from '@/components/agents/TransferAgentModal';
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
+import { MachineTypeModal } from '@/components/agents/MachineTypeModal';
+import InventoryRefreshModal from '@/components/agents/InventoryRefreshModal';
 import PowerActionModal from '@/components/agents/PowerActionModal';
 import UpdatePowerActionModal from '@/components/agents/UpdatePowerActionModal';
 import AgentNotificationModal, { type AgentNotificationPayload } from '@/components/agents/AgentNotificationModal';
@@ -12,8 +14,9 @@ import WakeOnLanModal from '@/components/agents/WakeOnLanModal';
 import { PowerActionVerbDialog } from '@/components/agents/PowerActionVerbDialog';
 import { POWER_ACTION_VERBS, getPowerActionVerb, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
 import { ADVANCED_ACTIONS, ADVANCED_MENU_ICON, advancedActionIcon } from '@/components/agents/advancedActions';
+import { REMOTE_ACCESS_MENU_ICON, getRemoteAccessModes, remoteAccessModeIcon } from '@/components/agents/remoteAccessActions';
 import { requestFullInventory } from '@/utils/agentInventoryRefresh';
-import { useApproveZeroTouch, useDeleteAgent, usePowerAction, useRecoverAgent, useRestartAgent, useSetAgentMachineType, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
+import { useApproveZeroTouch, useDeleteAgent, usePowerAction, useRecoverAgent, useRestartAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import { useSendAgentNotification } from '@/hooks/useAgentAlerts';
 import {
   useApproveAgentPendingWindowsUpdates,
@@ -50,7 +53,6 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const recoverAgent = useRecoverAgent();
   const wakeOnLan = useWakeOnLan();
   const deleteAgent = useDeleteAgent();
-  const setMachineType = useSetAgentMachineType();
   const sendAgentNotification = useSendAgentNotification();
   // Ações de Windows Update do agente (aba "Atualizações"): mesmos hooks usados
   // pelo AgentWindowsUpdatesPanel/PatchesPending, que já invalidam as queries
@@ -70,8 +72,6 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const online = isAgentOnlineNow(agent, now);
   const isLinux = isLinuxAgent(agent);
   const supportsScreen = agentSupportsRemoteScreen(agent);
-  // Considera Linux headless quando não há sessão gráfica nem usuário reportado.
-  const isHeadlessLinux = isLinux && !agent.hasGraphicalSession && !agent.loggedUser?.trim();
   // Sessões AO VIVO (acesso remoto, chat, debug) exigem a máquina acessível.
   // Já update e notificação passam pelo dispatcher de comandos: são persistidos
   // e reentregues quando o agent reconectar, então seguem habilitados offline
@@ -104,13 +104,11 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   // confirmação explícita antes de despachar o comando.
   const [recoveryConfirmOpen, setRecoveryConfirmOpen] = useState(false);
   const [maintenanceModalMode, setMaintenanceModalMode] = useState<'enable' | 'disable' | null>(null);
+  const [machineTypeModalOpen, setMachineTypeModalOpen] = useState(false);
+  const [inventoryRefreshOpen, setInventoryRefreshOpen] = useState(false);
 
-  const openRemoteControl = () => {
-    void openRemoteSessionPopup(
-      supportsScreen
-        ? { agentId: agent.id, kind: 'screen', transport: 'nats' }
-        : { agentId: agent.id, kind: 'terminal', transport: 'nats', tab: 'terminal' },
-    ).catch((error) => {
+  const openRemoteTab = (tab: string) => {
+    void openRemoteSessionPopup({ agentId: agent.id, tab }).catch((error) => {
       toast.error(error instanceof Error ? error.message : 'Falha ao abrir o acesso remoto.');
     });
   };
@@ -136,26 +134,6 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
       toast.error(error instanceof Error ? error.message : 'Falha ao abrir o console de remote debug.');
     } finally {
       setRemoteDebugAgentId(null);
-    }
-  };
-
-  // Recoleta COMPLETA de inventário (recoleta de todas as fatias de uma vez).
-  // Assíncrona: o comando é persistido pelo dispatcher e o resultado chega no
-  // upload do próprio agente. Offline NÃO bloqueia — só entra na fila.
-  const handleRefreshInventory = async () => {
-    if (refreshingInventoryAgentId) return;
-    setRefreshingInventoryAgentId(agent.id);
-    try {
-      const response = await requestFullInventory(agent.id);
-      toast.success(
-        response.queued
-          ? `Recoleta de inventário na fila para ${agent.displayName ?? agent.hostname}. Será executada quando o agente reconectar.`
-          : `Recoleta de inventário solicitada para ${agent.displayName ?? agent.hostname}.`,
-      );
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Falha ao solicitar a recoleta de inventário.');
-    } finally {
-      setRefreshingInventoryAgentId(null);
     }
   };
 
@@ -313,52 +291,60 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
     }
   };
 
+  const remoteModes = getRemoteAccessModes({ isLinux, supportsScreen });
+
   const items: ContextMenuItem[] = [
     {
       key: 'remote',
-      label: supportsScreen ? 'Acesso remoto' : 'Acesso remoto (Terminal)',
-      icon: <Icon name={supportsScreen ? 'desktop_windows' : 'terminal'} className="h-4 w-4" />,
-      // Sessão ao vivo: sem o agent online a sessão não conecta.
+      label: 'Acesso remoto',
+      icon: <Icon name={REMOTE_ACCESS_MENU_ICON} className="h-4 w-4" />,
       disabled: !canReachAgent,
       hint: canReachAgent ? undefined : offlineLiveHint,
-      onClick: openRemoteControl,
+      children: remoteModes.map((mode) => ({
+        key: `remote-${mode.tab}`,
+        label: mode.label,
+        icon: remoteAccessModeIcon(mode),
+        separatorBefore: mode.separatorBefore,
+        disabled: !canReachAgent,
+        hint: canReachAgent ? undefined : offlineLiveHint,
+        onClick: () => openRemoteTab(mode.tab),
+      })),
     },
-    ...(isHeadlessLinux
+    ...(isLinux
       ? []
       : [
           {
             key: 'chat',
             label: 'Abrir chat',
             icon: <Icon name="chat" className="h-4 w-4" />,
-            // Conversa avulsa exige a máquina online no servidor. Usa o sinal
-            // conservador: o status do banco pode ficar defasado da UI por ~3min.
             disabled: !canReachAgent,
             hint: canReachAgent ? undefined : offlineLiveHint,
             onClick: openSupportChat,
           },
-        ]),
-    {
-      key: 'update',
-      label: updatingAgentId === agent.id ? 'Disparando update...' : 'Atualizar agente',
-      icon: <Icon name="refresh" className="h-4 w-4" />,
-      // Comando persistido pelo dispatcher: funciona offline (entrega depois).
-      disabled: updatingAgentId === agent.id,
-      hint: canReachAgent ? undefined : offlineQueueHint,
-      onClick: () => { void handleTriggerAgentUpdate(); },
-    },
-    ...(isHeadlessLinux
-      ? []
-      : [
           {
             key: 'notify',
             label: 'Enviar notificação',
             icon: <Icon name="notifications" className="h-4 w-4" />,
-            // Comando persistido: só a permissão bloqueia; offline entra na fila.
             disabled: !canExecuteAgent,
             hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
             onClick: () => setNotificationAgent(agent),
           },
         ]),
+    {
+      key: 'update',
+      label: updatingAgentId === agent.id ? 'Atualizando...' : 'Atualizar agente',
+      icon: <Icon name="refresh" className="h-4 w-4" />,
+      separatorBefore: true,
+      disabled: updatingAgentId === agent.id || !canExecuteAgent,
+      hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
+      onClick: () => { void handleTriggerAgentUpdate(); },
+    },
+    {
+      key: 'automation',
+      label: 'Automação',
+      icon: <Icon name="web_asset" className="h-4 w-4" />,
+      onClick: () => navigate(`/automation/operations?agentId=${agent.id}`),
+    },
   ];
 
   // Windows Update do agente, agrupado junto das demais ações de máquina.
@@ -435,7 +421,7 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
         // vivem no submenu "Avançado" (advancedActions.tsx). "Bloquear sessão",
         // que era um verbo do mesmo comando genérico, continua no submenu de
         // energia por ser uma operação de energia/ sessão.
-        ...(isHeadlessLinux
+        ...(isLinux
           ? []
           : POWER_ACTION_VERBS.map((verb) => ({
               key: verb.kind,
@@ -499,47 +485,51 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   //    bloqueia, só entra na fila;
   //  - debug: sessão ao vivo NATS — exige o agente alcançável;
   //  - reinícios BIOS/UEFI e Opções Avançadas: comando direto — exigem online.
-  items.push({
-    key: 'advanced',
-    label: 'Avançado',
-    icon: <Icon name={ADVANCED_MENU_ICON} className="h-4 w-4" />,
-    separatorBefore: true,
-    children: ADVANCED_ACTIONS.filter((action) => !(isLinux && action.kind === 'restart-advanced')).map((action) => {
-      if (action.kind === 'inventory') {
-        return {
-          key: action.kind,
-          label: refreshingInventoryAgentId === agent.id ? 'Solicitando...' : action.label,
-          icon: advancedActionIcon(action),
-          hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
-          disabled: !canExecuteAgent || refreshingInventoryAgentId === agent.id,
-          onClick: () => { void handleRefreshInventory(); },
-        };
+  const advancedChildren: ContextMenuItem[] = [];
+  for (const action of ADVANCED_ACTIONS) {
+    if (isLinux && (action.kind === 'restart-advanced' || action.kind === 'restart-firmware')) {
+      continue;
+    }
+    if (action.kind === 'inventory') {
+      advancedChildren.push({
+        key: action.kind,
+        label: refreshingInventoryAgentId === agent.id ? 'Solicitando...' : action.label,
+        icon: advancedActionIcon(action),
+        hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
+        disabled: !canExecuteAgent || refreshingInventoryAgentId === agent.id,
+        onClick: () => setInventoryRefreshOpen(true),
+      });
+    } else if (action.kind === 'debug') {
+      advancedChildren.push({
+        key: action.kind,
+        label: remoteDebugAgentId === agent.id ? 'Abrindo debug...' : action.label,
+        icon: advancedActionIcon(action),
+        hint: canReachAgent ? action.hint : offlineLiveHint,
+        disabled: remoteDebugAgentId === agent.id || !canReachAgent,
+        onClick: () => { void openRemoteDebug(); },
+      });
+      if (canManageAgent) {
+        advancedChildren.push({
+          key: 'machine-type',
+          label: 'Tipo de máquina',
+          icon: <Icon name="devices" className="h-4 w-4" />,
+          onClick: () => setMachineTypeModalOpen(true),
+        });
       }
-      if (action.kind === 'debug') {
-        return {
-          key: action.kind,
-          label: remoteDebugAgentId === agent.id ? 'Abrindo debug...' : action.label,
-          icon: advancedActionIcon(action),
-          hint: canReachAgent ? action.hint : offlineLiveHint,
-          disabled: remoteDebugAgentId === agent.id || !canReachAgent,
-          onClick: () => { void openRemoteDebug(); },
-        };
-      }
-      if (action.kind === 'recovery') {
-        return {
-          key: action.kind,
-          label: recoverAgent.isPending ? 'Recuperando...' : action.label,
-          icon: advancedActionIcon(action),
-          danger: true,
-          separatorBefore: action.separatorBefore,
-          hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
-          disabled: !canExecuteAgent || recoverAgent.isPending,
-          onClick: () => setRecoveryConfirmOpen(true),
-        };
-      }
-      // Reinícios especiais: verbos do comando genérico "poweraction".
+    } else if (action.kind === 'recovery') {
+      advancedChildren.push({
+        key: action.kind,
+        label: recoverAgent.isPending ? 'Recuperando...' : action.label,
+        icon: advancedActionIcon(action),
+        danger: true,
+        separatorBefore: action.separatorBefore,
+        hint: !canExecuteAgent ? 'sem permissão' : canReachAgent ? undefined : offlineQueueHint,
+        disabled: !canExecuteAgent || recoverAgent.isPending,
+        onClick: () => setRecoveryConfirmOpen(true),
+      });
+    } else {
       const verb = getPowerActionVerb(action.kind as PowerActionKind);
-      return {
+      advancedChildren.push({
         key: action.kind,
         label: verb.label,
         icon: powerVerbIcon(verb),
@@ -548,50 +538,25 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
         hint: canReachAgent ? verb.hint : offlineLiveHint,
         disabled: !online,
         onClick: () => setPowerVerbAgent({ agent, verb }),
-      };
-    }),
+      });
+    }
+  }
+
+  items.push({
+    key: 'advanced',
+    label: 'Avançado',
+    icon: <Icon name={ADVANCED_MENU_ICON} className="h-4 w-4" />,
+    separatorBefore: true,
+    children: advancedChildren,
   });
 
   if (canManageAgent) {
     const inMaintenance = agent.maintenanceEnabled === true;
-    const currentOverride = agent.machineTypeOverride?.trim().toLowerCase() || null;
-    const handleSetMachineType = (nextType: string | null, label: string) => {
-      setMachineType.mutate(
-        { id: agent.id, machineType: nextType },
-        {
-          onSuccess: () => toast.success(`Tipo de máquina definido para "${label}".`),
-          onError: (err) => toast.error(err instanceof Error ? err.message : 'Erro ao atualizar tipo de máquina.'),
-        },
-      );
-    };
-    const machineTypeOptions: Array<{ value: string | null; label: string; icon: 'settings' | 'dns' | 'desktop_windows' | 'laptop_mac' | 'devices' }> = [
-      { value: null, label: 'Automático', icon: 'settings' },
-      { value: 'server', label: 'Servidor', icon: 'dns' },
-      { value: 'desktop', label: 'Desktop / Workstation', icon: 'desktop_windows' },
-      { value: 'notebook', label: 'Notebook', icon: 'laptop_mac' },
-      { value: 'tablet', label: 'Tablet', icon: 'devices' },
-    ];
-    items.push({
-      key: 'machine-type',
-      label: 'Tipo de máquina',
-      icon: <Icon name="devices" className="h-4 w-4" />,
-      separatorBefore: true,
-      children: machineTypeOptions.map((opt) => {
-        const isCurrent = currentOverride === opt.value;
-        return {
-          key: `machine-type-${opt.value ?? 'auto'}`,
-          label: opt.label,
-          icon: <Icon name={isCurrent ? 'check' : opt.icon} className="h-4 w-4" />,
-          disabled: setMachineType.isPending || isCurrent,
-          onClick: () => handleSetMachineType(opt.value, opt.label),
-        };
-      }),
-    });
     items.push({
       key: 'maintenance',
       label: inMaintenance ? 'Desativar modo de manutenção' : 'Ativar modo de manutenção',
       icon: <Icon name="build" className="h-4 w-4" />,
-      separatorBefore: false,
+      separatorBefore: true,
       onClick: () => setMaintenanceModalMode(inMaintenance ? 'disable' : 'enable'),
     });
     items.push({
@@ -670,6 +635,36 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
         target={{ scope: 'agent', id: agent.id, name: agent.displayName ?? agent.hostname }}
         onClose={() => setMaintenanceModalMode(null)}
       />
+
+      <MachineTypeModal
+        agent={machineTypeModalOpen ? agent : null}
+        onClose={() => setMachineTypeModalOpen(false)}
+      />
+
+      {inventoryRefreshOpen && (
+        <InventoryRefreshModal
+          agent={agent}
+          online={canReachAgent}
+          isLoading={refreshingInventoryAgentId === agent.id}
+          onClose={() => setInventoryRefreshOpen(false)}
+          onConfirm={async (flags) => {
+            setRefreshingInventoryAgentId(agent.id);
+            try {
+              const response = await requestFullInventory(agent.id, flags);
+              toast.success(
+                response.queued
+                  ? `Recoleta de inventário na fila para ${agent.displayName ?? agent.hostname}. Será executada quando o agente reconectar.`
+                  : `Recoleta de inventário solicitada para ${agent.displayName ?? agent.hostname}.`,
+              );
+              setInventoryRefreshOpen(false);
+            } catch (error) {
+              toast.error(error instanceof Error ? error.message : 'Falha ao solicitar a recoleta de inventário.');
+            } finally {
+              setRefreshingInventoryAgentId(null);
+            }
+          }}
+        />
+      )}
 
       {powerActionAgent && (
         <PowerActionModal
