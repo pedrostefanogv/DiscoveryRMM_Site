@@ -13,7 +13,7 @@ import { PowerActionVerbDialog } from '@/components/agents/PowerActionVerbDialog
 import { POWER_ACTION_VERBS, getPowerActionVerb, powerVerbIcon, type PowerActionVerb } from '@/components/agents/powerActionVerbs';
 import { ADVANCED_ACTIONS, ADVANCED_MENU_ICON, advancedActionIcon } from '@/components/agents/advancedActions';
 import { requestFullInventory } from '@/utils/agentInventoryRefresh';
-import { useApproveZeroTouch, useDeleteAgent, usePowerAction, useRecoverAgent, useRestartAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
+import { useApproveZeroTouch, useDeleteAgent, usePowerAction, useRecoverAgent, useRestartAgent, useSetAgentMachineType, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import { useSendAgentNotification } from '@/hooks/useAgentAlerts';
 import {
   useApproveAgentPendingWindowsUpdates,
@@ -50,6 +50,7 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
   const recoverAgent = useRecoverAgent();
   const wakeOnLan = useWakeOnLan();
   const deleteAgent = useDeleteAgent();
+  const setMachineType = useSetAgentMachineType();
   const sendAgentNotification = useSendAgentNotification();
   // Ações de Windows Update do agente (aba "Atualizações"): mesmos hooks usados
   // pelo AgentWindowsUpdatesPanel/PatchesPending, que já invalidam as queries
@@ -553,11 +554,44 @@ export function AgentContextMenu({ agent, now, position, onClose }: AgentContext
 
   if (canManageAgent) {
     const inMaintenance = agent.maintenanceEnabled === true;
+    const currentOverride = agent.machineTypeOverride?.trim().toLowerCase() || null;
+    const handleSetMachineType = (nextType: string | null, label: string) => {
+      setMachineType.mutate(
+        { id: agent.id, machineType: nextType },
+        {
+          onSuccess: () => toast.success(`Tipo de máquina definido para "${label}".`),
+          onError: (err) => toast.error(err instanceof Error ? err.message : 'Erro ao atualizar tipo de máquina.'),
+        },
+      );
+    };
+    const machineTypeOptions: Array<{ value: string | null; label: string; icon: 'settings' | 'dns' | 'desktop_windows' | 'laptop_mac' | 'devices' }> = [
+      { value: null, label: 'Automático', icon: 'settings' },
+      { value: 'server', label: 'Servidor', icon: 'dns' },
+      { value: 'desktop', label: 'Desktop / Workstation', icon: 'desktop_windows' },
+      { value: 'notebook', label: 'Notebook', icon: 'laptop_mac' },
+      { value: 'tablet', label: 'Tablet', icon: 'devices' },
+    ];
+    items.push({
+      key: 'machine-type',
+      label: 'Tipo de máquina',
+      icon: <Icon name="devices" className="h-4 w-4" />,
+      separatorBefore: true,
+      children: machineTypeOptions.map((opt) => {
+        const isCurrent = currentOverride === opt.value;
+        return {
+          key: `machine-type-${opt.value ?? 'auto'}`,
+          label: opt.label,
+          icon: <Icon name={isCurrent ? 'check' : opt.icon} className="h-4 w-4" />,
+          disabled: setMachineType.isPending || isCurrent,
+          onClick: () => handleSetMachineType(opt.value, opt.label),
+        };
+      }),
+    });
     items.push({
       key: 'maintenance',
       label: inMaintenance ? 'Desativar modo de manutenção' : 'Ativar modo de manutenção',
       icon: <Icon name="build" className="h-4 w-4" />,
-      separatorBefore: true,
+      separatorBefore: false,
       onClick: () => setMaintenanceModalMode(inMaintenance ? 'disable' : 'enable'),
     });
     items.push({

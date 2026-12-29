@@ -242,6 +242,12 @@ export interface Agent {
    * 'unknown'. null/ausente = não reportado.
    */
   machineType?: string | null;
+  /** Override manual do tipo de máquina (null = automático). */
+  machineTypeOverride?: string | null;
+  /** Tipo originalmente detectado pela telemetria (preservado mesmo com override). */
+  detectedMachineType?: string | null;
+  /** Origem efetiva da classificação: 'manual' ou 'auto'. */
+  machineTypeSource?: 'manual' | 'auto' | string | null;
   /** Modo de manutenção ativo no agente. */
   maintenanceEnabled?: boolean;
   /** Motivo informado para o modo de manutenção. */

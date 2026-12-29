@@ -14,6 +14,8 @@ export interface AgentPlatformInput {
   isServer?: boolean | null;
   productType?: string | null;
   machineType?: string | null;
+  machineTypeOverride?: string | null;
+  machineTypeSource?: 'manual' | 'auto' | string | null;
   hasGraphicalSession?: boolean | null;
   displayServer?: 'x11' | 'wayland' | string | null;
 }
@@ -400,7 +402,8 @@ export function getLinuxDistroMeta(agent?: AgentPlatformInput | null): LinuxDist
 export function isAgentLinuxServer(agent?: AgentPlatformInput | null): boolean {
   if (!isLinuxAgent(agent)) return false;
 
-  if (typeof agent?.isServer === 'boolean') return agent.isServer;
+  const override = agent?.machineTypeOverride?.trim().toLowerCase();
+  if (override) return override === 'server';
 
   const machineType = agent?.machineType?.trim().toLowerCase();
   if (machineType === 'server') return true;
@@ -408,25 +411,20 @@ export function isAgentLinuxServer(agent?: AgentPlatformInput | null): boolean {
     return false;
   }
 
+  if (typeof agent?.isServer === 'boolean') return agent.isServer;
+
   if (agent?.hasGraphicalSession === true || Boolean(agent?.displayServer?.trim())) {
     return false;
   }
 
-  // HasGraphicalSession é bool não-nulo no backend (default false para agentes
-  // antigos/offline/tela bloqueada). Por isso a heurística da distro vem ANTES
-  // de `hasGraphicalSession === false`: evita classificar Zorin/Mint/Pop!_OS
-  // como servidor quando ainda não há sessão gráfica ativa reportada.
   const os = (agent?.operatingSystem ?? '').trim();
   if (os) {
     if (/\bserver\b/i.test(os) || LINUX_SERVER_DISTRO_PATTERNS.test(os)) return true;
     if (LINUX_DESKTOP_DISTRO_PATTERNS.test(os)) return false;
   }
 
-  if (agent?.hasGraphicalSession === false) {
-    return true;
-  }
-
-  return true;
+  // Fallback: quando não estiver claro, assume desktop por padrão.
+  return false;
 }
 
 /**

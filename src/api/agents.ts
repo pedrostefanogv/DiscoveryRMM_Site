@@ -477,4 +477,10 @@ export const agentsApi = {
 
   setMaintenanceBulk: (data: SetBulkAgentsMaintenanceRequest) =>
     api.patch<BulkMaintenanceResult>(`${BASE}/maintenance/bulk`, data),
+
+  setMachineType: (id: string, machineType: string | null) =>
+    api.patch<Agent>(`${BASE}/${id}/machine-type`, { machineType }),
+
+  setMachineTypeBulk: (agentIds: string[], machineType: string | null) =>
+    api.patch<{ updated: number }>(`${BASE}/machine-type/bulk`, { agentIds, machineType }),
 };

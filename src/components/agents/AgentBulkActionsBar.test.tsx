@@ -30,6 +30,7 @@ vi.mock('@/hooks/useAgents', () => ({
   useRestartAgent: () => ({ mutateAsync: spies.restart, isPending: false }),
   useShutdownAgent: () => ({ mutateAsync: spies.shutdown, isPending: false }),
   useWakeOnLan: () => ({ mutateAsync: spies.wakeOnLan, isPending: false }),
+  useSetBulkAgentsMachineType: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock('@/api', () => ({

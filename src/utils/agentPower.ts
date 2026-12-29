@@ -10,21 +10,23 @@ export type MachineType = 'notebook' | 'desktop' | 'tablet' | 'server' | 'unknow
 export interface AgentMachineLike {
   isLaptop?: boolean | null;
   machineType?: string | null;
+  machineTypeOverride?: string | null;
+  detectedMachineType?: string | null;
+  machineTypeSource?: 'manual' | 'auto' | string | null;
 }
 
 /**
  * Decide se o agente é notebook/tablet.
  *
- * `true` explícito marca. Quando o booleano não veio (linha antiga, agente que
- * só reportou o tipo), o vocabulário canônico `machineType` decide — é o MESMO
- * dado, e sem isso o selo/ícone de notebook sumiria numa máquina que o detalhe
- * mostra corretamente como "Notebook".
- *
- * `false` é resposta positiva ("é desktop") e vence. `null`/`undefined` é "NÃO
- * REPORTADO" (agente antigo, VM sem WMI, coleta inconclusiva) e não pode virar
- * "desktop" nem esconder o selo por engano — mesmo princípio do isServer (M272).
+ * `machineTypeOverride` manual vence tudo. Em seguida `true` explícito marca.
+ * Quando o booleano não veio (linha antiga, agente que só reportou o tipo), o
+ * vocabulário canônico `machineType` decide.
  */
 export function isAgentLaptop(agent: AgentMachineLike): boolean {
+  const override = agent.machineTypeOverride?.trim().toLowerCase();
+  if (override) {
+    return override === 'notebook' || override === 'tablet';
+  }
   if (agent.isLaptop === true) return true;
   if (agent.isLaptop === false) return false;
 

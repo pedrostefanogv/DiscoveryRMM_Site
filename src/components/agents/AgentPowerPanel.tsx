@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
+import toast from 'react-hot-toast';
 import type { AgentHeartbeatMetrics, BatteryInfo } from '@/api';
-import { BatteryGauge, Icon } from '@/components/ui';
+import { Badge, BatteryGauge, Icon, Select } from '@/components/ui';
+import { useSetAgentMachineType } from '@/hooks/useAgents';
 import { useNowTick } from '@/hooks/useNowTick';
 import { isHeartbeatTimestampFresh, useAgentHeartbeat } from '@/stores/heartbeatStore';
 import { isAgentLaptop, machineTypeLabel, resolveBatteryView } from '@/utils/agentPower';
@@ -16,6 +18,10 @@ interface AgentPowerPanelProps {
   batteries?: BatteryInfo[] | null;
   isLaptop?: boolean | null;
   machineType?: string | null;
+  machineTypeOverride?: string | null;
+  detectedMachineType?: string | null;
+  machineTypeSource?: 'manual' | 'auto' | string | null;
+  canManageMachineType?: boolean;
   /** Data da coleta do inventário, para rotular valor que NÃO é ao vivo. */
   inventoryCollectedAt?: string | null;
 }
@@ -35,12 +41,57 @@ interface AgentPowerPanelProps {
  * inventário roda a cada 24 h; mostrar aquele valor como se fosse atual diria
  * "na tomada" para um notebook já desplugado.
  */
+function MachineTypeEditor({
+  agentId,
+  machineTypeOverride,
+  detectedLabel,
+}: {
+  agentId: string;
+  machineTypeOverride?: string | null;
+  detectedLabel: string | null;
+}) {
+  const setMachineType = useSetAgentMachineType();
+  const handleMachineTypeChange = (nextValue: string) => {
+    const payload = nextValue === '' ? null : nextValue;
+    setMachineType.mutate(
+      { id: agentId, machineType: payload },
+      {
+        onSuccess: () => toast.success(payload ? 'Tipo de máquina atualizado.' : 'Tipo de máquina voltou para Automático.'),
+        onError: (err) => toast.error(err instanceof Error ? err.message : 'Erro ao atualizar tipo de máquina.'),
+      },
+    );
+  };
+
+  return (
+    <Select
+      aria-label="Tipo de máquina"
+      value={machineTypeOverride ?? ''}
+      disabled={setMachineType.isPending}
+      onChange={(e) => handleMachineTypeChange(e.target.value)}
+      options={[
+        {
+          value: '',
+          label: detectedLabel ? `Automático (${detectedLabel})` : 'Automático',
+        },
+        { value: 'server', label: 'Servidor' },
+        { value: 'desktop', label: 'Desktop / Workstation' },
+        { value: 'notebook', label: 'Notebook' },
+        { value: 'tablet', label: 'Tablet' },
+      ]}
+    />
+  );
+}
+
 export function AgentPowerPanel({
   agentId,
   fallbackMetrics,
   batteries,
   isLaptop,
   machineType,
+  machineTypeOverride,
+  detectedMachineType,
+  machineTypeSource,
+  canManageMachineType = false,
   inventoryCollectedAt,
 }: AgentPowerPanelProps) {
   const liveHeartbeat = useAgentHeartbeat(agentId);
@@ -81,14 +132,14 @@ export function AgentPowerPanel({
   }, [liveHeartbeat, fallbackMetrics, now]);
 
   const resolved = resolveBatteryView(liveMetrics, batteries);
-  const machineLabel = machineTypeLabel({ machineType, isLaptop });
-  // Mesma regra do card/listagem: booleano explícito OU o vocabulário canônico
-  // (notebook/tablet) — senão o ícone sumia para um tablet.
-  const isLaptopDevice = isAgentLaptop({ isLaptop, machineType });
+  const machineLabel = machineTypeLabel({ machineType, isLaptop, machineTypeOverride });
+  const isManual = machineTypeSource === 'manual' || Boolean(machineTypeOverride?.trim());
+  const detectedLabel = machineTypeLabel({ machineType: detectedMachineType ?? null, isLaptop: null });
+  // Mesma regra do card/listagem: override manual vence booleano e vocabulário canônico.
+  const isLaptopDevice = isAgentLaptop({ isLaptop, machineType, machineTypeOverride });
 
-  // Sem nada a dizer (agente antigo, sem inventário e sem bateria) a coluna não
-  // aparece: melhor vazio do que afirmando "desconhecido" em toda a frota.
-  if (!machineLabel && !resolved) return null;
+  // Sem nada a dizer e sem permissão para classificar manualmente, a coluna não aparece.
+  if (!machineLabel && !resolved && !canManageMachineType) return null;
 
   const isInventoryOnly = resolved?.source === 'inventory';
   const inventoryHint =
@@ -100,10 +151,25 @@ export function AgentPowerPanel({
     <div className="border-t border-border pt-4 sm:border-t-0 sm:border-l sm:border-border sm:pl-6 sm:pt-0">
       <dl className="space-y-3 text-sm">
         <div>
-          <dt className="text-muted">Tipo de máquina</dt>
-          <dd className="mt-0.5 flex items-center gap-1.5 text-foreground">
-            {isLaptopDevice && <Icon name="laptop_mac" className="h-4 w-4 shrink-0 text-accent" />}
-            {machineLabel ?? '—'}
+          <dt className="flex items-center gap-2 text-muted">
+            <span>Tipo de máquina</span>
+            <Badge color={isManual ? 'accent' : 'slate'}>
+              {isManual ? 'Manual' : 'Automático'}
+            </Badge>
+          </dt>
+          <dd className="mt-1 space-y-1.5 text-foreground">
+            {canManageMachineType ? (
+              <MachineTypeEditor
+                agentId={agentId}
+                machineTypeOverride={machineTypeOverride}
+                detectedLabel={detectedLabel}
+              />
+            ) : (
+              <span className="flex items-center gap-1.5">
+                {isLaptopDevice && <Icon name="laptop_mac" className="h-4 w-4 shrink-0 text-accent" />}
+                {machineLabel ?? '—'}
+              </span>
+            )}
           </dd>
         </div>
 

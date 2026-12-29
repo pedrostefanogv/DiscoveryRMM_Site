@@ -130,33 +130,59 @@ const laptopIcon = () => <Icon name="laptop_mac" className="h-5 w-5 text-accent"
  * Antes o card mostrava sempre o ícone do SO (desktop_windows no Windows), então
  * um notebook ficava indistinguível de um desktop na listagem.
  */
+export function isAgentManualMachineType(agent: AgentMachineLike): boolean {
+  return agent.machineTypeSource === 'manual' || Boolean(agent.machineTypeOverride?.trim());
+}
+
 /**
  * Tooltip do ícone do dispositivo. Mantém o rótulo explícito de `machineType`
- * quando reportado e adiciona diferenciação de Servidor/Desktop para Linux.
+ * quando reportado, diferencia Servidor/Desktop para Linux e indica se a
+ * classificação é Automática ou Manual.
  */
 export function getAgentDeviceTooltip(agent: AgentOsIdentity & AgentMachineLike): string | undefined {
+  const sourceLabel = isAgentManualMachineType(agent) ? 'Manual' : 'Automático';
   const deviceTypeLabel = machineTypeLabel(agent);
-  if (deviceTypeLabel) return `Dispositivo: ${deviceTypeLabel}`;
+  if (deviceTypeLabel) return `Dispositivo: ${deviceTypeLabel} · ${sourceLabel}`;
   if (isLinuxAgent(agent)) {
-    return isAgentLinuxServer(agent) ? 'Dispositivo: Servidor Linux' : 'Dispositivo: Desktop Linux';
+    const label = isAgentLinuxServer(agent) ? 'Servidor Linux' : 'Desktop / Workstation Linux';
+    return `Dispositivo: ${label} · ${sourceLabel}`;
   }
   return undefined;
 }
 
 function isExplicitServer(agent: AgentOsIdentity & AgentMachineLike): boolean {
+  const override = agent.machineTypeOverride?.trim().toLowerCase();
+  if (override) return override === 'server';
   if (isAgentWindowsServer(agent)) return true;
   if (agent.isServer === true) return true;
   return agent.machineType?.trim().toLowerCase() === 'server';
 }
 
+function isExplicitTablet(agent: AgentMachineLike): boolean {
+  const effective = (agent.machineTypeOverride ?? agent.machineType)?.trim().toLowerCase();
+  return effective === 'tablet';
+}
+
+export function resolveEffectiveMachineType(
+  agent: AgentOsIdentity & AgentMachineLike,
+): 'server' | 'desktop' | 'notebook' | 'tablet' {
+  if (isExplicitServer(agent)) return 'server';
+  if (isExplicitTablet(agent)) return 'tablet';
+  if (isAgentLaptop(agent)) return 'notebook';
+  if (isAgentLinuxServer(agent)) return 'server';
+  return 'desktop';
+}
+
 export function getAgentDeviceIcon(
   agent: AgentOsIdentity & AgentMachineLike,
 ) {
-  if (isAgentWindowsServer(agent)) return windowsServerIcon();
   if (isExplicitServer(agent)) return isLinuxAgent(agent) ? linuxServerIcon() : windowsServerIcon();
+  if (isExplicitTablet(agent)) return <Icon name="devices" className="h-5 w-5 text-accent" />;
   if (isAgentLaptop(agent)) return laptopIcon();
   if (isAgentLinuxServer(agent)) return linuxServerIcon();
   if (isLinuxAgent(agent)) return linuxDesktopIcon();
+  const override = agent.machineTypeOverride?.trim().toLowerCase();
+  if (override === 'desktop') return <Icon name="desktop_windows" className="h-5 w-5 text-primary" />;
   return getAgentOsIcon(agent.operatingSystem, agent.isServer, agent.platform);
 }
 
@@ -166,6 +192,7 @@ export function getAgentDeviceIcon(
  */
 export function getAgentDeviceIconBoxClass(agent: AgentOsIdentity & AgentMachineLike): string {
   if (isExplicitServer(agent)) return 'bg-warning/15';
+  if (isExplicitTablet(agent)) return 'bg-accent/15';
   if (isAgentLaptop(agent)) return 'bg-accent/15';
   if (isAgentLinuxServer(agent)) return 'bg-warning/15';
   if (isLinuxAgent(agent)) return 'bg-sky-500/15';
@@ -339,11 +366,18 @@ export function AgentCard({
           />
         )}
         <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg ${getAgentDeviceIconBoxClass(agent)}`}
+          className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-lg ${getAgentDeviceIconBoxClass(agent)}`}
           title={deviceTooltip}
         >
-          {/* Servidor > notebook/tablet > SO (campos dedicados vencem o texto). */}
+          {/* Servidor > tablet/notebook > SO (override manual vence tudo). */}
           {getAgentDeviceIcon(agent)}
+          {isAgentManualMachineType(agent) && (
+            <span
+              aria-label="Tipo de máquina definido manualmente"
+              data-testid="machine-type-manual-dot"
+              className="absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full bg-foreground/50 ring-1 ring-surface"
+            />
+          )}
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold text-foreground transition-colors group-hover:text-primary">{displayName}</p>

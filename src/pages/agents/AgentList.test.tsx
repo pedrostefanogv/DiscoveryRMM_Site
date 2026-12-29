@@ -105,6 +105,7 @@ vi.mock('react-hot-toast', () => ({
 
 vi.mock('@/hooks/useAgents', () => ({
   useDeleteAgent: () => ({ mutateAsync: deleteMock, isPending: false }),
+  useSetAgentMachineType: () => ({ mutate: vi.fn(), isPending: false }),
   useRestoreAgent: () => ({ mutateAsync: restoreMock, isPending: false }),
   usePurgeAgent: () => ({ mutateAsync: purgeMock, isPending: false }),
   useRequestDecommission: () => ({ mutateAsync: vi.fn(), isPending: false }),

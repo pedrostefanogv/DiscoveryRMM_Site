@@ -473,7 +473,7 @@ describe('AgentCard — sem selo textual de notebook', () => {
   it('mantém o tipo da máquina no title do ícone', () => {
     render(<AgentCard agent={buildAgent({ isLaptop: true, machineType: 'notebook' })} now={Date.now()} />);
 
-    expect(screen.getByTitle('Dispositivo: Notebook')).toBeTruthy();
+    expect(screen.getByTitle('Dispositivo: Notebook · Automático')).toBeTruthy();
   });
 
   it('não inventa title quando o tipo não foi reportado', () => {
@@ -541,9 +541,10 @@ describe('AgentCard — diferenciação visual Linux servidor vs desktop', () =>
     const serverRender = render(
       <AgentCard
         agent={buildAgent({
-          operatingSystem: 'Ubuntu',
+          operatingSystem: 'Ubuntu Server',
           osVersion: '24.04',
           platform: 'linux',
+          isServer: true,
           hasGraphicalSession: false,
         })}
         now={Date.now()}
@@ -551,7 +552,7 @@ describe('AgentCard — diferenciação visual Linux servidor vs desktop', () =>
     );
     const serverBox = serverRender.container.querySelector('.h-11.w-11') as HTMLElement;
     const serverSig = iconSignature(serverBox);
-    expect(screen.getByTitle('Dispositivo: Servidor Linux')).toBeTruthy();
+    expect(screen.getByTitle('Dispositivo: Servidor Linux · Automático')).toBeTruthy();
     serverRender.unmount();
 
     const desktopRender = render(
@@ -568,7 +569,7 @@ describe('AgentCard — diferenciação visual Linux servidor vs desktop', () =>
     );
     const desktopBox = desktopRender.container.querySelector('.h-11.w-11') as HTMLElement;
     const desktopSig = iconSignature(desktopBox);
-    expect(screen.getByTitle('Dispositivo: Desktop Linux')).toBeTruthy();
+    expect(screen.getByTitle('Dispositivo: Desktop / Workstation Linux · Automático')).toBeTruthy();
     expect(desktopSig).not.toBe(serverSig);
     desktopRender.unmount();
   });
@@ -586,7 +587,44 @@ describe('AgentCard — diferenciação visual Linux servidor vs desktop', () =>
       />,
     );
 
-    expect(screen.getByTitle('Dispositivo: Desktop Linux')).toBeTruthy();
+    expect(screen.getByTitle('Dispositivo: Desktop / Workstation Linux · Automático')).toBeTruthy();
+  });
+
+  it('assume Desktop Linux por padrão quando Ubuntu não traz sinais de servidor', () => {
+    render(
+      <AgentCard
+        agent={buildAgent({
+          operatingSystem: 'Ubuntu',
+          osVersion: '24.04',
+          platform: 'linux',
+          hasGraphicalSession: false,
+        })}
+        now={Date.now()}
+      />,
+    );
+
+    expect(screen.getByTitle('Dispositivo: Desktop / Workstation Linux · Automático')).toBeTruthy();
+    expect(screen.queryByTestId('machine-type-manual-dot')).toBeNull();
+  });
+
+  it('override manual vence telemetria e exibe micro-ponto discreto no ícone', () => {
+    render(
+      <AgentCard
+        agent={buildAgent({
+          operatingSystem: 'Zorin OS',
+          osVersion: '18',
+          platform: 'linux',
+          isServer: true,
+          machineType: 'desktop',
+          machineTypeOverride: 'desktop',
+          machineTypeSource: 'manual',
+        })}
+        now={Date.now()}
+      />,
+    );
+
+    expect(screen.getByTitle('Dispositivo: Desktop · Manual')).toBeTruthy();
+    expect(screen.getByTestId('machine-type-manual-dot')).toBeTruthy();
   });
 
   it('prioriza ícone de notebook em Linux com isLaptop=true sem isServer explícito', () => {

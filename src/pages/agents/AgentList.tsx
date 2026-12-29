@@ -13,13 +13,13 @@ import {
 import toast from 'react-hot-toast';
 import { useClients } from '@/hooks/useClients';
 import { useAllSites } from '@/hooks/useSites';
-import { getDeleteAgentErrorMessage, getPurgeAgentErrorMessage, useApproveZeroTouch, useDeleteAgent, useDeletedAgents, usePowerAction, usePurgeAgent, useRecoverAgent, useRequestDecommission, useRestartAgent, useRestoreAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
+import { getDeleteAgentErrorMessage, getPurgeAgentErrorMessage, useApproveZeroTouch, useDeleteAgent, useDeletedAgents, usePowerAction, usePurgeAgent, useRecoverAgent, useRequestDecommission, useRestartAgent, useRestoreAgent, useSetAgentMachineType, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import { ApiError, agentUpdatesApi, agentsApi } from '@/api';
 import { Icon, Badge, ErrorDisplay, Input, Select, StatCard, Modal, MobileFilterDrawer, PageHeader, SkeletonCard, EmptyState, Button, ConfirmDialog, Pagination } from '@/components/ui';
 import { useIsBelowSm } from '@/hooks/useMediaQuery';
 import { TransferAgentModal } from '@/components/agents/TransferAgentModal';
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
-import { AgentCard, formatDateBrazil } from '@/components/agents/AgentCard';
+import { AgentCard, formatDateBrazil, resolveEffectiveMachineType } from '@/components/agents/AgentCard';
 import { AgentListView } from '@/components/agents/AgentListView';
 import PowerActionModal from '@/components/agents/PowerActionModal';
 import UpdatePowerActionModal from '@/components/agents/UpdatePowerActionModal';
@@ -53,6 +53,7 @@ type AgentWithClient = Agent & { clientName: string; clientId: string; siteName?
 type ContextMenuState = { x: number; y: number; agent: AgentWithClient } | null;
 type ProvisioningFilter = 'all' | 'pendingApproval' | 'approved' | 'deleted';
 type PlatformFilter = 'all' | 'windows' | 'linux';
+type MachineTypeFilter = 'all' | 'server' | 'desktop' | 'notebook' | 'tablet';
 type AgentSortField = 'name' | 'site' | 'client' | 'lastSeen' | 'status';
 type SortDirection = 'asc' | 'desc';
 const DELETED_PAGE_SIZE = 200;
@@ -169,6 +170,7 @@ export default function AgentList() {
   const { natsConnected } = useRealtimeStatus();
   const clients = useClients();
   const deleteAgent = useDeleteAgent();
+  const setAgentMachineType = useSetAgentMachineType();
   const restoreAgent = useRestoreAgent();
   const purgeAgent = usePurgeAgent();
   const requestDecommission = useRequestDecommission();
@@ -209,6 +211,10 @@ export default function AgentList() {
   const [filterPlatform, setFilterPlatform] = useState<PlatformFilter>(() => {
     const raw = searchParams.get('platform');
     return raw === 'windows' || raw === 'linux' ? raw : 'all';
+  });
+  const [filterMachineType, setFilterMachineType] = useState<MachineTypeFilter>(() => {
+    const raw = searchParams.get('type');
+    return raw === 'server' || raw === 'desktop' || raw === 'notebook' || raw === 'tablet' ? raw : 'all';
   });
   const [filterLabel, setFilterLabel] = useState(() => searchParams.get('label') ?? '');
   // Filtro/coluna por campo customizado do agente (campos visíveis no portal).
@@ -298,6 +304,7 @@ export default function AgentList() {
   const [updatingAgentId, setUpdatingAgentId] = useState<string | null>(null);
   const [transferAgent, setTransferAgent] = useState<AgentWithClient | null>(null);
   const [maintenanceModal, setMaintenanceModal] = useState<{ agent: AgentWithClient; mode: 'enable' | 'disable' } | null>(null);
+  const [machineTypeModal, setMachineTypeModal] = useState<{ agent: AgentWithClient; value: string } | null>(null);
   const [powerActionAgent, setPowerActionAgent] = useState<{ agent: AgentWithClient; action: "restart" | "shutdown" } | null>(null);
   const [updatePowerAction, setUpdatePowerAction] = useState<{ agent: AgentWithClient; action: "restart" | "shutdown" } | null>(null);
   // Verbo de energia genérico pendente de confirmação (BIOS/UEFI, Opções
@@ -1142,6 +1149,7 @@ export default function AgentList() {
     if (filterProvisioning === 'approved' && a.zeroTouchPending) return false;
     if (filterPlatform === 'linux' && !isLinuxAgent(a)) return false;
     if (filterPlatform === 'windows' && getAgentPlatform(a) !== 'windows') return false;
+    if (filterMachineType !== 'all' && resolveEffectiveMachineType(a) !== filterMachineType) return false;
     if (filterLabel && !labelFilterIds.has(a.id)) return false;
     if (
       filterCustomField
@@ -1169,7 +1177,7 @@ export default function AgentList() {
       );
     }
     return true;
-  }), [agentsWithStableIp, filterStatus, filterClient, filterSite, filterProvisioning, filterPlatform, deferredSearch, filterLabel, labelFilterIds, labelsByAgentId, filterCustomField, filterCustomFieldValue, customFieldIndex, now]);
+  }), [agentsWithStableIp, filterStatus, filterClient, filterSite, filterProvisioning, filterPlatform, filterMachineType, deferredSearch, filterLabel, labelFilterIds, labelsByAgentId, filterCustomField, filterCustomFieldValue, customFieldIndex, now]);
 
   const filtered = useMemo(
     () => [...baseFiltered].sort((a, b) => compareAgentsBySort(a, b, sortBy, sortDirection, now)),
@@ -1211,6 +1219,7 @@ export default function AgentList() {
     if (filterStatus !== 'all') next.set('status', filterStatus);
     if (filterProvisioning !== 'all') next.set('prov', filterProvisioning);
     if (filterPlatform !== 'all') next.set('platform', filterPlatform);
+    if (filterMachineType !== 'all') next.set('type', filterMachineType);
     if (filterLabel) next.set('label', filterLabel);
     if (filterCustomField) next.set('cf', filterCustomField);
     if (filterCustomFieldValue) next.set('cfv', filterCustomFieldValue);
@@ -1226,6 +1235,7 @@ export default function AgentList() {
     filterStatus,
     filterProvisioning,
     filterPlatform,
+    filterMachineType,
     filterLabel,
     filterCustomField,
     filterCustomFieldValue,
@@ -1259,6 +1269,7 @@ export default function AgentList() {
     filterStatus !== 'all' ||
     filterProvisioning !== 'all' ||
     filterPlatform !== 'all' ||
+    filterMachineType !== 'all' ||
     filterLabel ||
     filterCustomField,
   );
@@ -1270,6 +1281,7 @@ export default function AgentList() {
     setFilterStatus('all');
     setFilterProvisioning('all');
     setFilterPlatform('all');
+    setFilterMachineType('all');
     setFilterLabel('');
     setFilterCustomField('');
     setFilterCustomFieldValue('');
@@ -1351,6 +1363,14 @@ export default function AgentList() {
     { value: 'all', label: 'Todas as plataformas' },
     { value: 'windows', label: 'Windows' },
     { value: 'linux', label: 'Linux' },
+  ];
+
+  const machineTypeFilterOptions = [
+    { value: 'all', label: 'Todos os tipos' },
+    { value: 'server', label: 'Servidores' },
+    { value: 'desktop', label: 'Desktops / Workstations' },
+    { value: 'notebook', label: 'Notebooks' },
+    { value: 'tablet', label: 'Tablets' },
   ];
 
   const sortOptions: Array<{ value: AgentSortField; label: string }> = [
@@ -1580,6 +1600,14 @@ export default function AgentList() {
                 disabled={showDeleted}
                 onChange={e => setFilterPlatform(e.target.value as PlatformFilter)}
               />
+              <Select
+                label="Tipo de máquina"
+                aria-label="Filtrar por tipo de máquina"
+                options={machineTypeFilterOptions}
+                value={filterMachineType}
+                disabled={showDeleted}
+                onChange={e => setFilterMachineType(e.target.value as MachineTypeFilter)}
+              />
             </MobileFilterDrawer>
           ) : (
             <>
@@ -1626,6 +1654,14 @@ export default function AgentList() {
                 value={filterPlatform}
                 disabled={showDeleted}
                 onChange={e => setFilterPlatform(e.target.value as PlatformFilter)}
+              />
+              <Select
+                fullWidth={false}
+                aria-label="Filtrar por tipo de máquina"
+                options={machineTypeFilterOptions}
+                value={filterMachineType}
+                disabled={showDeleted}
+                onChange={e => setFilterMachineType(e.target.value as MachineTypeFilter)}
               />
             </>
           )}
@@ -2321,6 +2357,22 @@ export default function AgentList() {
                 onClick={() => {
                   const target = contextMenu.agent;
                   setContextMenu(null);
+                  setMachineTypeModal({
+                    agent: target,
+                    value: target.machineTypeOverride ?? '',
+                  });
+                }}
+              >
+                <Icon name="devices" className="h-4 w-4" />
+                Tipo de máquina
+              </button>
+            )}
+            {canManageAgent && (
+              <button
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
+                onClick={() => {
+                  const target = contextMenu.agent;
+                  setContextMenu(null);
                   setMaintenanceModal({
                     agent: target,
                     mode: target.maintenanceEnabled ? 'disable' : 'enable',
@@ -2572,6 +2624,56 @@ export default function AgentList() {
         }
         onClose={() => setMaintenanceModal(null)}
       />
+
+      <Modal
+        open={machineTypeModal !== null}
+        onClose={() => { if (!setAgentMachineType.isPending) setMachineTypeModal(null); }}
+        title="Definir tipo de máquina"
+      >
+        {machineTypeModal && (
+          <div className="space-y-4">
+            <p className="text-sm text-muted">
+              Agente: <strong className="text-foreground">{machineTypeModal.agent.displayName ?? machineTypeModal.agent.hostname}</strong>
+            </p>
+            <Select
+              label="Tipo de máquina"
+              value={machineTypeModal.value}
+              onChange={(e) => setMachineTypeModal(current => (current ? { ...current, value: e.target.value } : null))}
+              options={[
+                { value: '', label: 'Automático (detecção do agente)' },
+                { value: 'server', label: 'Servidor' },
+                { value: 'desktop', label: 'Desktop / Workstation' },
+                { value: 'notebook', label: 'Notebook' },
+                { value: 'tablet', label: 'Tablet' },
+              ]}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" disabled={setAgentMachineType.isPending} onClick={() => setMachineTypeModal(null)}>
+                Cancelar
+              </Button>
+              <Button
+                loading={setAgentMachineType.isPending}
+                onClick={() => {
+                  const target = machineTypeModal;
+                  const payload = target.value === '' ? null : target.value;
+                  setAgentMachineType.mutate(
+                    { id: target.agent.id, machineType: payload },
+                    {
+                      onSuccess: () => {
+                        toast.success(payload ? 'Tipo de máquina atualizado.' : 'Tipo de máquina voltou para Automático.');
+                        setMachineTypeModal(null);
+                      },
+                      onError: (err) => toast.error(err instanceof Error ? err.message : 'Erro ao atualizar tipo de máquina.'),
+                    },
+                  );
+                }}
+              >
+                Salvar
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

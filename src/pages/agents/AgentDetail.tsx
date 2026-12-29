@@ -2116,6 +2116,10 @@ export default function AgentDetail() {
                   batteries={hw.data?.batteries}
                   isLaptop={a.isLaptop ?? hw.data?.hardware?.isLaptop ?? null}
                   machineType={a.machineType ?? hw.data?.hardware?.machineType ?? null}
+                  machineTypeOverride={a.machineTypeOverride ?? null}
+                  detectedMachineType={a.detectedMachineType ?? hw.data?.hardware?.machineType ?? null}
+                  machineTypeSource={a.machineTypeSource ?? 'auto'}
+                  canManageMachineType={canManageAgent}
                   inventoryCollectedAt={hw.data?.hardware?.inventoryCollectedAt ?? null}
                 />
                 </div>

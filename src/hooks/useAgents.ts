@@ -819,3 +819,26 @@ export function useSetBulkAgentsMaintenance() {
     },
   });
 }
+
+export function useSetAgentMachineType() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, machineType }: { id: string; machineType: string | null }) =>
+      agentsApi.setMachineType(id, machineType),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: KEYS.all });
+      qc.invalidateQueries({ queryKey: KEYS.detail(vars.id) });
+    },
+  });
+}
+
+export function useSetBulkAgentsMachineType() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ agentIds, machineType }: { agentIds: string[]; machineType: string | null }) =>
+      agentsApi.setMachineTypeBulk(agentIds, machineType),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: KEYS.all });
+    },
+  });
+}

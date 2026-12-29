@@ -6,6 +6,7 @@ import {
   getAgentDeviceIcon,
   getAgentDeviceIconBoxClass,
   getAgentDeviceTooltip,
+  isAgentManualMachineType,
   type AgentCardAgent,
 } from './AgentCard';
 import { getAgentLastSeen, isAgentOnlineNow, isAgentStaleNow } from '@/utils/agentStatus';
@@ -148,11 +149,18 @@ export function AgentListView({
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-3">
                     <div
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${getAgentDeviceIconBoxClass(a)}`}
+                      className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${getAgentDeviceIconBoxClass(a)}`}
                       title={deviceTooltip}
                     >
                       {/* Mesma regra do card: servidor > notebook/tablet > SO. */}
                       {getAgentDeviceIcon(a)}
+                      {isAgentManualMachineType(a) && (
+                        <span
+                          aria-label="Tipo de máquina definido manualmente"
+                          data-testid="machine-type-manual-dot"
+                          className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-foreground/50 ring-1 ring-surface"
+                        />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <p className="truncate font-medium text-foreground">{displayName}</p>

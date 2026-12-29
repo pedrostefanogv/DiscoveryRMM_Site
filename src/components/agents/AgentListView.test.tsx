@@ -98,7 +98,7 @@ describe('AgentListView — notebook e energia', () => {
 
     // O selo textual saiu (o ícone já distingue); o tipo fica no title.
     expect(screen.queryByText('Notebook')).toBeNull();
-    expect(screen.getByTitle('Dispositivo: Notebook')).toBeTruthy();
+    expect(screen.getByTitle('Dispositivo: Notebook · Automático')).toBeTruthy();
   });
 
   it('não mostra title de tipo quando não reportado (null)', () => {
@@ -144,7 +144,7 @@ describe('AgentListView — badge de SO e Linux servidor/desktop', () => {
       <AgentListView
         agents={[
           buildAgent({ id: 'w1', operatingSystem: 'Windows 11 Pro', osVersion: '10.0 (26H2)' }),
-          buildAgent({ id: 'l1', operatingSystem: 'Ubuntu', osVersion: '24.04', platform: 'linux', hasGraphicalSession: false }),
+          buildAgent({ id: 'l1', operatingSystem: 'Ubuntu', osVersion: '24.04', platform: 'linux', isServer: true, hasGraphicalSession: false }),
           buildAgent({ id: 'l2', operatingSystem: 'Zorin OS', osVersion: '18', platform: 'linux', hasGraphicalSession: true }),
         ]}
         now={Date.now()}
@@ -157,7 +157,7 @@ describe('AgentListView — badge de SO e Linux servidor/desktop', () => {
     expect(screen.getByText('24.04')).toBeTruthy();
     expect(screen.getByText('Zorin')).toBeTruthy();
     expect(screen.getByText('18')).toBeTruthy();
-    expect(screen.getByTitle('Dispositivo: Servidor Linux')).toBeTruthy();
-    expect(screen.getByTitle('Dispositivo: Desktop Linux')).toBeTruthy();
+    expect(screen.getByTitle('Dispositivo: Servidor Linux · Automático')).toBeTruthy();
+    expect(screen.getByTitle('Dispositivo: Desktop / Workstation Linux · Automático')).toBeTruthy();
   });
 });

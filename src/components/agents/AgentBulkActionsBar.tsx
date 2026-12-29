@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 
 import toast from 'react-hot-toast';
 import { agentUpdatesApi, agentsApi } from '@/api';
-import { Icon, Button } from '@/components/ui';
+import { Icon, Button, Modal, Select } from '@/components/ui';
 import { useSendAgentNotification } from '@/hooks/useAgentAlerts';
-import { useRestartAgent, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
+import { useRestartAgent, useSetBulkAgentsMachineType, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
 import { useAuthorization } from '@/auth/authorization';
 import { isAgentOnlineNow } from '@/utils/agentStatus';
 import { formatBulkResult, runBulkAgentAction } from '@/utils/bulkAgentActions';
@@ -51,6 +51,7 @@ export function AgentBulkActionsBar({
   const restartAgent = useRestartAgent();
   const shutdownAgent = useShutdownAgent();
   const wakeOnLan = useWakeOnLan();
+  const setBulkMachineType = useSetBulkAgentsMachineType();
   const { hasAnyPermission } = useAuthorization();
   // Executar nos agentes é Agents.Execute (mesma checagem do broadcast por
   // escopo no cabeçalho da página). Patches/energia/notificação/WoL/refresh-data
@@ -78,6 +79,8 @@ export function AgentBulkActionsBar({
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [powerAction, setPowerAction] = useState<BulkPowerAction | null>(null);
   const [maintenanceMode, setMaintenanceMode] = useState<'enable' | 'disable' | null>(null);
+  const [machineTypeOpen, setMachineTypeOpen] = useState(false);
+  const [machineTypeValue, setMachineTypeValue] = useState<string>('');
   const [preloadOpen, setPreloadOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -103,6 +106,7 @@ export function AgentBulkActionsBar({
     setNotifyOpen(false);
     setPowerAction(null);
     setMaintenanceMode(null);
+    setMachineTypeOpen(false);
   }, [agents.length]);
 
   if (agents.length === 0) return null;
@@ -285,6 +289,19 @@ export function AgentBulkActionsBar({
         <Button
           size="sm"
           variant="ghost"
+          onClick={() => {
+            setMachineTypeValue('');
+            setMachineTypeOpen(true);
+          }}
+          disabled={!canManageMaintenance || busyAction !== null}
+          title={!canManageMaintenance ? 'Sem permissão para editar agentes' : 'Definir tipo de máquina em lote'}
+        >
+          <Icon name="devices" className="h-4 w-4" /> Tipo de máquina
+        </Button>
+
+        <Button
+          size="sm"
+          variant="ghost"
           onClick={() => setMaintenanceMode('enable')}
           disabled={!canManageMaintenance || busyAction !== null}
           title={!canManageMaintenance ? 'Sem permissão para gerenciar manutenção' : 'Colocar selecionados em modo de manutenção'}
@@ -352,6 +369,52 @@ export function AgentBulkActionsBar({
         onClose={() => setMaintenanceMode(null)}
         onSuccess={onClear}
       />
+
+      <Modal
+        open={machineTypeOpen}
+        onClose={() => setMachineTypeOpen(false)}
+        title="Definir tipo de máquina"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted">
+            Aplicar classificação em <strong>{agents.length}</strong> agente(s) selecionado(s).
+          </p>
+          <Select
+            label="Tipo de máquina"
+            value={machineTypeValue}
+            onChange={(e) => setMachineTypeValue(e.target.value)}
+            options={[
+              { value: '', label: 'Automático (detecção do agente)' },
+              { value: 'server', label: 'Servidor' },
+              { value: 'desktop', label: 'Desktop / Workstation' },
+              { value: 'notebook', label: 'Notebook' },
+              { value: 'tablet', label: 'Tablet' },
+            ]}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setMachineTypeOpen(false)}>Cancelar</Button>
+            <Button
+              loading={setBulkMachineType.isPending}
+              onClick={() => {
+                const payload = machineTypeValue === '' ? null : machineTypeValue;
+                setBulkMachineType.mutate(
+                  { agentIds: agents.map((a) => a.id), machineType: payload },
+                  {
+                    onSuccess: (res) => {
+                      toast.success(`Tipo de máquina atualizado em ${res.updated} agente(s).`);
+                      setMachineTypeOpen(false);
+                      onClear();
+                    },
+                    onError: (err) => toast.error(err instanceof Error ? err.message : 'Erro ao atualizar tipo de máquina em lote.'),
+                  },
+                );
+              }}
+            >
+              Aplicar
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <P2pPreloadModal
         open={preloadOpen}
