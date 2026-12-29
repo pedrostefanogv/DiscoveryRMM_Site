@@ -259,7 +259,7 @@ export function CreateDeployTokenModal({
                       Com sudo
                     </button>
                   </div>
-                  <Button variant="secondary" size="sm" onClick={() => { void handleCopyLinux(); }}>
+                  <Button variant="secondary" size="sm" disabled={!linuxInstallCommand} onClick={() => { void handleCopyLinux(); }}>
                     <Icon name={copiedKey === 'linux' ? 'check' : 'content_copy'} className="h-3.5 w-3.5" />
                     {copiedKey === 'linux' ? 'Copiado' : 'Copiar Linux'}
                   </Button>

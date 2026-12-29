@@ -437,12 +437,14 @@ export function getAgentOsBadge(agent?: AgentPlatformInput | null): AgentOsBadge
   if (platform === 'macos') return MACOS_BADGE_META;
   if (platform === 'windows') {
     const productType = agent?.productType?.trim();
+    const hasManualOverride =
+      agent?.machineTypeSource === 'manual' || Boolean(agent?.machineTypeOverride?.trim());
     const isWinServer =
       productType === '2' || productType === '3'
         ? true
         : productType === '1'
           ? false
-          : typeof agent?.isServer === 'boolean'
+          : !hasManualOverride && typeof agent?.isServer === 'boolean'
             ? agent.isServer
             : isWindowsServerText(agent?.operatingSystem);
     return isWinServer ? WINDOWS_SERVER_BADGE_META : WINDOWS_BADGE_META;

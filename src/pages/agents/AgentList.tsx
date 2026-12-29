@@ -1553,6 +1553,7 @@ export default function AgentList() {
                 filterStatus !== 'all' ? filterStatus : '',
                 filterProvisioning !== 'all' ? filterProvisioning : '',
                 filterPlatform !== 'all' ? filterPlatform : '',
+                filterMachineType !== 'all' ? filterMachineType : '',
               ].filter(Boolean).length}
               onClear={clearAllFilters}
             >

@@ -60,7 +60,7 @@ const MACHINE_TYPE_LABELS: Record<string, string> = {
  * — a UI mostra "—", nunca um rótulo inventado.
  */
 export function machineTypeLabel(agent: AgentMachineLike): string | null {
-  const raw = agent.machineType?.trim().toLowerCase();
+  const raw = (agent.machineTypeOverride ?? agent.machineType)?.trim().toLowerCase();
   if (!raw) return null;
   return MACHINE_TYPE_LABELS[raw] ?? null;
 }

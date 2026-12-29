@@ -154,8 +154,12 @@ function isExplicitServer(agent: AgentOsIdentity & AgentMachineLike): boolean {
   const override = agent.machineTypeOverride?.trim().toLowerCase();
   if (override) return override === 'server';
   if (isAgentWindowsServer(agent)) return true;
+  const rawType = agent.machineType?.trim().toLowerCase();
+  if (isLinuxAgent(agent) && (rawType === 'desktop' || rawType === 'notebook' || rawType === 'tablet')) {
+    return false;
+  }
   if (agent.isServer === true) return true;
-  return agent.machineType?.trim().toLowerCase() === 'server';
+  return rawType === 'server';
 }
 
 function isExplicitTablet(agent: AgentMachineLike): boolean {
