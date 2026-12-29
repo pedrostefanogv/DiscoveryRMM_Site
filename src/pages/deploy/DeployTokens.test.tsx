@@ -547,7 +547,7 @@ describe('DeployTokens', () => {
     renderPage('/deploy?client=c1&site=s1');
 
     expect(screen.getByText('Zero-touch sem código')).toBeTruthy();
-    expect(screen.getByText(/Não usa o token nem o servidor do convite acima/i)).toBeTruthy();
+    expect(screen.getByText(/Não usa o token nem o servidor de convite/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Baixar instalador zero-touch/i }));
 

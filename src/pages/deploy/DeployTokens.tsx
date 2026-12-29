@@ -710,6 +710,38 @@ export default function DeployTokens() {
         description="Gere convites por cliente e site para Windows, Linux ou envio por e-mail, e gerencie os tokens emitidos."
       />
 
+      <section className="rounded-xl border border-dashed border-border bg-surface/60 px-4 py-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-semibold text-foreground">Zero-touch sem código</h3>
+            <p className="text-xs text-muted">
+              Instalador genérico para máquinas sem convite. Não usa o token nem o servidor de convite.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleDownloadGenericInstaller}
+              loading={downloadGenericInstaller.isPending}
+            >
+              <Icon name="download" className="h-4 w-4" />
+              Baixar instalador zero-touch
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              title="Ação de manutenção: força um novo build do agente de atualização."
+              onClick={() => refreshAgentUpdateBuild.mutate()}
+              loading={refreshAgentUpdateBuild.isPending}
+            >
+              <Icon name="refresh" className="h-4 w-4" />
+              Rebuildar agente de atualização
+            </Button>
+          </div>
+        </div>
+      </section>
+
       <Card>
         <CardHeader
           title="Escopo de operação"
@@ -897,38 +929,6 @@ export default function DeployTokens() {
                 </div>
               </Card>
             )}
-
-            <section className="rounded-xl border border-dashed border-border bg-surface/60 p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-0.5">
-                  <h3 className="text-sm font-semibold text-foreground">Zero-touch sem código</h3>
-                  <p className="text-xs text-muted">
-                    Instalador genérico para máquinas sem convite. Não usa o token nem o servidor do convite acima.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleDownloadGenericInstaller}
-                    loading={downloadGenericInstaller.isPending}
-                  >
-                    <Icon name="download" className="h-4 w-4" />
-                    Baixar instalador zero-touch
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    title="Ação de manutenção: força um novo build do agente de atualização."
-                    onClick={() => refreshAgentUpdateBuild.mutate()}
-                    loading={refreshAgentUpdateBuild.isPending}
-                  >
-                    <Icon name="refresh" className="h-4 w-4" />
-                    Rebuildar agente de atualização
-                  </Button>
-                </div>
-              </div>
-            </section>
           </div>
         ) : (
           <div className="space-y-4">

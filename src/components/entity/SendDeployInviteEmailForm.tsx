@@ -105,7 +105,7 @@ export function SendDeployInviteEmailForm({
       return `Endereço de e-mail inválido: ${invalid}`;
     }
     if (!attachDagentFile && !includeDeepLink && !includeInstallCommand) {
-      return 'Selecione ao menos uma forma de registro (arquivo .dagent, link/código de registro ou comando PowerShell).';
+      return 'Selecione ao menos uma forma de registro (arquivo .dagent, link/código de registro ou comando PowerShell/Bash).';
     }
     return null;
   }
@@ -249,7 +249,7 @@ export function SendDeployInviteEmailForm({
             }}
             className="rounded border-border bg-surface-light"
           />
-          Incluir comando PowerShell de uma linha (para uso técnico)
+          Incluir comandos PowerShell (Windows) e Bash (Linux) de uma linha (para uso técnico)
         </label>
       </div>
 
