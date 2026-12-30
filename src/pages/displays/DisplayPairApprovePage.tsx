@@ -10,6 +10,7 @@ import {
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import { Button, Icon } from "@/components/ui";
+import { formatDisplayPairingCode, QrCodeIcon, QrScannerModal } from "./QrScannerModal";
 
 const VALID_DAY_PRESETS = [7, 15, 30];
 const REFRESH_PRESETS = [30, 60, 120, 300];
@@ -17,7 +18,7 @@ const REFRESH_PRESETS = [30, 60, 120, 300];
 export default function DisplayPairApprovePage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const initialCode = (searchParams.get("code") ?? "").toUpperCase();
+  const initialCode = formatDisplayPairingCode(searchParams.get("code") ?? "");
 
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState("");
@@ -30,6 +31,7 @@ export default function DisplayPairApprovePage() {
   const [theme, setTheme] = useState<"dark_noc" | "light">("dark_noc");
   const [maskSensitiveFields, setMaskSensitiveFields] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const { data: explorers = [] } = useQuery({
     queryKey: ["report-explorer", "saved"],
@@ -100,14 +102,28 @@ export default function DisplayPairApprovePage() {
         onSubmit={handleSubmit}
         className="space-y-4 rounded-2xl border border-border bg-surface p-5 shadow-sm"
       >
-        <div className="space-y-1">
-          <label className="text-xs font-semibold text-foreground">Código exibido na TV</label>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-foreground">Código exibido na TV</label>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => setScannerOpen(true)}
+            >
+              <QrCodeIcon className="h-4 w-4 text-primary" />
+              Ler QR Code
+            </Button>
+          </div>
           <input
             type="text"
             value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            onChange={(e) => setCode(formatDisplayPairingCode(e.target.value))}
             placeholder="ABCD-1234"
             maxLength={9}
+            autoCapitalize="characters"
+            autoComplete="off"
+            spellCheck={false}
             required
             className="w-full rounded-xl border border-border bg-surface-light px-3 py-2.5 text-center font-mono text-2xl font-bold tracking-[0.2em] text-primary focus:border-primary focus:outline-none"
           />
@@ -271,6 +287,16 @@ export default function DisplayPairApprovePage() {
           </Button>
         </div>
       </form>
+
+      <QrScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={(scannedCode) => {
+          setCode(scannedCode);
+          setScannerOpen(false);
+          toast.success(`Código ${scannedCode} lido com sucesso!`);
+        }}
+      />
     </div>
   );
 }

@@ -138,15 +138,18 @@ export default function DisplayTvPage() {
 
   const activeSlide = slides.length > 0 ? slides[activeSlideIdx % slides.length] : null;
 
+  const activeSlideExplorerId = activeSlide?.explorerId ?? null;
+  const activeSlideDuration = activeSlide?.durationSeconds ?? 60;
+
   // Rotação automática de Playlist (controlada apenas pelo admin)
   useEffect(() => {
-    if (slides.length <= 1 || !activeSlide) return;
-    const ms = Math.max(15, activeSlide.durationSeconds || 60) * 1000;
+    if (slides.length <= 1 || !activeSlideExplorerId) return;
+    const ms = Math.max(15, activeSlideDuration || 60) * 1000;
     const timer = window.setTimeout(() => {
       setActiveSlideIdx((prev) => (prev + 1) % slides.length);
     }, ms);
     return () => window.clearTimeout(timer);
-  }, [slides.length, activeSlide]);
+  }, [slides.length, activeSlideExplorerId, activeSlideDuration, activeSlideIdx]);
 
   // Fetch config + dados com jitter (±10%), backoff exponencial e wipe em 401/403
   useEffect(() => {
@@ -171,6 +174,8 @@ export default function DisplayTvPage() {
           if (cancelled) return;
           setData(nextData);
           setLastUpdatedAt(new Date());
+        } else {
+          setData(null);
         }
 
         failureCountRef.current = 0;
@@ -206,7 +211,11 @@ export default function DisplayTvPage() {
   const kpis = useMemo(
     () =>
       data
-        ? Object.values(data.aggregations ?? {}).filter((a) => !a.points || a.points.length === 0)
+        ? Object.values(data.aggregations ?? {}).filter(
+            (a) =>
+              a.type?.toLowerCase() !== "table" &&
+              (!a.points || a.points.length === 0),
+          )
         : [],
     [data],
   );
@@ -417,7 +426,7 @@ export default function DisplayTvPage() {
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/5">
+                  <tbody className={`divide-y ${isDark ? "divide-white/5" : "divide-slate-200"}`}>
                     {data.rows.slice(0, 12).map((row, idx) => (
                       <tr key={idx}>
                         {visibleColumns.map((col) => (

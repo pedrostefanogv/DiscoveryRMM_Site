@@ -13,6 +13,7 @@ import {
 } from "@/api/wallboards";
 import { useClients } from "@/hooks/useClients";
 import { Badge, Button, Card, EmptyState, Icon, Loading } from "@/components/ui";
+import { QrCodeIcon, QrScannerModal } from "./QrScannerModal";
 
 function isOnline(lastSeenAt?: string | null): boolean {
   if (!lastSeenAt) return false;
@@ -33,6 +34,7 @@ export default function DisplayManagementPage() {
   const [editMask, setEditMask] = useState(true);
   const [editRefresh, setEditRefresh] = useState(60);
   const [editPlaylist, setEditPlaylist] = useState<DisplayPlaylistItem[]>([]);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const { data: clients = [] } = useClients(false);
 
@@ -136,10 +138,14 @@ export default function DisplayManagementPage() {
             Gerencie dispositivos autorizados, troque painéis remotamente e controle prazos (máx. 30 dias).
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => window.open("/display", "_blank", "noopener")}>
             <Icon name="open_in_new" className="h-4 w-4" />
             Abrir URL da TV
+          </Button>
+          <Button variant="secondary" onClick={() => setScannerOpen(true)}>
+            <QrCodeIcon className="h-4 w-4 text-primary" />
+            Ler QR Code
           </Button>
           <Button onClick={() => navigate("/reports/displays/pair")}>
             <Icon name="add" className="h-4 w-4" />
@@ -411,6 +417,15 @@ export default function DisplayManagementPage() {
           </div>
         </div>
       )}
+
+      <QrScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={(scannedCode) => {
+          setScannerOpen(false);
+          navigate(`/reports/displays/pair?code=${encodeURIComponent(scannedCode)}`);
+        }}
+      />
     </div>
   );
 }

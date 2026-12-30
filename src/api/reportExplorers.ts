@@ -94,6 +94,7 @@ export interface ExplorerAggregationPoint {
 export interface ExplorerAggregationResult {
   widgetId: string;
   title?: string;
+  type?: string;
   mode: "sql" | "sample";
   value?: number | null;
   formattedValue?: string;
@@ -626,6 +627,7 @@ function normalizeAggregationResult(
   return {
     widgetId: String(raw.widgetId ?? widgetId),
     title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : undefined,
+    type: typeof raw.type === "string" ? raw.type : undefined,
     mode,
     value,
     formattedValue: typeof raw.formattedValue === "string" ? raw.formattedValue : undefined,
@@ -711,16 +713,7 @@ function parseDatePresetFromWindow(raw: unknown): ExplorerDatePreset {
 
 // ── API Calls ─────────────────────────────────────────────────────────────────
 
-export async function explore(
-  request: ReportExploreRequest,
-  signal?: AbortSignal,
-): Promise<ReportExploreResponse> {
-  const payload = toBackendExploreRequest(request);
-  const raw = await api.post<Record<string, unknown>>("/api/v1/reports/explore", payload, {
-    signal,
-    timeoutMs: 15_000,
-  });
-
+export function normalizeExploreResponse(raw: Record<string, unknown>): ReportExploreResponse {
   const columns = Array.isArray(raw?.columns)
     ? raw.columns.filter(isRecord).map(normalizeColumnMeta)
     : [];
@@ -767,6 +760,19 @@ export async function explore(
         : [],
     },
   };
+}
+
+export async function explore(
+  request: ReportExploreRequest,
+  signal?: AbortSignal,
+): Promise<ReportExploreResponse> {
+  const payload = toBackendExploreRequest(request);
+  const raw = await api.post<Record<string, unknown>>("/api/v1/reports/explore", payload, {
+    signal,
+    timeoutMs: 15_000,
+  });
+
+  return normalizeExploreResponse(raw);
 }
 
 export async function exportExplorer(

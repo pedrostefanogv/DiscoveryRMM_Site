@@ -44,9 +44,11 @@ export function isTechnicalIdColumn(
   col: ExplorerColumnMeta,
   sampleRows: Record<string, unknown>[] = [],
 ): boolean {
-  const baseField = col.key.includes(".")
-    ? col.key.slice(col.key.lastIndexOf(".") + 1)
-    : col.key;
+  const colKey = typeof col?.key === "string" ? col.key : "";
+  if (!colKey) return true;
+  const baseField = colKey.includes(".")
+    ? colKey.slice(colKey.lastIndexOf(".") + 1)
+    : colKey;
   const lower = baseField.toLowerCase();
 
   if (lower === "kbid" || lower === "kb_id") return false;

@@ -1,5 +1,5 @@
 import { api, ApiError, parseErrorMessage } from "./client";
-import type { ReportExploreResponse } from "./reportExplorers";
+import { normalizeExploreResponse, type ReportExploreResponse } from "./reportExplorers";
 
 export const DISPLAY_TOKEN_STORAGE_KEY = "rmm_display_token";
 export const DISPLAY_MIN_REFRESH_SECONDS = 30;
@@ -191,7 +191,8 @@ export async function fetchMyDisplayData(
   if (!res.ok) {
     throw new ApiError(res.status, await parseErrorMessage(res));
   }
-  return (await res.json()) as ReportExploreResponse;
+  const raw = (await res.json()) as Record<string, unknown>;
+  return normalizeExploreResponse(raw);
 }
 
 // ── Admin / Management endpoints (JWT + Displays.* RBAC) ─────────────────────
