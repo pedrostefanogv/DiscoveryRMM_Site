@@ -13,6 +13,7 @@ import type {
 import { ReportAiAssistantPanel } from "@/components/reports/ReportAiAssistantPanel";
 import type { AiTimelineSnapshot } from "@/components/reports/aiTimeline";
 import { Icon } from "@/components/ui";
+import { isTechnicalIdColumn } from "./columnUtils";
 
 export type InspectorTab = "inspector" | "ai";
 
@@ -311,6 +312,94 @@ export function ExplorerInspectorPanel({
                   placeholder="Ex.: h, %, ms"
                   className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
                 />
+              </div>
+            )}
+
+            {/* Seletor de colunas visíveis (ocultar/exibir campos na tabela e na exportação) */}
+            {selectedWidget.type === "table" && availableColumns.length > 0 && (
+              <div className="space-y-2 border-t border-border pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    Colunas visíveis
+                  </p>
+                  <div className="flex items-center gap-1.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const withoutIds = availableColumns
+                          .filter((c) => !isTechnicalIdColumn(c))
+                          .map((c) => c.key);
+                        onUpdateWidget({ ...selectedWidget, columns: withoutIds });
+                      }}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      Ocultar IDs
+                    </button>
+                    <span className="text-border">|</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateWidget({
+                          ...selectedWidget,
+                          columns: availableColumns.map((c) => c.key),
+                        })
+                      }
+                      className="font-medium text-muted hover:text-foreground hover:underline"
+                    >
+                      Todas
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-border bg-surface-light p-2">
+                  {availableColumns.map((col) => {
+                    const isId = isTechnicalIdColumn(col);
+                    const isChecked =
+                      selectedWidget.columns && selectedWidget.columns.length > 0
+                        ? selectedWidget.columns.includes(col.key)
+                        : !isId;
+
+                    return (
+                      <label
+                        key={col.key}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 text-[11px] hover:bg-surface"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) => {
+                              const current =
+                                selectedWidget.columns && selectedWidget.columns.length > 0
+                                  ? selectedWidget.columns
+                                  : availableColumns
+                                      .filter((c) => !isTechnicalIdColumn(c))
+                                      .map((c) => c.key);
+                              const next = e.target.checked
+                                ? current.includes(col.key)
+                                  ? current
+                                  : [...current, col.key]
+                                : current.filter((k) => k !== col.key);
+                              onUpdateWidget({
+                                ...selectedWidget,
+                                columns: next.length > 0 ? next : undefined,
+                              });
+                            }}
+                            className="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary"
+                          />
+                          <span className="truncate text-foreground">{col.label || col.key}</span>
+                        </span>
+                        {isId && (
+                          <span className="shrink-0 rounded bg-border/60 px-1 py-0.5 text-[9px] font-semibold uppercase text-muted">
+                            ID
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] text-muted">
+                  A seleção de colunas é aplicada na tela, no modelo salvo e nas exportações PDF/XLSX/CSV.
+                </p>
               </div>
             )}
 

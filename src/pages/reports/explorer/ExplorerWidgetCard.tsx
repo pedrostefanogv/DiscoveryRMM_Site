@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
@@ -25,6 +25,7 @@ import {
   type ExplorerWidgetSpec,
 } from "@/api/reportExplorers";
 import { DataTable, Icon, StatCard, type Column } from "@/components/ui";
+import { isTechnicalIdColumn } from "./columnUtils";
 
 const CHART_COLORS = [
   "#3b82f6",
@@ -102,11 +103,23 @@ export function ExplorerWidgetCard({
     }));
   }, [aggregation]);
 
+  const [showHiddenIds, setShowHiddenIds] = useState(false);
+
+  const sampleRows = useMemo(() => rows.slice(0, EXPLORER_SAMPLE_LIMIT), [rows]);
+
+  const hiddenIdCount = useMemo(() => {
+    if (widget.columns && widget.columns.length > 0) return 0;
+    return columns.filter((c) => isTechnicalIdColumn(c, sampleRows)).length;
+  }, [widget.columns, columns, sampleRows]);
+
   const tableColumns = useMemo<Column<Record<string, unknown>>[]>(() => {
     const chosen =
       widget.columns && widget.columns.length > 0
         ? widget.columns
-        : columns.map((c) => c.key).slice(0, 8);
+        : columns
+            .filter((c) => showHiddenIds || !isTechnicalIdColumn(c, sampleRows))
+            .map((c) => c.key)
+            .slice(0, 10);
 
     const metaByKey = new Map(columns.map((c) => [c.key, c]));
     return chosen.map((key) => ({
@@ -116,9 +129,7 @@ export function ExplorerWidgetCard({
         <span className="truncate text-xs text-foreground">{formatCellValue(row[key])}</span>
       ),
     }));
-  }, [widget.columns, columns]);
-
-  const sampleRows = useMemo(() => rows.slice(0, EXPLORER_SAMPLE_LIMIT), [rows]);
+  }, [widget.columns, columns, showHiddenIds, sampleRows]);
 
   const handlePointClick = (label: string | undefined) => {
     if (!label) return;
@@ -217,9 +228,27 @@ export function ExplorerWidgetCard({
                   data={sampleRows}
                   keyExtractor={(row) => String(row.id ?? row.agentId ?? row.hostname ?? JSON.stringify(row))}
                 />
-                <p className="mt-2 text-right text-[10px] text-muted">
-                  Exibindo {sampleRows.length} de até {EXPLORER_SAMPLE_LIMIT} linhas da amostra
-                </p>
+                <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-muted">
+                  {hiddenIdCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowHiddenIds((prev) => !prev);
+                      }}
+                      className="rounded px-1.5 py-0.5 font-medium text-primary hover:bg-primary/10"
+                    >
+                      {showHiddenIds
+                        ? "Ocultar IDs técnicos"
+                        : `Mostrar ${hiddenIdCount} coluna(s) de ID`}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <span>
+                    Exibindo {sampleRows.length} de até {EXPLORER_SAMPLE_LIMIT} linhas da amostra
+                  </span>
+                </div>
               </>
             )}
           </div>
