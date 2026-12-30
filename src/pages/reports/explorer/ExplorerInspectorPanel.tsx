@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import type {
   AiExplorerProposal,
@@ -10,6 +11,7 @@ import type {
   ReportExplorerAiStatusResponse,
 } from "@/api/reportExplorers";
 import { ReportAiAssistantPanel } from "@/components/reports/ReportAiAssistantPanel";
+import type { AiTimelineSnapshot } from "@/components/reports/aiTimeline";
 import { Icon } from "@/components/ui";
 
 export type InspectorTab = "inspector" | "ai";
@@ -26,6 +28,9 @@ export interface ExplorerInspectorPanelProps {
   currentWidgets: ExplorerWidgetSpec[];
   onUpdateWidget: (widget: ExplorerWidgetSpec) => void;
   onApplyAiProposal: (proposal: AiExplorerProposal, mode: "replace" | "append") => void;
+  sessionKey?: string;
+  onRestoreAiSnapshot?: (snapshot: AiTimelineSnapshot, versionNumber: number) => void;
+  onSaveRequest?: () => void;
 }
 
 const WIDGET_TYPES: Array<{ value: ExplorerWidgetType; label: string }> = [
@@ -68,7 +73,12 @@ export function ExplorerInspectorPanel({
   currentWidgets,
   onUpdateWidget,
   onApplyAiProposal,
+  sessionKey,
+  onRestoreAiSnapshot,
+  onSaveRequest,
 }: ExplorerInspectorPanelProps) {
+  const [wfField, setWfField] = useState("");
+  const [wfValue, setWfValue] = useState("");
   if (!open) return null;
 
   // Se IA estiver desabilitada, força aba Inspetor e nunca renderiza aba IA.
@@ -137,6 +147,9 @@ export function ExplorerInspectorPanel({
             currentQueryDefinition={currentQueryDefinition}
             currentWidgets={currentWidgets}
             onApplyProposal={onApplyAiProposal}
+            sessionKey={sessionKey}
+            onRestoreSnapshot={onRestoreAiSnapshot}
+            onSaveRequest={onSaveRequest}
           />
         ) : !selectedWidget ? (
           <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted">
@@ -298,6 +311,92 @@ export function ExplorerInspectorPanel({
                   placeholder="Ex.: h, %, ms"
                   className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
                 />
+              </div>
+            )}
+
+            {/* Filtros individuais deste widget (estilo Power BI) */}
+            {selectedWidget.type !== "table" && (
+              <div className="space-y-2 border-t border-border pt-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Filtros deste widget
+                </p>
+                {selectedWidget.filters && Object.keys(selectedWidget.filters).length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {Object.entries(selectedWidget.filters).map(([k, v]) => (
+                      <span
+                        key={k}
+                        className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary"
+                      >
+                        {k} = {String(v)}
+                        <button
+                          type="button"
+                          aria-label={`Remover filtro do widget ${k}`}
+                          onClick={() => {
+                            const next = { ...(selectedWidget.filters ?? {}) };
+                            delete next[k];
+                            onUpdateWidget({
+                              ...selectedWidget,
+                              filters: Object.keys(next).length > 0 ? next : undefined,
+                            });
+                          }}
+                          className="rounded-full p-0.5 hover:bg-primary/20"
+                        >
+                          <Icon name="close" className="h-2.5 w-2.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-1">
+                  {availableColumns.length > 0 ? (
+                    <select
+                      aria-label="Campo do filtro do widget"
+                      value={wfField}
+                      onChange={(e) => setWfField(e.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-border bg-surface-light px-2 py-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
+                    >
+                      <option value="">Campo...</option>
+                      {availableColumns.map((col) => (
+                        <option key={col.key} value={col.key}>
+                          {col.key}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      aria-label="Campo do filtro do widget"
+                      value={wfField}
+                      onChange={(e) => setWfField(e.target.value)}
+                      placeholder="status"
+                      className="min-w-0 flex-1 rounded-lg border border-border bg-surface-light px-2 py-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
+                    />
+                  )}
+                  <input
+                    type="text"
+                    aria-label="Valor do filtro do widget"
+                    value={wfValue}
+                    onChange={(e) => setWfValue(e.target.value)}
+                    placeholder="valor"
+                    className="w-24 rounded-lg border border-border bg-surface-light px-2 py-1.5 text-[11px] text-foreground focus:border-primary focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!wfField.trim() || !wfValue.trim()}
+                    onClick={() => {
+                      const next = {
+                        ...(selectedWidget.filters ?? {}),
+                        [wfField.trim()]: wfValue.trim(),
+                      };
+                      onUpdateWidget({ ...selectedWidget, filters: next });
+                      setWfField("");
+                      setWfValue("");
+                    }}
+                    className="rounded-lg bg-primary px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    +
+                  </button>
+                </div>
               </div>
             )}
           </div>

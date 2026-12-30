@@ -30,6 +30,9 @@ export interface ExplorerFilter {
 export interface ExplorerQueryDefinition {
   dataSources: ExplorerDataSource[];
   filters: ExplorerFilter[];
+  /** Escopo opcional pré-definido e salvo junto ao modelo (cliente/site). */
+  clientId?: string | null;
+  siteId?: string | null;
   dateWindow?: {
     preset: ExplorerDatePreset;
     from?: string;
@@ -57,6 +60,8 @@ export interface ExplorerWidgetSpec {
   limitGroups?: number;
   columns?: string[];
   crossFilterField?: string;
+  /** Filtros individuais aplicados apenas a este widget (estilo Power BI). */
+  filters?: Record<string, unknown>;
 }
 
 export interface ExplorerColumnMeta {
@@ -197,12 +202,19 @@ export interface AiUnresolvedFilter {
   candidates: AiEntityFilterCandidate[];
 }
 
+export interface AiConversationHistoryTurn {
+  role: "user" | "assistant";
+  summary: string;
+  timestamp?: string;
+}
+
 export interface AiExplorerProposal {
   title?: string;
   explanation: string;
   queryDefinition: ExplorerQueryDefinition;
   widgets: ExplorerWidgetSpec[];
   unresolvedFilters?: AiUnresolvedFilter[];
+  changeSummary?: string[];
   warnings?: string[];
   sourceSummary?: string[];
   groupBySummary?: string | null;
@@ -216,6 +228,8 @@ export interface ReportExplorerAiAssistRequest {
   currentQueryDefinition?: ExplorerQueryDefinition;
   currentWidgets?: ExplorerWidgetSpec[];
   activeDatasets?: Array<ReportDatasetTypeValue | string>;
+  conversationHistory?: AiConversationHistoryTurn[];
+  mode?: "auto" | "refine" | "replace";
   personaHint?: "qbr" | "cfo" | "support" | "sysadmin";
 }
 
@@ -368,8 +382,9 @@ function toBackendWidget(widget: ExplorerWidgetSpec, index: number): BackendRepo
     limit: widget.limitGroups ?? null,
     colSpan: widget.colSpan,
     order: index,
+    filters: widget.filters && Object.keys(widget.filters).length > 0 ? widget.filters : null,
     options: Object.keys(options).length > 0 ? options : null,
-  };
+  } as BackendReportExploreWidgetSpec;
 }
 
 function fromBackendWidget(raw: Record<string, unknown>, index: number): ExplorerWidgetSpec {
@@ -437,6 +452,7 @@ function fromBackendWidget(raw: Record<string, unknown>, index: number): Explore
         : typeof options.crossFilterField === "string"
           ? options.crossFilterField
           : groupByField,
+    filters: isRecord(raw.filters) ? raw.filters : undefined,
   };
 }
 
@@ -519,12 +535,20 @@ export function toBackendExploreRequest(req: ReportExploreRequest): BackendRepor
   const { dateFrom, dateTo } = computeDateWindowRange(qd.dateWindow);
   const filters = mergeFiltersToDictionary(qd.filters ?? [], req.crossFilters ?? []);
 
+  // Remove chaves simbólicas redundantes (ex.: from: "now-30d", to: "now") quando dateFrom/dateTo ISO já existem
+  if (dateFrom && typeof filters.from === "string" && filters.from.startsWith("now")) {
+    delete filters.from;
+  }
+  if (dateTo && typeof filters.to === "string" && filters.to.startsWith("now")) {
+    delete filters.to;
+  }
+
   return {
     datasetType: primaryDs?.datasetType ?? 0,
     dataSources: qd.dataSources.length > 0 ? qd.dataSources.map(toBackendDataSource) : null,
     filters: Object.keys(filters).length > 0 ? filters : null,
-    clientId: req.clientId ?? null,
-    siteId: req.siteId ?? null,
+    clientId: req.clientId ?? qd.clientId ?? null,
+    siteId: req.siteId ?? qd.siteId ?? null,
     dateFrom: dateFrom ?? null,
     dateTo: dateTo ?? null,
     limit: clampSampleLimit(qd.limit),
@@ -631,6 +655,8 @@ function normalizeExplorerDto(raw: Record<string, unknown>): ReportExplorerDto {
     queryDefinition: {
       dataSources: Array.isArray(queryDefinition.dataSources) ? queryDefinition.dataSources : [],
       filters: Array.isArray(queryDefinition.filters) ? queryDefinition.filters : [],
+      clientId: queryDefinition.clientId ?? null,
+      siteId: queryDefinition.siteId ?? null,
       dateWindow: queryDefinition.dateWindow,
       limit: clampSampleLimit(queryDefinition.limit),
       orderBy: queryDefinition.orderBy,
@@ -748,6 +774,7 @@ export async function exportExplorer(
 
   const res = await apiFetchResponse("/api/v1/reports/explore/export", {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
     signal,
     timeoutMs: 60_000,
@@ -896,14 +923,16 @@ export async function assistExplorerAi(
 
   const backendBody = {
     prompt: request.prompt,
-    clientId: request.clientId ?? null,
-    siteId: request.siteId ?? null,
+    clientId: request.clientId ?? request.currentQueryDefinition?.clientId ?? null,
+    siteId: request.siteId ?? request.currentQueryDefinition?.siteId ?? null,
     activeDatasets:
       request.activeDatasets ??
       request.currentQueryDefinition?.dataSources.map((ds) => ds.datasetType) ??
       null,
     currentWidgets: request.currentWidgets?.map(toBackendWidget) ?? null,
     currentQuery,
+    conversationHistory: request.conversationHistory?.slice(-6) ?? null,
+    mode: request.mode ?? "auto",
   };
 
   const raw = await api.post<Record<string, unknown>>(
@@ -1003,6 +1032,9 @@ export async function assistExplorerAi(
       queryDefinition,
       widgets,
       unresolvedFilters,
+      changeSummary: Array.isArray(proposalRaw.changeSummary)
+        ? proposalRaw.changeSummary.map(String)
+        : undefined,
       warnings: Array.isArray(proposalRaw.warnings)
         ? proposalRaw.warnings.map(String)
         : Array.isArray(raw?.warnings)

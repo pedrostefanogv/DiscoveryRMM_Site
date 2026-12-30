@@ -205,9 +205,9 @@ describe("ReportAiAssistantPanel Proposal Card & budget", () => {
       />,
     );
 
-    expect(screen.getByText(/Privacidade Metadata-Only/i)).toBeTruthy();
+    expect(screen.getByText(/Metadata-Only:/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "QBR Patches" }));
-    fireEvent.click(screen.getByRole("button", { name: /Gerar proposta/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Ajustar/i }));
 
     await waitFor(() => {
       expect(screen.getByTestId("ai-proposal-card")).toBeTruthy();

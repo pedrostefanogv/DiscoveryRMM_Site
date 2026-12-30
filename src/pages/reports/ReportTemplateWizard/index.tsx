@@ -11,6 +11,7 @@ import {
   type ReportExplorerAiStatusResponse,
 } from "@/api/reportExplorers";
 import { ReportAiAssistantPanel } from "@/components/reports/ReportAiAssistantPanel";
+import type { AiTimelineSnapshot } from "@/components/reports/aiTimeline";
 import {
   useWizardState,
   WizardState,
@@ -624,6 +625,20 @@ export function ReportTemplateWizard({
                 currentQueryDefinition={aiContext.queryDefinition}
                 currentWidgets={aiContext.widgets}
                 onApplyProposal={handleApplyAiProposal}
+                sessionKey={`wizard:${templateId ?? "new"}`}
+                onRestoreSnapshot={(snapshot: AiTimelineSnapshot, versionNumber: number) => {
+                  const hydrated = aiProposalToHydratableLayout(
+                    {
+                      explanation: `Restaurada v${versionNumber}`,
+                      queryDefinition: snapshot.queryDefinition,
+                      widgets: snapshot.widgets,
+                    },
+                    datasets,
+                  );
+                  wizard.hydrateFromLayout(hydrated.layout, datasets, hydrated.primaryDatasetType);
+                  setAiDrawerOpen(false);
+                  toast.success(`Versão v${versionNumber} restaurada`);
+                }}
                 applyLabel="Aplicar no Wizard"
                 allowAppend={false}
               />

@@ -25,6 +25,7 @@ import {
 import { MobileFilterDrawer } from "@/components/ui";
 import { useExplorerQuery } from "./hooks/useExplorerQuery";
 import { ExplorerTopBar } from "./ExplorerTopBar";
+import { ExplorerFilterBar } from "./ExplorerFilterBar";
 import { ExplorerSourcesPanel } from "./ExplorerSourcesPanel";
 import { ExplorerCanvas } from "./ExplorerCanvas";
 import {
@@ -309,7 +310,11 @@ export default function ReportExplorerPage() {
     pushUndoSnapshot();
     if (mode === "replace") {
       if (proposal.title) setName(proposal.title);
-      setQueryDefinition(proposal.queryDefinition);
+      setQueryDefinition((prev) => ({
+        ...proposal.queryDefinition,
+        clientId: proposal.queryDefinition.clientId ?? prev.clientId ?? null,
+        siteId: proposal.queryDefinition.siteId ?? prev.siteId ?? null,
+      }));
       setWidgets(proposal.widgets);
       setSelectedWidgetId(proposal.widgets[0]?.id ?? null);
       setCrossFilters([]);
@@ -520,6 +525,43 @@ export default function ReportExplorerPage() {
         }
       />
 
+      {/* Barra Interativa de Filtros Globais (Cliente -> Site -> Agente + dinâmicos) */}
+      <ExplorerFilterBar
+        clientId={queryDefinition.clientId}
+        siteId={queryDefinition.siteId}
+        filters={queryDefinition.filters}
+        crossFilters={crossFilters}
+        availableColumns={columns}
+        onScopeChange={({ clientId, siteId }) => {
+          pushUndoSnapshot();
+          setQueryDefinition((prev) => ({
+            ...prev,
+            clientId,
+            siteId,
+          }));
+        }}
+        onFiltersChange={(nextFilters) => {
+          pushUndoSnapshot();
+          setQueryDefinition((prev) => ({
+            ...prev,
+            filters: nextFilters,
+          }));
+        }}
+        onRemoveCrossFilter={(field) =>
+          setCrossFilters((prev) => prev.filter((cf) => cf.field !== field))
+        }
+        onClearAll={() => {
+          pushUndoSnapshot();
+          setQueryDefinition((prev) => ({
+            ...prev,
+            clientId: null,
+            siteId: null,
+            filters: [],
+          }));
+          setCrossFilters([]);
+        }}
+      />
+
       {/* Workspace 3 Colunas */}
       <div className="flex min-h-0 flex-1 gap-3">
         {/* Esquerda: Fontes, Receitas e Modelos Salvos (>= lg) */}
@@ -576,6 +618,15 @@ export default function ReportExplorerPage() {
           currentWidgets={widgets}
           onUpdateWidget={handleUpdateWidget}
           onApplyAiProposal={handleApplyAiProposal}
+          sessionKey={`explorer:${explorerId ?? "new"}`}
+          onRestoreAiSnapshot={(snapshot, versionNumber) => {
+            pushUndoSnapshot();
+            setQueryDefinition(snapshot.queryDefinition);
+            setWidgets(snapshot.widgets);
+            setSelectedWidgetId(snapshot.widgets[0]?.id ?? null);
+            toast.success(`Versão v${versionNumber} restaurada`);
+          }}
+          onSaveRequest={() => void handleSave()}
         />
       </div>
     </div>

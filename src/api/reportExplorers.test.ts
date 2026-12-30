@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "./client";
+import * as clientModule from "./client";
 import {
   assistExplorerAi,
   createExplorer,
   EXPLORER_SAMPLE_LIMIT,
   explore,
+  exportExplorer,
   getExplorerAiStatus,
   isAiBudgetOrRateLimitError,
   listExplorers,
@@ -233,5 +235,42 @@ describe("reportExplorers API (contrato alinhado ao backend)", () => {
       isAiBudgetOrRateLimitError(new ApiError(400, "ai_budget_exceeded: quota esgotada")),
     ).toBe(true);
     expect(isAiBudgetOrRateLimitError(new ApiError(500, "unexpected"))).toBe(false);
+  });
+
+  it("exportExplorer envia Content-Type application/json e remove from/to simbólicos redundantes", async () => {
+    const fetchSpy = vi
+      .spyOn(clientModule, "apiFetchResponse")
+      .mockResolvedValue(
+        new Response(new Blob(["%PDF-1.4"], { type: "application/pdf" }), {
+          status: 200,
+          headers: {
+            "content-type": "application/pdf",
+            "content-disposition": 'attachment; filename="relatorio.pdf"',
+          },
+        }),
+      );
+
+    await exportExplorer({
+      title: "Rollups",
+      format: "pdf",
+      queryDefinition: {
+        dataSources: [{ alias: "base", datasetType: "SensorRollups" }],
+        filters: [
+          { field: "from", operator: "eq", value: "now-30d" },
+          { field: "to", operator: "eq", value: "now" },
+          { field: "status", operator: "eq", value: "ok" },
+        ],
+        dateWindow: { preset: "30d" },
+        limit: 100,
+      },
+      widgets: [],
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("/api/v1/reports/explore/export");
+    expect((init?.headers as Record<string, string>)?.["Content-Type"]).toBe("application/json");
+    const body = JSON.parse(String(init?.body)) as { query: { filters: Record<string, unknown> } };
+    expect(body.query.filters).toEqual({ status: "ok" });
   });
 });
