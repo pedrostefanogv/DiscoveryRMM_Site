@@ -56,6 +56,10 @@ registerRoute(
       // navegacoes de download (abrir em nova aba). Sem negar aqui, o SW
       // devolvia o index.html e o arquivo nunca era baixado.
       /^\/discovery-files(?:\/|$)/,
+      // Wallboard passivo para TVs (/display): nao deve ser interceptado pelo
+      // shell precacheado antigo do console (que nao conhece a rota ou dispara
+      // ciclo de update do PWA em TVs 24/7). Sempre vai direto ao nginx.
+      /^\/display(?:\/|$)/,
     ],
   }),
 );

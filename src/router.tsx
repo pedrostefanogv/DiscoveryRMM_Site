@@ -320,12 +320,17 @@ export const routes: RouteObject[] = [
   },
   {
     path: '/public/tickets/:token',
-    errorElement: <ErrorPage />,
+    errorElement: <PageErrorBoundary />,
     element: <AuthLazyPage><PublicTicketReviewPage /></AuthLazyPage>,
   },
   {
     path: '/display',
-    errorElement: <ErrorPage />,
+    errorElement: <PageErrorBoundary />,
+    element: <AuthLazyPage><DisplayTvPage /></AuthLazyPage>,
+  },
+  {
+    path: '/display/*',
+    errorElement: <PageErrorBoundary />,
     element: <AuthLazyPage><DisplayTvPage /></AuthLazyPage>,
   },
   {

@@ -102,6 +102,10 @@ function isPortalPath(pathname: string): boolean {
   return pathname === '/portal' || pathname.startsWith('/portal/');
 }
 
+function isDisplayPath(pathname: string): boolean {
+  return pathname === '/display' || pathname.startsWith('/display/');
+}
+
 export default function App() {
   const [pathname, setPathname] = useState<string>(() => router.state.location.pathname);
 
@@ -113,6 +117,19 @@ export default function App() {
   }, []);
 
   const isPortal = isPortalPath(pathname);
+  const isDisplay = isDisplayPath(pathname);
+
+  if (isDisplay) {
+    return (
+      <ErrorBoundary>
+        <QueryClientProvider client={portalQueryClient}>
+          <ThemeProvider>
+            <RouterProvider router={router} />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </ErrorBoundary>
+    );
+  }
 
   if (isPortal) {
     return (
