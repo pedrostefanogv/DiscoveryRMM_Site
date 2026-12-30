@@ -27,6 +27,7 @@ import {
   type ReportFilterPreset,
 } from "@/api/types";
 import { downloadReportFile } from "@/api/reports";
+import { normalizeReportFormat } from "./reportConstants";
 import { printHtmlAsPdf } from "@/utils/reportPrint";
 import DOMPurify from "dompurify";
 import toast from "react-hot-toast";
@@ -141,8 +142,15 @@ export default function RunReport() {
   const navigate = useNavigate();
   const templateId = searchParams.get("templateId") || "";
   const clientIdParam = normalizeParamId(searchParams.get("clientId"));
+  const formatParamRaw = searchParams.get("format");
+  const initialFormatParam = useMemo<ReportFormat | null>(() => {
+    if (!formatParamRaw) return null;
+    const trimmed = formatParamRaw.trim();
+    if (!trimmed) return null;
+    return normalizeReportFormat(trimmed) as ReportFormat;
+  }, [formatParamRaw]);
 
-  const [format, setFormat] = useState<ReportFormat | null>(null);
+  const [format, setFormat] = useState<ReportFormat | null>(initialFormatParam);
   const [orientation, setOrientation] = useState<string>("");
   const [orderBy, setOrderBy] = useState<string>("");
   const [orderDirection, setOrderDirection] = useState<string>("");
@@ -217,7 +225,7 @@ export default function RunReport() {
   // Resetar estado quando o template mudar
   useEffect(() => {
     presetAppliedRef.current = false;
-    setFormat(null);
+    setFormat(initialFormatParam);
     setOrientation("");
     setOrderBy("");
     setOrderDirection("");
@@ -227,7 +235,7 @@ export default function RunReport() {
     setLastAutoDownloadedExecutionId(null);
     setPreviewHtml(null);
     setPreviewRowCount(null);
-  }, [templateId, clientIdParam]);
+  }, [templateId, clientIdParam, initialFormatParam]);
 
   // Inicializar orientação, orderBy, orderDirection e presets quando o template carrega
   useEffect(() => {
@@ -580,13 +588,9 @@ export default function RunReport() {
     const templateDefaultFormat = template.data?.defaultFormat;
     const resolvedFormat =
       format ??
-      (typeof templateDefaultFormat === "number"
-        ? templateDefaultFormat
-        : templateDefaultFormat === "Csv" || templateDefaultFormat === "csv"
-          ? 2
-          : templateDefaultFormat === "Markdown" || templateDefaultFormat === "markdown"
-            ? 3
-            : 0);
+      (templateDefaultFormat !== undefined && templateDefaultFormat !== null
+        ? (normalizeReportFormat(templateDefaultFormat) as ReportFormat)
+        : ReportFormat.Xlsx);
 
     const effectiveClient = (filters.clientId as string | undefined) || clientIdParam || undefined;
     const effectiveSite = (filters.siteId as string | undefined) || undefined;
@@ -893,7 +897,11 @@ export default function RunReport() {
 
   const schema = template.data.executionSchema ?? EMPTY_EXECUTION_SCHEMA;
   
-  const selectedFormat = format ?? template.data.defaultFormat;
+  const selectedFormat: ReportFormat =
+    format ??
+    (template.data.defaultFormat !== undefined && template.data.defaultFormat !== null
+      ? (normalizeReportFormat(template.data.defaultFormat) as ReportFormat)
+      : ReportFormat.Xlsx);
   const executionStatus = normalizeExecutionStatus(
     execution.data?.status as ReportExecutionStatus | string | number,
   );
@@ -973,6 +981,9 @@ export default function RunReport() {
                 </option>
                 <option className={SELECT_OPTION_CLASSNAME} value={ReportFormat.Markdown}>
                   {FORMAT_LABELS[ReportFormat.Markdown]}
+                </option>
+                <option className={SELECT_OPTION_CLASSNAME} value={ReportFormat.PdfV2}>
+                  {FORMAT_LABELS[ReportFormat.PdfV2]}
                 </option>
               </select>
             </div>

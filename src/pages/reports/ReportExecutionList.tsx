@@ -14,6 +14,7 @@ import {
 import type { ReportExecution } from "@/api/types";
 import type { Column } from "@/components/ui";
 import { ReportExecutionStatus, ReportFormat } from "@/api/types";
+import { normalizeReportFormat as normalizeSharedReportFormat } from "./reportConstants";
 
 const STATUS_CONFIG = {
   [ReportExecutionStatus.Pending]: {
@@ -73,11 +74,14 @@ function normalizeReportFormat(
       : undefined;
   }
 
-  const normalized = String(format).toLowerCase();
-  if (normalized === "xlsx" || normalized === "excel") return ReportFormat.Xlsx;
-  if (normalized === "csv") return ReportFormat.Csv;
-  if (normalized === "markdown" || normalized === "md") return ReportFormat.Markdown;
-  return undefined;
+  const normalized = String(format ?? "").trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (normalized === "xlsx" || normalized === "excel" || normalized === "0") return ReportFormat.Xlsx;
+  if (normalized === "csv" || normalized === "2") return ReportFormat.Csv;
+  if (normalized === "markdown" || normalized === "md" || normalized === "3") return ReportFormat.Markdown;
+  if (normalized === "pdf" || normalized === "pdfv2" || normalized === "4") return ReportFormat.PdfV2;
+  const fallback = normalizeSharedReportFormat(format);
+  return FORMAT_LABELS[fallback as ReportFormat] ? (fallback as ReportFormat) : undefined;
 }
 
 export default function ReportExecutionList() {
@@ -281,6 +285,9 @@ export default function ReportExecutionList() {
         }
 
         if (normalizedStatus === ReportExecutionStatus.Failed) {
+          const retryFormat = normalizeReportFormat(
+            e.format as ReportExecution["format"] | string | number,
+          );
           return (
             <Button
               variant="ghost"
@@ -289,7 +296,10 @@ export default function ReportExecutionList() {
               title="Abrir template para tentar novamente"
               onClick={(event) => {
                 event.stopPropagation();
-                navigate(`/reports/run?templateId=${e.templateId}${e.clientId ? `&clientId=${e.clientId}` : ""}`);
+                const params = new URLSearchParams({ templateId: e.templateId });
+                if (e.clientId) params.set("clientId", e.clientId);
+                if (retryFormat !== undefined) params.set("format", String(retryFormat));
+                navigate(`/reports/run?${params.toString()}`);
               }}
             >
               <Icon name="refresh" className="h-4 w-4" aria-hidden="true" />
