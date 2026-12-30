@@ -3,7 +3,17 @@ import type {
   ReportSchedule,
   CreateReportScheduleRequest,
   UpdateReportScheduleRequest,
+  ReportDeliveryMode,
+  ReportEmailDeliveryMode,
 } from "./types";
+
+export type {
+  ReportSchedule,
+  CreateReportScheduleRequest,
+  UpdateReportScheduleRequest,
+  ReportDeliveryMode,
+  ReportEmailDeliveryMode,
+};
 
 const BASE = "/api/v1/reports/schedules";
 

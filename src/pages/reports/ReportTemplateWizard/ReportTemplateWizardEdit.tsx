@@ -9,9 +9,11 @@ import type { WizardState } from "@/pages/reports/ReportTemplateWizard/hooks/use
 function normalizeDefaultFormat(format: unknown): WizardState["defaultFormat"] {
   if (format === ReportFormat.Csv || format === 2) return "csv";
   if (format === ReportFormat.Markdown || format === 3) return "markdown";
+  if (format === ReportFormat.PdfV2 || format === 4) return "pdf";
   if (typeof format === "string") {
     const lower = format.toLowerCase();
     if (lower === "csv" || lower === "markdown" || lower === "xlsx") return lower;
+    if (lower === "pdf" || lower === "pdfv2") return "pdf";
   }
   return "xlsx";
 }
@@ -83,6 +85,7 @@ export function ReportTemplateWizardEdit() {
     <ReportTemplateWizard
       initialTemplate={initial}
       templateId={id}
+      templateVersion={template.updatedAt ?? template.createdAt}
       initialLayout={layout}
       initialDatasetType={template.datasetType}
     />

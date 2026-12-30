@@ -20,6 +20,7 @@ const FORMAT_LABELS: Record<ReportFormat, string> = {
   [ReportFormat.Xlsx]: "Excel",
   [ReportFormat.Csv]: "CSV",
   [ReportFormat.Markdown]: "Markdown",
+  [ReportFormat.PdfV2]: "PDF (Servidor)",
 };
 
 const DATASET_LABELS: Record<ReportDatasetType, string> = {
@@ -34,21 +35,21 @@ const DATASET_LABELS: Record<ReportDatasetType, string> = {
   [ReportDatasetType.AutomationExecutions]: "Execuções de Automação",
   [ReportDatasetType.AgentMonitoringEvents]: "Eventos de Monitoramento",
   [ReportDatasetType.AgentSensors]: "Sensores (estado e métricas)",
-  [ReportDatasetType.AgentAlerts]: "Alertas de Agentes",
+  [ReportDatasetType.AgentAlerts]: "Alertas Nativos ao Usuário",
   [ReportDatasetType.P2pTelemetry]: "Telemetria P2P",
   [ReportDatasetType.AgentDisks]: "Discos de Agentes",
   [ReportDatasetType.NetworkAdapters]: "Adaptadores de Rede",
   [ReportDatasetType.ListeningPorts]: "Portas em Escuta",
   [ReportDatasetType.Printers]: "Impressoras",
-  [ReportDatasetType.SoftwareCatalog]: "Catálogo de Software",
+  [ReportDatasetType.SoftwareCatalog]: "Catálogo de Software (Global)",
   [ReportDatasetType.AutomationScripts]: "Scripts de Automação",
-  [ReportDatasetType.AppPackages]: "Pacotes de Aplicativos",
+  [ReportDatasetType.AppPackages]: "Pacotes de Aplicativos (Global)",
   [ReportDatasetType.TicketActivity]: "Atividade de Chamados",
   [ReportDatasetType.TicketEscalations]: "Regras de Escalonamento",
   [ReportDatasetType.CustomFields]: "Campos Personalizados",
   [ReportDatasetType.KnowledgeBase]: "Base de Conhecimento",
   [ReportDatasetType.TicketAnswers]: "Respostas do Questionário",
-  [ReportDatasetType.WindowsUpdates]: "Atualizações do Windows",
+  [ReportDatasetType.WindowsUpdates]: "Atualizações do SO",
   [ReportDatasetType.PatchCompliance]: "Conformidade de Patches",
   [ReportDatasetType.PatchApprovals]: "Aprovações de Patches",
   [ReportDatasetType.PatchApprovalAudit]: "Auditoria de Aprovações de Patches",
@@ -139,12 +140,22 @@ interface ReportTemplateHistoryPanelProps {
 }
 
 export function ReportTemplateHistoryPanel({ templateId, limit = 50 }: ReportTemplateHistoryPanelProps) {
-  const { data: history, isLoading } = useReportTemplateHistory(templateId, limit);
+  const { data: history, isLoading, isError, error } = useReportTemplateHistory(templateId, limit);
 
   if (isLoading) {
     return (
       <Card>
         <Loading />
+      </Card>
+    );
+  }
+
+  if (isError) {
+    return (
+      <Card>
+        <p className="text-sm text-danger">
+          Erro ao carregar histórico: {error instanceof Error ? error.message : "Erro desconhecido"}
+        </p>
       </Card>
     );
   }

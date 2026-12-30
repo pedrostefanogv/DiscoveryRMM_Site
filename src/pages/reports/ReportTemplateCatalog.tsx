@@ -1,250 +1,285 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Button,
-PageHeader,
-} from "@/components/ui";
+import { Badge, Button, EmptyState, Icon, Input, PageHeader, type MaterialSymbolName } from "@/components/ui";
+import { getReportDatasetLabel } from "./reportConstants";
+import type { ReportLayoutSummaryDefinition } from "@/api/types";
 
+interface StarterTemplate {
+  id: string;
+  name: string;
+  description: string;
+  icon: MaterialSymbolName;
+  category: string;
+  datasets: string[];
+  defaultFormat: "xlsx" | "csv" | "markdown" | "pdf";
+  orientation: "portrait" | "landscape";
+  groupBy?: string;
+  summaries?: ReportLayoutSummaryDefinition[];
+}
 
-const DATASET_ICONS: Record<string, string> = {
-  softwareInventory: "💿",
-  agentHardware: "💻",
-  agentLabels: "🏷️",
-  automaticLabelRules: "⚙️",
-  logs: "📋",
-  tickets: "🎫",
-  configurationAudit: "🔍",
-  automationExecutions: "⚡",
-  agentInventoryComposite: "📊",
-  agentMonitoringEvents: "📈",
-  agentAlerts: "🚨",
-  p2pTelemetry: "🔄",
-  agentDisks: "💾",
-  networkAdapters: "🌐",
-  listeningPorts: "🔌",
-  printers: "🖨️",
-  softwareCatalog: "📚",
-  automationScripts: "🧩",
-  appPackages: "📦",
-  ticketActivity: "📝",
-  ticketEscalations: "⏫",
-  customFields: "🏷️",
-  knowledgeBase: "📖",
-  windowsUpdates: "🩹",
-  patchCompliance: "✅",
-  patchApprovals: "🛡️",
-  patchApprovalAudit: "🧾",
-  agents: "🖥️",
-};
-
-const BUILT_IN_TEMPLATES = [
+/**
+ * Modelos iniciais (starters) mantidos 100% em memoria.
+ * Nenhum registro e inserido no banco ate o usuario abrir e salvar no editor.
+ */
+const STARTER_TEMPLATES: StarterTemplate[] = [
   {
-    id: "device-software-labels",
-    name: "Dispositivos + Software + Labels",
-    description: "Lista dispositivos com hardware, softwares instalados e labels aplicadas.",
-    icon: "💻",
-    datasets: ["agentHardware", "softwareInventory", "agentLabels"],
-    category: "Inventário",
+    id: "qbr-executive",
+    name: "Resumo Executivo QBR",
+    description:
+      "Visão consolidada para reuniões trimestrais com inventário de agentes, hardware, chamados e conformidade de patches.",
+    icon: "speed",
+    category: "Executivo",
+    datasets: ["agents", "patchCompliance", "tickets"],
+    defaultFormat: "pdf",
+    orientation: "landscape",
+    summaries: [{ label: "Total de agentes", aggregate: "count" }],
   },
   {
-    id: "labels-to-agents",
-    name: "Labels → Agents",
-    description: "Lista regras de labels automáticas e quais agents cada uma afeta.",
-    icon: "🏷️",
-    datasets: ["automaticLabelRules", "agentLabels"],
-    category: "Labels",
+    id: "patches-reboot",
+    name: "Patches & Reinício",
+    description:
+      "Conformidade de atualizações por agente com pendentes acionáveis, críticas, recusadas e sinalização de reinício pendente.",
+    icon: "bolt",
+    category: "Patches",
+    datasets: ["patchCompliance", "windowsUpdates"],
+    defaultFormat: "pdf",
+    orientation: "landscape",
+    summaries: [
+      { label: "Total de dispositivos", aggregate: "count" },
+      { label: "Pendentes", aggregate: "sum", field: "pendingCount" },
+      { label: "Críticas", aggregate: "sum", field: "criticalCount" },
+    ],
   },
   {
-    id: "software-by-machine",
-    name: "Software por Máquina",
-    description: "Softwares instalados agrupados por dispositivo.",
-    icon: "💿",
-    datasets: ["softwareInventory"],
-    category: "Inventário",
-  },
-  {
-    id: "hardware-inventory",
-    name: "Inventário de Hardware",
-    description: "Inventário completo de hardware de todos os agentes.",
-    icon: "💻",
-    datasets: ["agentHardware"],
-    category: "Inventário",
-  },
-  {
-    id: "os-distribution",
-    name: "Distribuição de SO",
-    description: "Distribuição de sistemas operacionais com contagem.",
-    icon: "🖥️",
-    datasets: ["agentHardware"],
-    category: "Análise",
-  },
-  {
-    id: "site-overview",
-    name: "Visão Geral do Site",
-    description: "Resumo de hardware e software agrupado por site.",
-    icon: "🏢",
-    datasets: ["agentHardware", "softwareInventory"],
-    category: "Gerencial",
-  },
-  {
-    id: "automation-by-device",
-    name: "Automação por Dispositivo",
-    description: "Execuções de scripts de automação por dispositivo.",
-    icon: "⚡",
-    datasets: ["automationExecutions"],
-    category: "Automação",
-  },
-  {
-    id: "tickets-by-device",
-    name: "Chamados por Dispositivo",
-    description: "Chamados agrupados por dispositivo com dados de hardware.",
-    icon: "🎫",
-    datasets: ["tickets", "agentHardware"],
+    id: "sla-csat",
+    name: "SLA / CSAT",
+    description:
+      "Acompanhamento de cumprimento de SLA, tempo de primeira resposta, pausas e avaliação de satisfação dos chamados.",
+    icon: "verified",
     category: "Suporte",
+    datasets: ["tickets", "ticketCsat"],
+    defaultFormat: "pdf",
+    orientation: "landscape",
+    summaries: [
+      { label: "Total de chamados", aggregate: "count" },
+      { label: "Nota média (CSAT)", aggregate: "avg", field: "rating" },
+    ],
   },
   {
-    id: "patch-pending",
-    name: "Patches Pendentes por Agente",
-    description: "Atualizações do Windows pendentes por agente, com severidade, classificação e aprovação.",
-    icon: "🩹",
-    datasets: ["windowsUpdates"],
-    category: "Patches",
+    id: "billable-hours",
+    name: "Horas Faturáveis",
+    description:
+      "Apontamentos de tempo (worklogs) por cliente e técnico separando minutos faturáveis e não faturáveis.",
+    icon: "schedule",
+    category: "Financeiro",
+    datasets: ["ticketWorklogs", "tickets"],
+    defaultFormat: "xlsx",
+    orientation: "landscape",
+    summaries: [{ label: "Total de apontamentos", aggregate: "count" }],
   },
   {
-    id: "patch-compliance",
-    name: "Conformidade de Patches",
-    description: "Conformidade por agente: pendentes acionáveis, críticas, recusadas e reinício pendente.",
-    icon: "✅",
-    datasets: ["patchCompliance"],
-    category: "Patches",
+    id: "ai-cost",
+    name: "Custo de IA",
+    description:
+      "Consumo de tokens e estimativa de custo de recursos de IA agrupados por cliente, recurso ou modelo.",
+    icon: "smart_toy",
+    category: "Custos",
+    datasets: ["aiCostUsage"],
+    defaultFormat: "xlsx",
+    orientation: "landscape",
+    summaries: [{ label: "Registros de uso", aggregate: "count" }],
   },
   {
-    id: "patch-approvals",
-    name: "Aprovações de Patches",
-    description: "Regras de aprovação/recusa de atualizações por escopo, com motivo e responsável.",
-    icon: "🛡️",
-    datasets: ["patchApprovals"],
-    category: "Patches",
-  },
-  {
-    id: "patch-approval-audit",
-    name: "Auditoria de Aprovações de Patches",
-    description: "Histórico de mudanças de aprovação (usuário, IP e motivo).",
-    icon: "🧾",
-    datasets: ["patchApprovalAudit"],
-    category: "Patches",
-  },
-  {
-    id: "agent-inventory",
-    name: "Inventário de Agentes",
-    description: "Frota com status, SO, versão do agente, usuário logado e reinício pendente.",
-    icon: "🖥️",
-    datasets: ["agents"],
+    id: "hardware-batteries",
+    name: "Hardware & Baterias",
+    description:
+      "Inventário de hardware combinado com saúde, ciclos e capacidade das baterias dos notebooks da frota.",
+    icon: "memory",
     category: "Inventário",
+    datasets: ["agentHardware", "agentBatteries"],
+    defaultFormat: "xlsx",
+    orientation: "landscape",
+    summaries: [{ label: "Total de equipamentos", aggregate: "count" }],
+  },
+  {
+    id: "remote-sessions",
+    name: "Acessos Remotos",
+    description:
+      "Auditoria de sessões de acesso remoto com operador, dispositivo, início, duração e vínculo com chamado.",
+    icon: "desktop_windows",
+    category: "Segurança",
+    datasets: ["remoteSessions"],
+    defaultFormat: "pdf",
+    orientation: "landscape",
+    summaries: [{ label: "Total de sessões", aggregate: "count" }],
+  },
+  {
+    id: "sensors-overview",
+    name: "Sensores",
+    description:
+      "Estado atual, severidade, métricas primárias e falhas consecutivas dos sensores monitorados em toda a frota.",
+    icon: "sensors",
+    category: "Monitoramento",
+    datasets: ["agentSensors", "sensorRollups"],
+    defaultFormat: "pdf",
+    orientation: "landscape",
+    summaries: [{ label: "Total de sensores", aggregate: "count" }],
   },
 ];
+
+const CATEGORIES = ["Todos", ...Array.from(new Set(STARTER_TEMPLATES.map((t) => t.category)))];
 
 export function ReportTemplateCatalog() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const clientId = searchParams.get("clientId") || undefined;
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<"all" | "builtin">("all");
+  const [selectedCategory, setSelectedCategory] = useState("Todos");
 
-  const filteredBuiltIn = BUILT_IN_TEMPLATES.filter((t) => {
-    if (search) {
-      const q = search.toLowerCase();
-      return (
-        t.name.toLowerCase().includes(q) ||
-        t.description.toLowerCase().includes(q) ||
-        t.category.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  const filteredStarters = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return STARTER_TEMPLATES.filter((starter) => {
+      if (selectedCategory !== "Todos" && starter.category !== selectedCategory) {
+        return false;
+      }
+      if (!query) return true;
+      const datasetLabels = starter.datasets.map((ds) => getReportDatasetLabel(ds)).join(" ");
+      return [starter.name, starter.description, starter.category, datasetLabels]
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+    });
+  }, [search, selectedCategory]);
+
+  const buildNewPath = () =>
+    `/reports/templates/new${clientId ? `?clientId=${encodeURIComponent(clientId)}` : ""}`;
+
+  const handleUseStarter = (starter: StarterTemplate) => {
+    navigate(buildNewPath(), {
+      state: {
+        starter: {
+          name: starter.name,
+          description: starter.description,
+          datasets: starter.datasets,
+          defaultFormat: starter.defaultFormat,
+          orientation: starter.orientation,
+          groupBy: starter.groupBy,
+          summaries: starter.summaries,
+        },
+      },
+    });
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <PageHeader title="📚 Catálogo de Templates Prontos" description="Execute templates built-in imediatamente ou crie novos no fluxo guiado." />
-        <div className="flex gap-2">
-          <Button onClick={() => navigate("/reports/templates")} variant="secondary">
-            Ver Lista de Geração
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <PageHeader
+          title="Modelos Iniciais"
+          description="Parta de uma estrutura pronta em memória. Nada é salvo no banco até você confirmar no editor."
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button
+            onClick={() =>
+              navigate(`/reports/templates${clientId ? `?clientId=${encodeURIComponent(clientId)}` : ""}`)
+            }
+            variant="secondary"
+          >
+            <Icon name="arrow_back" className="h-4 w-4" />
+            Voltar para Templates
           </Button>
-          <Button onClick={() => navigate(`/reports/templates/new${clientId ? `?clientId=${clientId}` : ""}`)} variant="primary">
-            + Novo Template
+          <Button onClick={() => navigate(buildNewPath())} variant="primary">
+            <Icon name="add" className="h-4 w-4" />
+            Criar do Zero
           </Button>
         </div>
       </div>
 
-      <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/10 p-3 text-xs text-cyan-700 dark:text-cyan-200">
-        A seleção de dataset inicial foi movida para o fluxo de criação. Clique em
-        "Novo Template" para escolher datasets e montar um relatório do zero.
+      <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-foreground">
+        <div className="flex items-start gap-2">
+          <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+          <p>
+            Os modelos abaixo são rascunhos locais em memória (zero seed no banco). Clique em
+            qualquer modelo para abrir o editor unificado já preenchido com fontes, formato e KPIs sugeridos.
+          </p>
+        </div>
       </div>
 
-      {/* Search & Filter */}
-      <div className="flex flex-wrap items-center gap-3">
-        <input
-          type="text"
-          aria-label="Buscar templates prontos" placeholder="🔍 Buscar templates..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full min-w-0 rounded-xl border border-border bg-surface-light px-3 py-2 text-sm text-foreground placeholder-muted outline-none focus-visible:border-primary/60 sm:flex-1 sm:min-w-[200px]"
-        />
-        <div className="flex rounded-lg border border-border bg-surface-light p-0.5">
-          {[
-            ["all", "Todos"],
-            ["builtin", "Built-in"],
-          ].map(([value, label]) => (
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="flex-1 min-w-[220px]">
+          <Input
+            aria-label="Buscar modelos iniciais"
+            placeholder="Buscar por nome, descrição, categoria ou dataset..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <div className="flex items-center gap-1 overflow-x-auto pb-1">
+          {CATEGORIES.map((category) => (
             <button
-              key={value}
-              onClick={() => setFilter(value as "all" | "builtin")}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                filter === value
+              key={category}
+              type="button"
+              onClick={() => setSelectedCategory(category)}
+              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                selectedCategory === category
                   ? "bg-primary text-white"
-                  : "text-muted hover:text-foreground"
+                  : "border border-border bg-surface-light text-muted hover:text-foreground"
               }`}
             >
-              {label}
+              {category}
             </button>
           ))}
         </div>
       </div>
 
-      {/* Built-in templates */}
-      {(filter === "all" || filter === "builtin") && (
-        <div>
-          <h2 className="mb-3 text-sm font-semibold text-muted">
-            🏗 Templates Prontos
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {filteredBuiltIn.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => { navigate(`/reports/templates/new${clientId ? `?clientId=${clientId}` : ""}`, { state: { starter: { name: t.name, description: t.description, datasets: t.datasets } } }); }}
-                className="rounded-xl border border-border bg-surface-light p-4 text-left transition-all hover:border-primary/30 hover:bg-surface-hover"
-              >
-                <div className="mb-2 text-2xl">{t.icon}</div>
-                <div className="text-sm font-semibold text-foreground">{t.name}</div>
-                <div className="mt-1 text-xs text-muted">{t.description}</div>
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {t.datasets.map((ds) => (
-                    <span
-                      key={ds}
-                      className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary"
-                    >
-                      {DATASET_ICONS[ds] ?? ""} {ds}
-                    </span>
-                  ))}
-                </div>
-                <div className="mt-2 flex items-center gap-2">
-                  <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-400">
-                    Built-in
+      {filteredStarters.length === 0 ? (
+        <div className="rounded-xl border border-border bg-surface-light p-6">
+          <EmptyState
+            title="Nenhum modelo inicial encontrado"
+            description="Tente limpar a busca ou escolher outra categoria."
+            action={{
+              label: "Limpar filtros",
+              onClick: () => {
+                setSearch("");
+                setSelectedCategory("Todos");
+              },
+            }}
+          />
+        </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {filteredStarters.map((starter) => (
+            <button
+              key={starter.id}
+              type="button"
+              onClick={() => handleUseStarter(starter)}
+              className="group flex flex-col rounded-xl border border-border bg-surface-light p-4 text-left transition-all hover:border-primary/40 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+            >
+              <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary transition-colors group-hover:bg-primary group-hover:text-white">
+                <Icon name={starter.icon} className="h-5 w-5" />
+              </div>
+              <div className="text-sm font-semibold text-foreground">{starter.name}</div>
+              <div className="mt-1 flex-1 text-xs leading-relaxed text-muted">
+                {starter.description}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {starter.datasets.map((ds) => (
+                  <span
+                    key={ds}
+                    className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                  >
+                    {getReportDatasetLabel(ds)}
                   </span>
-                  <span className="text-[10px] text-muted">{t.category}</span>
-                </div>
-              </button>
-            ))}
-          </div>
+                ))}
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-2 pt-2 border-t border-border/60">
+                <Badge color="slate">{starter.category}</Badge>
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
+                  Usar modelo
+                  <Icon name="arrow_forward" className="h-3.5 w-3.5" />
+                </span>
+              </div>
+            </button>
+          ))}
         </div>
       )}
     </div>

@@ -42,6 +42,7 @@ const FORMAT_LABELS: Record<ReportFormat, string> = {
   [ReportFormat.Xlsx]: "Excel",
   [ReportFormat.Csv]: "CSV",
   [ReportFormat.Markdown]: "Markdown",
+  [ReportFormat.PdfV2]: "PDF (Servidor)",
 };
 
 function normalizeExecutionStatus(
@@ -304,7 +305,7 @@ export default function ReportExecutionList() {
             title="Baixar relatório"
             onClick={(event) => {
               event.stopPropagation();
-              downloadReport(e.id, { clientId });
+              downloadReport(e.id, { clientId: e.clientId ?? clientId });
             }}
           >
             <Icon name="download" className="h-4 w-4" aria-hidden="true" />

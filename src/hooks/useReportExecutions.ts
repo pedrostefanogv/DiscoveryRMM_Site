@@ -49,8 +49,9 @@ export function useReportExecution(id: string, clientId?: string) {
     enabled: !!id,
     refetchInterval: (query) => {
       const data = query.state.data;
-      // Auto-refresh while pending or running (status 0 or 1)
-      if (data?.status === 0 || data?.status === 1) {
+      if (!data) return false;
+      const s = typeof data.status === "number" ? data.status : String(data.status).toLowerCase();
+      if (s === 0 || s === 1 || s === "pending" || s === "running" || s === "processing") {
         return 2000; // Poll every 2 seconds
       }
       return false;

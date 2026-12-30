@@ -97,9 +97,9 @@ export function StepLayout({ wizard, onBack, onNext }: Props) {
         </p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_400px]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
         {/* Left: Editor */}
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           {/* Grouping */}
           <div className="rounded-xl border border-border bg-surface-light p-4">
             <h3 className="mb-3 text-sm font-semibold text-foreground">
@@ -292,6 +292,129 @@ export function StepLayout({ wizard, onBack, onNext }: Props) {
                   </table>
                 </div>
               </DndContext>
+            )}
+          </div>
+
+          {/* KPIs / Resumos (summaries) */}
+          <div className="rounded-xl border border-border bg-surface-light p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  KPIs / Resumos
+                </h3>
+                <p className="text-[11px] text-muted">
+                  Totais e métricas exibidas no resumo executivo do relatório.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const next = [
+                    ...state.summaries,
+                    {
+                      label: `Resumo ${state.summaries.length + 1}`,
+                      aggregate: "count" as const,
+                      field: "",
+                    },
+                  ];
+                  wizard.setField("summaries", next);
+                }}
+              >
+                + Adicionar KPI
+              </Button>
+            </div>
+            {state.summaries.length === 0 ? (
+              <p className="text-xs text-muted">
+                Nenhum KPI configurado. Adicione métricas como contagem, soma ou média.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {state.summaries.map((summary, idx) => {
+                  const agg = summary.aggregate ?? "count";
+                  const needsField = agg !== "count";
+                  return (
+                    <div
+                      key={idx}
+                      className="grid gap-2 rounded-lg border border-border bg-surface/60 p-2.5 sm:grid-cols-[minmax(0,1fr)_120px_minmax(0,1fr)_auto] sm:items-center"
+                    >
+                      <input
+                        aria-label={`Rótulo do KPI ${idx + 1}`}
+                        type="text"
+                        placeholder="Ex: Total de equipamentos"
+                        value={summary.label}
+                        onChange={(e) => {
+                          const next = state.summaries.map((s, i) =>
+                            i === idx ? { ...s, label: e.target.value } : s,
+                          );
+                          wizard.setField("summaries", next);
+                        }}
+                        className="rounded border border-border bg-surface-light px-2 py-1 text-xs text-foreground placeholder-muted"
+                      />
+                      <select
+                        aria-label={`Agregação do KPI ${idx + 1}`}
+                        value={agg}
+                        onChange={(e) => {
+                          const nextAgg = e.target.value as "count" | "sum" | "avg" | "min" | "max";
+                          const next = state.summaries.map((s, i) =>
+                            i === idx
+                              ? {
+                                  ...s,
+                                  aggregate: nextAgg,
+                                  field: nextAgg === "count" ? "" : s.field ?? "",
+                                }
+                              : s,
+                          );
+                          wizard.setField("summaries", next);
+                        }}
+                        className="rounded border border-border bg-surface-light px-2 py-1 text-xs text-foreground"
+                      >
+                        <option value="count" className="bg-surface">Contagem (count)</option>
+                        <option value="sum" className="bg-surface">Soma (sum)</option>
+                        <option value="avg" className="bg-surface">Média (avg)</option>
+                        <option value="min" className="bg-surface">Mínimo (min)</option>
+                        <option value="max" className="bg-surface">Máximo (max)</option>
+                      </select>
+                      <select
+                        aria-label={`Campo do KPI ${idx + 1}`}
+                        disabled={!needsField}
+                        value={summary.field ?? ""}
+                        onChange={(e) => {
+                          const next = state.summaries.map((s, i) =>
+                            i === idx ? { ...s, field: e.target.value } : s,
+                          );
+                          wizard.setField("summaries", next);
+                        }}
+                        className="rounded border border-border bg-surface-light px-2 py-1 text-xs text-foreground disabled:opacity-50"
+                      >
+                        <option value="" className="bg-surface">
+                          {needsField ? "Selecione um campo..." : "Todos os registros"}
+                        </option>
+                        {wizard.allFields.map((f) => (
+                          <option key={f.reference} value={f.reference} className="bg-surface">
+                            {f.reference}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          wizard.setField(
+                            "summaries",
+                            state.summaries.filter((_, i) => i !== idx),
+                          );
+                        }}
+                        className="justify-self-end px-2 py-1 text-xs text-danger hover:opacity-80"
+                        aria-label={`Remover KPI ${idx + 1}`}
+                        title="Remover KPI"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
 

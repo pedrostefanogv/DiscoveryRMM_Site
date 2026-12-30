@@ -3491,11 +3491,12 @@ export enum ReportDatasetType {
 
 export enum ReportFormat {
   Xlsx = 0,
-  // 1 era Pdf. O PDF deixou de ser gerado no servidor: o Markdown/HTML e salvo
-  // em PDF pelo dialogo de impressao do navegador. O valor numerico NAO e
-  // reaproveitado para nao quebrar os registros ja gravados no banco.
+  // 1 era Pdf (legado). O valor numerico NAO e reaproveitado para nao quebrar
+  // registros ja gravados no banco.
   Csv = 2,
   Markdown = 3,
+  // PDF renderizado no servidor (Playwright headless) com seguranca SSRF.
+  PdfV2 = 4,
 }
 
 export enum ReportExecutionStatus {
@@ -3689,9 +3690,13 @@ export type ReportFormatString =
   | "xlsx"
   | "csv"
   | "markdown"
+  | "pdf"
+  | "pdfv2"
   | "Xlsx"
   | "Csv"
-  | "Markdown";
+  | "Markdown"
+  | "Pdf"
+  | "PdfV2";
 export type ReportFormatValue = ReportFormat | ReportFormatString;
 export type PreviewMode = "document" | "html";
 export type ResponseDisposition = "inline" | "attachment";
@@ -4067,6 +4072,9 @@ export enum ReportScheduleFrequency {
   Monthly = 2,
 }
 
+export type ReportDeliveryMode = "storage" | "email" | "webhook";
+export type ReportEmailDeliveryMode = "default" | "attachment" | "secure_link" | "both";
+
 export interface ReportSchedule {
   id: string;
   templateId: string;
@@ -4077,9 +4085,15 @@ export interface ReportSchedule {
   dayOfMonth: number | null;
   hourUtc: number;
   minuteUtc: number;
+  timeZoneId?: string | null;
   format: ReportFormatValue;
   filtersJson: string | null;
+  deliveryMode?: ReportDeliveryMode | string | null;
+  emailDeliveryMode?: ReportEmailDeliveryMode | string | null;
   recipients: string[] | null;
+  webhookUrl?: string | null;
+  retentionDaysOverride?: number | null;
+  maxRetainedExecutions?: number | null;
   isActive: boolean;
   lastRunAt: string | null;
   nextRunAt: string | null;
@@ -4096,9 +4110,15 @@ export interface CreateReportScheduleRequest {
   dayOfMonth?: number | null;
   hourUtc: number;
   minuteUtc: number;
+  timeZoneId?: string | null;
   format?: ReportFormatValue;
   filtersJson?: string | null;
+  deliveryMode?: ReportDeliveryMode | string | null;
+  emailDeliveryMode?: ReportEmailDeliveryMode | string | null;
   recipients?: string[] | null;
+  webhookUrl?: string | null;
+  retentionDaysOverride?: number | null;
+  maxRetainedExecutions?: number | null;
   isActive?: boolean;
 }
 
@@ -4109,9 +4129,15 @@ export interface UpdateReportScheduleRequest {
   dayOfMonth?: number | null;
   hourUtc?: number;
   minuteUtc?: number;
+  timeZoneId?: string | null;
   format?: ReportFormatValue;
   filtersJson?: string | null;
+  deliveryMode?: ReportDeliveryMode | string | null;
+  emailDeliveryMode?: ReportEmailDeliveryMode | string | null;
   recipients?: string[] | null;
+  webhookUrl?: string | null;
+  retentionDaysOverride?: number | null;
+  maxRetainedExecutions?: number | null;
   isActive?: boolean;
 }
 

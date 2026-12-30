@@ -104,7 +104,7 @@ export interface WizardState {
   name: string;
   subtitle: string;
   description: string;
-  defaultFormat: "xlsx" | "csv" | "markdown";
+  defaultFormat: "xlsx" | "csv" | "markdown" | "pdf";
   scopeType: "global" | "client" | "site" | "agent";
   style: ReportLayoutStyleDefinition;
   logoUrl: string;
@@ -1008,7 +1008,14 @@ export function useWizardState(initialState?: Partial<WizardState>) {
       // CreateReportTemplateCommand.DefaultFormat e int: "markdown" como string
       // faz o binding falhar (400) e o template nao e salvo.
       const requestedFormat = (overrides?.format ?? state.defaultFormat ?? "xlsx").toLowerCase();
-      const defaultFormat = requestedFormat === "csv" ? 2 : requestedFormat === "markdown" || requestedFormat === "md" ? 3 : 0;
+      const defaultFormat =
+        requestedFormat === "csv"
+          ? 2
+          : requestedFormat === "markdown" || requestedFormat === "md"
+            ? 3
+            : requestedFormat === "pdf" || requestedFormat === "pdfv2"
+              ? 4
+              : 0;
       return {
         name: state.name || "Novo Template",
         description: state.description || null,

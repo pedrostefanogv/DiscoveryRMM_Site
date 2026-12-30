@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Loading, ErrorDisplay, EmptyState, Button, Icon } from "@/components/ui";
 import toast from "react-hot-toast";
@@ -17,11 +17,39 @@ import {
   type TemplateValidationError,
 } from "./validationErrors";
 import { buildRunReportPath, resolveBuiltInTemplateId } from "../builtInTemplates";
+import type { ReportLayoutSummaryDefinition } from "@/api/types";
+
+interface DraftPayload {
+  savedAt: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  defaultFormat: WizardState["defaultFormat"];
+  orientation: WizardState["orientation"];
+  scopeType: WizardState["scopeType"];
+  groupBy: string;
+  groupTitleTemplate: string;
+  hideGroupColumn: boolean;
+  summaries: ReportLayoutSummaryDefinition[];
+  layoutJson: string;
+}
+
+interface StarterState {
+  name?: string;
+  description?: string;
+  datasets?: string[];
+  defaultFormat?: WizardState["defaultFormat"];
+  orientation?: WizardState["orientation"];
+  groupBy?: string;
+  summaries?: ReportLayoutSummaryDefinition[];
+}
 
 interface Props {
   initialTemplate?: Partial<WizardState>;
   /** Quando presente, o wizard atualiza o template existente em vez de criar um novo. */
   templateId?: string;
+  /** Versao/timestamp do template para chavear o rascunho em localStorage. */
+  templateVersion?: string | number | null;
   /**
    * Layout salvo do template em edicao. A reidratacao das fontes depende do
    * catalogo, que so chega depois, entao ela roda em um efeito abaixo.
@@ -31,16 +59,44 @@ interface Props {
   initialDatasetType?: number | string | null;
 }
 
+function getDraftStorageKey(templateId?: string, templateVersion?: string | number | null): string {
+  if (!templateId) return "discovery:report-wizard-draft:new";
+  return `discovery:report-wizard-draft:${templateId}:${templateVersion ?? "v1"}`;
+}
+
+function readDraft(key: string): DraftPayload | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DraftPayload>;
+    if (!parsed || typeof parsed !== "object" || typeof parsed.layoutJson !== "string") {
+      return null;
+    }
+    return parsed as DraftPayload;
+  } catch {
+    return null;
+  }
+}
+
+function clearDraft(key: string) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function ReportTemplateWizard({
   initialTemplate,
   templateId,
+  templateVersion,
   initialLayout,
   initialDatasetType,
 }: Props) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const starterState = (location.state as { starter?: { name?: string; description?: string; datasets?: string[] } } | null)?.starter;
+  const starterState = (location.state as { starter?: StarterState } | null)?.starter;
   const starterAppliedRef = useRef(false);
   const clientIdParam = searchParams.get("clientId");
   const clientId =
@@ -52,6 +108,15 @@ export function ReportTemplateWizard({
   // estado para serem exibidos no passo de metadados sem perder o que o
   // usuario ja preencheu.
   const [submitErrors, setSubmitErrors] = useState<TemplateValidationError[]>([]);
+  const draftKey = useMemo(
+    () => getDraftStorageKey(templateId, templateVersion),
+    [templateId, templateVersion],
+  );
+  const [pendingDraft, setPendingDraft] = useState<DraftPayload | null>(() => readDraft(draftKey));
+  const [isDirty, setIsDirty] = useState(false);
+  const baselineSnapshotRef = useRef<string | null>(null);
+  const allowAutosaveRef = useRef(false);
+
   const {
     data: datasets = [],
     isLoading,
@@ -69,12 +134,6 @@ export function ReportTemplateWizard({
     navigate(buildRunReportPath(legacyBuiltInTemplateId, clientId), { replace: true });
   }, [legacyBuiltInTemplateId, clientId, navigate]);
 
-  // Reidrata fontes/colunas/agrupamento do template salvo. Depende do catalogo
-  // (datasetType -> catalogItem), que chega de forma assincrona: por isso o
-  // gatilho e "datasets.length", nao apenas a montagem do componente.
-  //
-  // Roda UMA vez por carregamento: o catalogo pode ser refetchado, e reidratar
-  // de novo descartaria as edicoes que o usuario ja fez na tela.
   const { hydrateFromLayout } = wizard;
   const hydratedLayoutRef = useRef<HydratableLayout | null>(null);
   useEffect(() => {
@@ -82,6 +141,10 @@ export function ReportTemplateWizard({
     starterAppliedRef.current = true;
     if (starterState.name) wizard.setField("name", starterState.name);
     if (starterState.description) wizard.setField("description", starterState.description);
+    if (starterState.defaultFormat) wizard.setField("defaultFormat", starterState.defaultFormat);
+    if (starterState.orientation) wizard.setField("orientation", starterState.orientation);
+    if (starterState.groupBy) wizard.setField("groupBy", starterState.groupBy);
+    if (starterState.summaries?.length) wizard.setField("summaries", starterState.summaries);
     for (const dsKey of starterState.datasets ?? []) {
       const found = datasets.find((d) => d.key?.toLowerCase() === dsKey.toLowerCase());
       if (found) wizard.addDataset(found);
@@ -96,6 +159,112 @@ export function ReportTemplateWizard({
     hydrateFromLayout(layoutKey, datasets, initialDatasetType);
   }, [initialLayout, initialDatasetType, datasets, hydrateFromLayout]);
 
+  const { state: wizardState, buildLayoutJson } = wizard;
+  const serializedSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        name: wizardState.name,
+        subtitle: wizardState.subtitle,
+        description: wizardState.description,
+        defaultFormat: wizardState.defaultFormat,
+        orientation: wizardState.orientation,
+        scopeType: wizardState.scopeType,
+        layoutJson: buildLayoutJson(),
+      }),
+    [
+      wizardState.name,
+      wizardState.subtitle,
+      wizardState.description,
+      wizardState.defaultFormat,
+      wizardState.orientation,
+      wizardState.scopeType,
+      buildLayoutJson,
+    ],
+  );
+
+  // Captura snapshot inicial apos primeira renderizacao estavel e habilita autosave.
+  useEffect(() => {
+    if (isLoading || datasets.length === 0) return;
+    if (baselineSnapshotRef.current === null) {
+      baselineSnapshotRef.current = serializedSnapshot;
+      allowAutosaveRef.current = !pendingDraft;
+      return;
+    }
+    const dirty = serializedSnapshot !== baselineSnapshotRef.current;
+    setIsDirty(dirty);
+  }, [isLoading, datasets.length, serializedSnapshot, pendingDraft]);
+
+  // Autosave de rascunho em localStorage com debounce.
+  useEffect(() => {
+    if (!allowAutosaveRef.current || !isDirty) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const payload: DraftPayload = {
+          savedAt: new Date().toISOString(),
+          name: wizard.state.name,
+          subtitle: wizard.state.subtitle,
+          description: wizard.state.description,
+          defaultFormat: wizard.state.defaultFormat,
+          orientation: wizard.state.orientation,
+          scopeType: wizard.state.scopeType,
+          groupBy: wizard.state.groupBy,
+          groupTitleTemplate: wizard.state.groupTitleTemplate,
+          hideGroupColumn: wizard.state.hideGroupColumn,
+          summaries: wizard.state.summaries,
+          layoutJson: wizard.buildLayoutJson(),
+        };
+        window.localStorage.setItem(draftKey, JSON.stringify(payload));
+      } catch {
+        // ignore quota/storage errors
+      }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, isDirty, wizard, serializedSnapshot]);
+
+  // Protecao contra fechamento/navegacao com alteracoes nao salvas.
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDirty]);
+
+  const handleRestoreDraft = useCallback(() => {
+    if (!pendingDraft) return;
+    wizard.setField("name", pendingDraft.name ?? "");
+    wizard.setField("subtitle", pendingDraft.subtitle ?? "");
+    wizard.setField("description", pendingDraft.description ?? "");
+    wizard.setField("defaultFormat", pendingDraft.defaultFormat ?? "xlsx");
+    wizard.setField("orientation", pendingDraft.orientation ?? "landscape");
+    wizard.setField("scopeType", pendingDraft.scopeType ?? "global");
+    wizard.setField("groupBy", pendingDraft.groupBy ?? "");
+    wizard.setField("groupTitleTemplate", pendingDraft.groupTitleTemplate ?? "");
+    wizard.setField("hideGroupColumn", Boolean(pendingDraft.hideGroupColumn));
+    if (Array.isArray(pendingDraft.summaries)) {
+      wizard.setField("summaries", pendingDraft.summaries);
+    }
+    try {
+      const parsedLayout = JSON.parse(pendingDraft.layoutJson) as HydratableLayout;
+      if (parsedLayout && datasets.length > 0) {
+        wizard.hydrateFromLayout(parsedLayout, datasets);
+      }
+    } catch {
+      // ignora layout corrompido no rascunho
+    }
+    setPendingDraft(null);
+    allowAutosaveRef.current = true;
+    toast.success("Rascunho recuperado.");
+  }, [pendingDraft, wizard, datasets]);
+
+  const handleDiscardDraft = useCallback(() => {
+    clearDraft(draftKey);
+    setPendingDraft(null);
+    allowAutosaveRef.current = true;
+  }, [draftKey]);
+
   const handleCreate = useCallback(async () => {
     const request = wizard.buildRequest();
     setSubmitErrors([]);
@@ -103,6 +272,8 @@ export function ReportTemplateWizard({
     try {
       if (templateId) {
         await updateMutation.mutateAsync({ id: templateId, data: request as any });
+        clearDraft(draftKey);
+        setIsDirty(false);
         toast.success("Template atualizado com sucesso.");
         const params = new URLSearchParams();
         if (clientId) params.set("clientId", clientId);
@@ -112,6 +283,8 @@ export function ReportTemplateWizard({
       }
 
       const result = await createMutation.mutateAsync(request as any);
+      clearDraft(draftKey);
+      setIsDirty(false);
       toast.success("Template criado com sucesso!");
       const basePath = `/reports/templates/${result.id}/edit/wizard`;
       if (clientId) {
@@ -122,9 +295,6 @@ export function ReportTemplateWizard({
         navigate(basePath);
       }
     } catch (error) {
-      // O backend valida o layout no create/update e devolve 400 com
-      // "errors": [{ code, message, field }]. Antes este catch engolia a
-      // excecao e o usuario clicava em "Criar" sem ver nada acontecer.
       const errors = extractValidationErrors(error);
       setSubmitErrors(
         errors.length > 0
@@ -136,10 +306,8 @@ export function ReportTemplateWizard({
               },
             ],
       );
-      // Mantem o usuario na tela, com o estado do wizard intacto: nao navega
-      // e nao reseta nenhum passo.
     }
-  }, [wizard, createMutation, updateMutation, templateId, navigate, clientId]);
+  }, [wizard, createMutation, updateMutation, templateId, navigate, clientId, draftKey]);
 
   if (isLoading || legacyBuiltInTemplateId) return <Loading />;
 
@@ -178,6 +346,29 @@ export function ReportTemplateWizard({
 
   return (
     <div className="space-y-6">
+      {pendingDraft && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-100"
+        >
+          <div className="flex items-center gap-2">
+            <Icon name="restore" className="h-4 w-4 shrink-0" />
+            <span>
+              <strong>Rascunho recuperado</strong> encontrado localmente
+              {pendingDraft.name ? ` (${pendingDraft.name})` : ""}. Deseja continuar de onde parou?
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="secondary" size="sm" onClick={handleDiscardDraft}>
+              Descartar
+            </Button>
+            <Button type="button" variant="primary" size="sm" onClick={handleRestoreDraft}>
+              Continuar
+            </Button>
+          </div>
+        </div>
+      )}
+
       {templateId && (
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
@@ -202,11 +393,11 @@ export function ReportTemplateWizard({
       )}
 
       {/* Step indicators */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {steps.map((s, i) => {
           const disabled = i > 0 && !canLeaveStep0;
           return (
-            <div key={i} className="flex items-center gap-2">
+            <div key={i} className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 disabled={disabled}
@@ -214,7 +405,7 @@ export function ReportTemplateWizard({
                 onClick={() => {
                   if (!disabled) setStep(i);
                 }}
-                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
                   i === step
                     ? "bg-primary text-white"
                     : i < step
@@ -222,28 +413,28 @@ export function ReportTemplateWizard({
                       : "bg-surface-light text-muted"
                 } disabled:cursor-not-allowed disabled:opacity-50`}
               >
-              <span
-                className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                  i === step
-                    ? "bg-white/20 text-white"
-                    : i < step
-                      ? "bg-primary text-white"
-                      : "bg-surface-hover text-muted"
-                }`}
-              >
-                {i < step ? "✓" : i + 1}
-              </span>
-              <div className="text-left">
-                <div>{s.title}</div>
-                <div className="text-[10px] opacity-70">{s.subtitle}</div>
-              </div>
-            </button>
-            {i < steps.length - 1 && (
-              <div
-                className={`h-px w-8 ${i < step ? "bg-primary" : "bg-surface-hover"}`}
-              />
-            )}
-          </div>
+                <span
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                    i === step
+                      ? "bg-white/20 text-white"
+                      : i < step
+                        ? "bg-primary text-white"
+                        : "bg-surface-hover text-muted"
+                  }`}
+                >
+                  {i < step ? "✓" : i + 1}
+                </span>
+                <div className="text-left">
+                  <div>{s.title}</div>
+                  <div className="text-[10px] opacity-70">{s.subtitle}</div>
+                </div>
+              </button>
+              {i < steps.length - 1 && (
+                <div
+                  className={`h-px w-8 shrink-0 ${i < step ? "bg-primary" : "bg-surface-hover"}`}
+                />
+              )}
+            </div>
           );
         })}
       </div>

@@ -71,7 +71,7 @@ export function ReportPreview({
       const value = row[field];
       if (value === null || value === undefined) return "\u2014";
       if (typeof value === "boolean") return value ? "Sim" : "Não";
-      if (field.toLowerCase().includes("date") || field.toLowerCase().includes("at")) {
+      if (/(At|Date)$/.test(field) || /(^|[_.-])(createdAt|updatedAt|collectedAt|lastSeenAt|closedAt|occurredAt|changedAt|ratedAt|finishedAt|startedAt)$/i.test(field)) {
         try {
           return formatDateTime(value);
         } catch {

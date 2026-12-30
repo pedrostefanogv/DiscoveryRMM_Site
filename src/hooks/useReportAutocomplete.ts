@@ -24,7 +24,7 @@ export function useReportAutocomplete(params: {
         datasetType: datasetType!,
         alias,
       }),
-    enabled: enabled && !!datasetType && term.trim().length > 0,
+    enabled: enabled && datasetType !== undefined && datasetType !== null && term.trim().length > 0,
     staleTime: 60 * 1000,
   });
 }

@@ -12,6 +12,7 @@ import { Icon,
   Card,
   DataTable,
   Badge,
+  ErrorDisplay,
   Input,
   Loading,
   Modal,
@@ -67,6 +68,7 @@ const FORMAT_LABELS: Record<ReportFormat, string> = {
   [ReportFormat.Xlsx]: "Excel",
   [ReportFormat.Csv]: "CSV",
   [ReportFormat.Markdown]: "Markdown",
+  [ReportFormat.PdfV2]: "PDF (Servidor)",
 };
 
 function getDatasetLabel(datasetType: ReportDatasetTypeValue): string {
@@ -240,7 +242,6 @@ export default function ReportTemplateList() {
           defaultFormat: item.defaultFormat,
           layoutJson: item.layoutJson ?? "{}",
           filtersJson: item.filtersJson ?? null,
-          createdBy: "user@example.com",
         };
 
         return createMutation.mutateAsync(payload);
@@ -508,6 +509,21 @@ export default function ReportTemplateList() {
 
   if (templates.isLoading) return <Loading />;
 
+  if (templates.isError) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Central de Relatórios"
+          description="Gere relatórios diretamente da lista de templates."
+        />
+        <ErrorDisplay
+          message="Não foi possível carregar os templates de relatório. Tente novamente."
+          onRetry={() => templates.refetch()}
+        />
+      </div>
+    );
+  }
+
   const favoritesFilteredTemplates = showOnlyFavorites
     ? templates.data?.filter((t) => isFavorite(t.id)) || []
     : templates.data || [];
@@ -536,6 +552,14 @@ export default function ReportTemplateList() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <PageHeader title="Central de Relatórios" description="Gere relatórios diretamente da lista de templates. Dataset inicial fica no fluxo de Novo Template." />
         <div className="flex flex-wrap items-center gap-3 justify-end">
+          <Button
+            variant="secondary"
+            onClick={() =>
+              navigate(buildTemplatePath("/reports/templates/catalog"))
+            }
+          >
+            <Icon name="auto_awesome" className="h-4 w-4" /> Modelos Iniciais
+          </Button>
           <Button
             onClick={() =>
               navigate(buildTemplatePath("/reports/templates/new"))
@@ -569,7 +593,14 @@ export default function ReportTemplateList() {
         </Card>
         <Card className="p-3">
           <p className="text-xs uppercase tracking-wide text-muted">Inativos</p>
-          <p className="mt-1 text-xl font-semibold text-amber-700 dark:text-amber-300">{inactiveCount}</p>
+          <p className="mt-1 text-xl font-semibold text-amber-700 dark:text-amber-300">
+            {showInactive ? inactiveCount : "—"}
+          </p>
+          {!showInactive && (
+            <p className="mt-0.5 text-[10px] text-muted">
+              Ative &ldquo;Mostrar inativos&rdquo; para contabilizar
+            </p>
+          )}
         </Card>
         <Card className="p-3">
           <p className="text-xs uppercase tracking-wide text-muted">Favoritos</p>

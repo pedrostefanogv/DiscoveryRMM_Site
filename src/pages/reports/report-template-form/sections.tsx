@@ -14,6 +14,7 @@ import {
   parseJsonObject,
 } from "./utils";
 import type { FieldOption, LayoutEditorState, NormalizedDataset, SupportedFormat, TemplateDraft } from "./types";
+import DOMPurify from "dompurify";
 import { printHtmlAsPdf } from "@/utils/reportPrint";
 
 type DraftSetter = Dispatch<SetStateAction<TemplateDraft>>;
@@ -1887,7 +1888,11 @@ export function PreviewCard({
               title="Preview HTML"
               className="h-[560px] w-full bg-white"
               sandbox=""
-              srcDoc={previewHtml}
+              srcDoc={DOMPurify.sanitize(previewHtml, {
+                WHOLE_DOCUMENT: true,
+                ADD_TAGS: ["style"],
+                FORBID_TAGS: ["script", "iframe", "object", "embed"],
+              })}
             />
           </div>
           <div className="flex flex-wrap items-center gap-3">

@@ -85,7 +85,6 @@ const IamHubPage = lazy(() => import('@/pages/settings/IamHubPage'));
 const DatabaseMaintenanceSettings = lazy(() => import('@/pages/settings/DatabaseMaintenanceSettings'));
 const McpToolsSettings = lazy(() => import('@/pages/settings/McpToolsSettings'));
 const ReportTemplateList = lazy(() => import('@/pages/reports/ReportTemplateList'));
-const ReportTemplateForm = lazy(() => import('@/pages/reports/ReportTemplateForm'));
 const ReportTemplateWizard = lazy(() => import('@/pages/reports/ReportTemplateWizard'));
 const ReportTemplateWizardEdit = lazy(() => import('@/pages/reports/ReportTemplateWizard/ReportTemplateWizardEdit'));
 const ReportTemplateCatalog = lazy(() => import('@/pages/reports/ReportTemplateCatalog'));
@@ -1082,6 +1081,10 @@ export const routes: RouteObject[] = [
         ),
       },
       {
+        path: 'reports',
+        element: <Navigate to="/reports/templates" replace />,
+      },
+      {
         path: 'reports/templates',
         element: (
           <PermissionGate anyOf={['reports.*', 'reports.read', 'admin.*']}>
@@ -1111,11 +1114,7 @@ export const routes: RouteObject[] = [
       },
       {
         path: 'reports/templates/:id/edit',
-        element: (
-          <PermissionGate anyOf={['reports.*', 'reports.edit', 'admin.*']}>
-            <LazyPage><ReportTemplateForm /></LazyPage>
-          </PermissionGate>
-        ),
+        element: <Navigate to="wizard" replace />,
       },
       {
         path: 'reports/templates/:id/edit/wizard',

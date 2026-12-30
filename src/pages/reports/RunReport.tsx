@@ -91,6 +91,7 @@ const FORMAT_LABELS: Record<ReportFormat, string> = {
   [ReportFormat.Xlsx]: "Excel (.xlsx)",
   [ReportFormat.Csv]: "CSV (.csv)",
   [ReportFormat.Markdown]: "Markdown (.md)",
+  [ReportFormat.PdfV2]: "PDF (Servidor)",
 };
 
 /**
@@ -183,6 +184,8 @@ export default function RunReport() {
       normalizedStatus === ReportExecutionStatus.Completed &&
       lastAutoDownloadedExecutionId !== executionId
     ) {
+      // Marca tentativa ANTES do await para evitar loop infinito de toasts se o download falhar.
+      setLastAutoDownloadedExecutionId(executionId);
       setIsDownloading(true);
       downloadReportFile(
         executionId,
@@ -190,7 +193,6 @@ export default function RunReport() {
         dynamicFilters.clientId || clientIdParam || undefined,
       )
         .then(() => {
-          setLastAutoDownloadedExecutionId(executionId);
           toast.success("Relatório pronto! Download iniciado automaticamente.");
         })
         .catch((error) => {
@@ -366,14 +368,13 @@ export default function RunReport() {
     if (!value) return "";
     // Já é YYYY-MM-DD
     if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-    // ISO com Z ou timezone → extrair a parte da data em UTC
+    // ISO com Z ou timezone → usar data local para nao deslocar o dia em UTC-3
     if (/Z$|[+-]\d{2}:\d{2}$/.test(value)) {
       const d = new Date(value);
       if (isNaN(d.getTime())) return "";
-      // Usar getUTC* para não distorcer por fuso
-      const yr = d.getUTCFullYear();
-      const mo = String(d.getUTCMonth() + 1).padStart(2, "0");
-      const dy = String(d.getUTCDate()).padStart(2, "0");
+      const yr = d.getFullYear();
+      const mo = String(d.getMonth() + 1).padStart(2, "0");
+      const dy = String(d.getDate()).padStart(2, "0");
       return `${yr}-${mo}-${dy}`;
     }
     // Datetime local sem timezone (YYYY-MM-DDTHH:mm...) → pegar só a parte da data

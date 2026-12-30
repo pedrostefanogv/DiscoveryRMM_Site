@@ -1,11 +1,11 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import DOMPurify from "dompurify";
 import { LazyMarkdown } from "@/components/ui/LazyMarkdown";
-import { useReportPreview } from "@/hooks/useReportPreview";
+import { previewReport } from "@/api/reports";
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import { printHtmlAsPdf } from "@/utils/reportPrint";
-import type { ReportDatasetTypeValue } from "@/api/types";
+import type { PreviewReportResponse, ReportDatasetTypeValue } from "@/api/types";
 
 interface Props {
   wizard: ReturnType<
@@ -25,25 +25,26 @@ export function LiveMarkdownPreview({ wizard }: Props) {
 
   const { data: clients = [] } = useClients();
   const { data: sites = [] } = useSites(clientId || undefined);
-  const previewMutation = useReportPreview();
 
-  const previewErrorMessage = useMemo(() => {
-    if (!previewMutation.isError || !previewMutation.error)
-      return null;
+  const [previewData, setPreviewData] = useState<PreviewReportResponse | null>(null);
+  const [previewPending, setPreviewPending] = useState(false);
+  const [previewErrorMessage, setPreviewErrorMessage] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-    if (previewMutation.error instanceof Error && previewMutation.error.message?.trim())
-      return previewMutation.error.message;
-
-    return "Erro ao carregar preview. Verifique os filtros.";
-  }, [previewMutation.error, previewMutation.isError]);
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const previewSrcDoc = useMemo(() => {
-    const html = previewMutation.data?.html;
+    const html = previewData?.html;
     if (!html)
       return null;
 
     return toPreviewSrcDoc(html);
-  }, [previewMutation.data?.html]);
+  }, [previewData?.html]);
 
   const markdown = useMemo(() => {
     if (!state.name && state.columns.length === 0) {
@@ -110,7 +111,7 @@ export function LiveMarkdownPreview({ wizard }: Props) {
     return lines.join("\n");
   }, [state]);
 
-  const loadDataPreview = useCallback(() => {
+  const loadDataPreview = useCallback(async () => {
     if (!state.name && state.columns.length === 0) return;
     const primaryDs = state.selectedDatasets[0];
     const dsType = primaryDs?.catalogItem.datasetType ?? primaryDs?.catalogItem.type;
@@ -122,16 +123,40 @@ export function LiveMarkdownPreview({ wizard }: Props) {
     }
     if (clientId) filters.clientId = clientId;
     if (siteId) filters.siteId = siteId;
-    previewMutation.mutate({
-      previewMode: "html",
-      template: {
-        name: state.name || "Preview",
-        datasetType: (dsType ?? "") as ReportDatasetTypeValue,
-        layoutJson: wizard.buildLayoutJson(),
-      },
-      filtersJson: JSON.stringify(filters),
-    });
-  }, [state, clientId, siteId, dataLimit, wizard, previewMutation]);
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const currentSeq = ++requestSeqRef.current;
+
+    setPreviewPending(true);
+    setPreviewErrorMessage(null);
+
+    try {
+      const response = await previewReport({
+        previewMode: "html",
+        template: {
+          name: state.name || "Preview",
+          datasetType: (dsType ?? "") as ReportDatasetTypeValue,
+          layoutJson: wizard.buildLayoutJson(),
+        },
+        filtersJson: JSON.stringify(filters),
+      });
+      if (controller.signal.aborted || currentSeq !== requestSeqRef.current) return;
+      setPreviewData(response);
+    } catch (err) {
+      if (controller.signal.aborted || currentSeq !== requestSeqRef.current) return;
+      setPreviewErrorMessage(
+        err instanceof Error && err.message?.trim()
+          ? err.message
+          : "Erro ao carregar preview. Verifique os filtros.",
+      );
+    } finally {
+      if (!controller.signal.aborted && currentSeq === requestSeqRef.current) {
+        setPreviewPending(false);
+      }
+    }
+  }, [state, clientId, siteId, dataLimit, wizard]);
 
   useEffect(() => {
     if (mode === "data") {
@@ -175,8 +200,8 @@ export function LiveMarkdownPreview({ wizard }: Props) {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => previewMutation.data?.html && printHtmlAsPdf(previewMutation.data.html, state.name || "Relatorio")}
-              disabled={!previewMutation.data?.html}
+              onClick={() => previewData?.html && printHtmlAsPdf(previewData.html, state.name || "Relatorio")}
+              disabled={!previewData?.html}
               title="Imprimir / Salvar como PDF"
               className="rounded-md border border-border bg-surface-light px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -217,31 +242,39 @@ export function LiveMarkdownPreview({ wizard }: Props) {
               <option value="100" className="bg-surface">100 linhas</option>
               <option value="all" className="bg-surface">Todos os registros</option>
             </select>
-            <button onClick={loadDataPreview} disabled={previewMutation.isPending}
-              className="rounded bg-primary/80 px-2 py-1 text-xs font-medium text-foreground hover:bg-primary disabled:opacity-50">
-              {previewMutation.isPending ? "⏳" : "🔄"} Atualizar
+            <button onClick={loadDataPreview} disabled={previewPending}
+              className="rounded bg-primary/80 px-2 py-1 text-xs font-medium text-white hover:bg-primary disabled:opacity-50">
+              {previewPending ? "⏳" : "🔄"} Atualizar
             </button>
           </div>
+          {dataLimit === "all" && (
+            <p
+              role="alert"
+              className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-800 dark:text-amber-200"
+            >
+              Aviso de desempenho: carregar todos os registros pode ser lento em bases grandes. Prefira um limite menor durante a edição.
+            </p>
+          )}
         </div>
       )}
 
       <div
-        className={`rounded-lg border border-border bg-black/30 ${
+        className={`rounded-lg border border-border bg-surface-light dark:bg-surface/80 ${
           mode === "data" ? "p-0" : "max-h-[600px] overflow-y-auto p-4"
         }`}
       >
         {mode === "structure" && (
-          <div className="prose prose-sm prose-invert max-w-none">
+          <div className="prose prose-sm dark:prose-invert max-w-none">
             <LazyMarkdown source={markdown} />
           </div>
         )}
-        {mode === "data" && previewMutation.isPending && (
+        {mode === "data" && previewPending && (
           <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted p-4">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
             Carregando dados...
           </div>
         )}
-        {mode === "data" && !previewMutation.isPending && previewSrcDoc && (
+        {mode === "data" && !previewPending && previewSrcDoc && (
           <iframe
             title="Preview de dados do relatorio"
             className="h-[520px] w-full rounded-lg bg-white"
@@ -249,22 +282,22 @@ export function LiveMarkdownPreview({ wizard }: Props) {
             srcDoc={previewSrcDoc}
           />
         )}
-        {mode === "data" && !previewMutation.isPending && !previewMutation.data?.html && hasColumns && (
+        {mode === "data" && !previewPending && !previewData?.html && hasColumns && (
           <div className="py-8 text-center p-4">
             <p className="text-sm text-muted">Clique em 'Atualizar' para carregar dados reais.</p>
           </div>
         )}
-        {mode === "data" && previewMutation.isError && (
+        {mode === "data" && previewErrorMessage && (
           <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs text-danger m-4">
-            {previewErrorMessage ?? "Erro ao carregar preview. Verifique os filtros."}
+            {previewErrorMessage}
           </div>
         )}
       </div>
 
-      {mode === "data" && previewMutation.data?.headers.rowCount != null && (
+      {mode === "data" && previewData?.headers.rowCount != null && (
         <p className="text-center text-[10px] text-muted">
-          {previewMutation.data.headers.rowCount} linhas ·{" "}
-          {previewMutation.data.headers.format ?? "html"}
+          {previewData.headers.rowCount} linhas ·{" "}
+          {previewData.headers.format ?? "html"}
         </p>
       )}
 
@@ -280,14 +313,14 @@ export function LiveMarkdownPreview({ wizard }: Props) {
         {previewSrcDoc && (
           <div className="flex h-full flex-col">
             <div className="flex items-center justify-between border-b border-border px-4 py-2">
-              <h1 id="expanded-preview-title" className="text-sm font-semibold text-foreground">
+              <h2 id="expanded-preview-title" className="text-sm font-semibold text-foreground">
                 Preview ampliado
-              </h1>
+              </h2>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => previewMutation.data?.html && printHtmlAsPdf(previewMutation.data.html, state.name || "Relatorio")}
-                  disabled={!previewMutation.data?.html}
+                  onClick={() => previewData?.html && printHtmlAsPdf(previewData.html, state.name || "Relatorio")}
+                  disabled={!previewData?.html}
                   className="rounded-md border border-border bg-surface-light px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-40"
                 >
                   📄 Salvar PDF
