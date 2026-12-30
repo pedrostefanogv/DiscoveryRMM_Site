@@ -92,6 +92,9 @@ const ReportSchedulesPage = lazy(() => import('@/pages/reports/ReportSchedulesPa
 const RunReport = lazy(() => import('@/pages/reports/RunReport'));
 const ReportExecutionList = lazy(() => import('@/pages/reports/ReportExecutionList'));
 const ReportExplorerPage = lazy(() => import('@/pages/reports/explorer/ReportExplorerPage'));
+const DisplayTvPage = lazy(() => import('@/pages/displays/DisplayTvPage'));
+const DisplayManagementPage = lazy(() => import('@/pages/displays/DisplayManagementPage'));
+const DisplayPairApprovePage = lazy(() => import('@/pages/displays/DisplayPairApprovePage'));
 const KnowledgeList = lazy(() => import('@/pages/knowledge/KnowledgeList'));
 const KnowledgeViewer = lazy(() => import('@/pages/knowledge/KnowledgeViewer'));
 const KnowledgeEditor = lazy(() => import('@/pages/knowledge/KnowledgeEditor'));
@@ -319,6 +322,11 @@ export const routes: RouteObject[] = [
     path: '/public/tickets/:token',
     errorElement: <ErrorPage />,
     element: <AuthLazyPage><PublicTicketReviewPage /></AuthLazyPage>,
+  },
+  {
+    path: '/display',
+    errorElement: <ErrorPage />,
+    element: <AuthLazyPage><DisplayTvPage /></AuthLazyPage>,
   },
   {
     path: '/download',
@@ -1146,6 +1154,22 @@ export const routes: RouteObject[] = [
         element: (
           <PermissionGate anyOf={['reports.*', 'reports.read', 'admin.*']}>
             <LazyPage><ReportExplorerPage /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'reports/displays',
+        element: (
+          <PermissionGate anyOf={['displays.*', 'displays.view', 'admin.*']}>
+            <LazyPage><DisplayManagementPage /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'reports/displays/pair',
+        element: (
+          <PermissionGate anyOf={['displays.*', 'displays.create', 'admin.*']}>
+            <LazyPage><DisplayPairApprovePage /></LazyPage>
           </PermissionGate>
         ),
       },

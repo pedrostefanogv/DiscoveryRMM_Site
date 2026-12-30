@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 
@@ -212,7 +213,12 @@ export default function MfaRegistrationPage() {
         {isTotpFlow && totpSetupData && (
           <>
             <div className="rounded-2xl border border-border bg-surface-light p-4 text-sm text-foreground">
-              <p className="font-medium text-foreground">Use este URI no autenticador:</p>
+              <p className="font-medium text-foreground">Escaneie o QR Code no autenticador:</p>
+              <div className="my-3 flex justify-center">
+                <div className="rounded-xl bg-white p-3 shadow-sm">
+                  <QRCodeSVG value={totpSetupData.qrCodeUri} size={180} level="M" />
+                </div>
+              </div>
               <p className="mt-2 break-all text-xs text-muted-foreground">{totpSetupData.qrCodeUri}</p>
               <p className="mt-3 text-xs text-muted">{totpSetupData.message}</p>
             </div>

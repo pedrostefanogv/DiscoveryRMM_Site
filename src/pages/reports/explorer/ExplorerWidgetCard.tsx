@@ -252,14 +252,96 @@ export function ExplorerWidgetCard({
               </>
             )}
           </div>
+        ) : widget.type === "gauge" ? (
+          (() => {
+            const val = aggregation?.value ?? chartPoints[0]?.value ?? 0;
+            const max = Math.max(100, val);
+            const pct = Math.max(0, Math.min(1, val / max));
+            const color = pct >= 0.8 ? "#ef4444" : pct >= 0.5 ? "#f59e0b" : "#10b981";
+            const dash = Math.round(pct * 220);
+            return (
+              <div className="flex flex-1 flex-col items-center justify-center py-2">
+                <svg viewBox="0 0 180 105" className="h-[130px] w-[220px]">
+                  <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke="rgba(148,163,184,0.25)" strokeWidth="14" strokeLinecap="round" />
+                  <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke={color} strokeWidth="14" strokeLinecap="round" strokeDasharray={`${dash} 220`} />
+                  <text x="90" y="78" textAnchor="middle" className="fill-foreground text-2xl font-bold tabular-nums">
+                    {formatNumber(val, widget.unit)}
+                  </text>
+                  <text x="90" y="96" textAnchor="middle" className="fill-muted text-[10px]">
+                    0 — {max}
+                  </text>
+                </svg>
+              </div>
+            );
+          })()
         ) : chartPoints.length === 0 ? (
           <div className="flex flex-1 items-center justify-center py-8 text-xs text-muted">
             Sem dados agregados para este gráfico.
           </div>
+        ) : widget.type === "barGauge" ? (
+          (() => {
+            const maxVal = Math.max(1, ...chartPoints.map((p) => p.value));
+            return (
+              <div className="flex-1 space-y-2 overflow-y-auto py-1">
+                {chartPoints.slice(0, 10).map((pt) => {
+                  const pct = Math.max(3, Math.round((pt.value / maxVal) * 100));
+                  const barColor = pct >= 80 ? "#ef4444" : pct >= 50 ? "#f59e0b" : "#10b981";
+                  return (
+                    <button
+                      key={pt.name}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handlePointClick(pt.rawLabel ?? pt.name);
+                      }}
+                      className="block w-full space-y-1 text-left"
+                    >
+                      <div className="flex justify-between gap-2 text-xs">
+                        <span className="truncate text-foreground">{pt.name}</span>
+                        <span className="shrink-0 font-semibold tabular-nums text-foreground">
+                          {formatNumber(pt.value, widget.unit)}
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-light">
+                        <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, backgroundColor: barColor }} />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()
+        ) : widget.type === "statusMatrix" ? (
+          <div className="grid flex-1 grid-cols-2 gap-2 overflow-y-auto py-1 sm:grid-cols-3 lg:grid-cols-4">
+            {chartPoints.slice(0, 16).map((pt) => {
+              const lower = pt.name.toLowerCase();
+              const isBad = lower.includes("offline") || lower.includes("fail") || lower.includes("error") || lower.includes("violad") || lower.includes("critic");
+              const isWarn = lower.includes("warn") || lower.includes("pend") || lower.includes("high");
+              const cls = isBad
+                ? "border-error/40 bg-error/15 text-error"
+                : isWarn
+                  ? "border-warning/40 bg-warning/15 text-warning"
+                  : "border-success/40 bg-success/15 text-success";
+              return (
+                <button
+                  key={pt.name}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handlePointClick(pt.rawLabel ?? pt.name);
+                  }}
+                  className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition-transform hover:scale-[1.02] ${cls}`}
+                >
+                  <span className="line-clamp-1 text-[11px] font-medium">{pt.name}</span>
+                  <span className="mt-1 text-lg font-bold tabular-nums">{formatNumber(pt.value)}</span>
+                </button>
+              );
+            })}
+          </div>
         ) : (
           <div className="h-[240px] w-full min-w-0">
             <ResponsiveContainer width="100%" height="100%">
-              {widget.type === "bar" ? (
+              {widget.type === "bar" || widget.type === "stackedBar" ? (
                 <BarChart data={chartPoints} margin={{ top: 8, right: 12, left: 0, bottom: 16 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
                   <XAxis
@@ -275,6 +357,7 @@ export function ExplorerWidgetCard({
                   <Bar
                     dataKey="value"
                     fill={CHART_COLORS[0]}
+                    stackId={widget.type === "stackedBar" ? "s" : undefined}
                     radius={[6, 6, 0, 0]}
                     cursor={widget.crossFilterField || widget.groupByField ? "pointer" : "default"}
                     onClick={(entry) =>
@@ -282,7 +365,7 @@ export function ExplorerWidgetCard({
                     }
                   />
                 </BarChart>
-              ) : widget.type === "line" ? (
+              ) : widget.type === "line" || widget.type === "timeSeries" ? (
                 <LineChart data={chartPoints} margin={{ top: 8, right: 12, left: 0, bottom: 16 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
                   <XAxis dataKey="name" tick={{ fontSize: 11, fill: "currentColor" }} />

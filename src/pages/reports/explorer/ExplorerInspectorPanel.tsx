@@ -36,11 +36,16 @@ export interface ExplorerInspectorPanelProps {
 
 const WIDGET_TYPES: Array<{ value: ExplorerWidgetType; label: string }> = [
   { value: "kpi", label: "KPI (StatCard)" },
+  { value: "gauge", label: "Gauge (Medidor)" },
+  { value: "barGauge", label: "Bar Gauge (Ranking)" },
   { value: "bar", label: "Gráfico de Barras" },
+  { value: "stackedBar", label: "Barras Empilhadas" },
   { value: "line", label: "Gráfico de Linha" },
+  { value: "timeSeries", label: "Série Temporal" },
   { value: "area", label: "Gráfico de Área" },
   { value: "pie", label: "Gráfico de Pizza" },
   { value: "donut", label: "Gráfico de Rosca" },
+  { value: "statusMatrix", label: "Matriz de Status (NOC)" },
   { value: "table", label: "Tabela (máx. 100)" },
 ];
 

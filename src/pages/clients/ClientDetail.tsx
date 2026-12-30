@@ -35,6 +35,7 @@ import { TransferBeforeDeleteModal } from '@/components/agents/TransferBeforeDel
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import { ScopePoliciesTab } from '@/components/automation/ScopePoliciesTab';
 import { ClientSsoSettingsTab } from './ClientSsoSettingsTab';
+import { ClientDisplaysTab } from './ClientDisplaysTab';
 import { ensureArray } from '@/utils/ensureArray';
 import { AlertScopeType } from '@/api';
 import type { Site, Agent, Ticket, LogEntry } from '@/api';
@@ -52,9 +53,9 @@ function scrollToSection(id: string) {
  * empurrava as abas para baixo da dobra. ?tab=sites/chamados/logs/agentes
  * continua funcionando como deep link.
  */
-type ClientTab = 'info' | 'sites' | 'chamados' | 'logs' | 'agentes' | 'policies' | 'arquivos' | 'sso';
+type ClientTab = 'info' | 'sites' | 'chamados' | 'logs' | 'agentes' | 'policies' | 'arquivos' | 'displays' | 'sso';
 
-const CLIENT_TAB_IDS: ClientTab[] = ['info', 'sites', 'chamados', 'logs', 'agentes', 'policies', 'arquivos', 'sso'];
+const CLIENT_TAB_IDS: ClientTab[] = ['info', 'sites', 'chamados', 'logs', 'agentes', 'policies', 'arquivos', 'displays', 'sso'];
 
 
 export default function ClientDetail() {
@@ -151,8 +152,9 @@ export default function ClientDetail() {
       { id: 'agentes', label: 'Agentes', icon: 'desktop_windows', badge: agentsArray.length },
       { id: 'policies', label: 'Políticas', icon: 'verified_user' },
       { id: 'arquivos', label: 'Arquivos', icon: 'folder' },
+      { id: 'displays', label: 'TVs / Painéis', icon: 'desktop_windows' },
       ...(canViewSso
-        ? [{ id: 'sso', label: 'SSO & Portal', icon: 'verified_user' } satisfies DetailTab<ClientTab>]
+        ? [{ id: 'sso' as const, label: 'SSO & Portal', icon: 'verified_user' as const }]
         : []),
     ],
     [sitesArray.length, ticketsArray.length, logsArray.length, agentsArray.length, canViewSso],
@@ -653,6 +655,10 @@ export default function ClientDetail() {
           <Card>
             <ScopedFilesTab scope={1} clientId={c.id} entityName={c.name} />
           </Card>
+        )}
+
+        {activeTab === 'displays' && (
+          <ClientDisplaysTab clientId={c.id} clientName={c.name} />
         )}
 
         {activeTab === 'sso' && canViewSso && (

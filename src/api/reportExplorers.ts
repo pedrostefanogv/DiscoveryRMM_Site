@@ -5,7 +5,19 @@ import type { ReportDatasetTypeValue } from "./types";
 
 export type ExplorerVisibility = "private" | "team";
 export type ExplorerExportFormat = "csv" | "xlsx" | "pdf";
-export type ExplorerWidgetType = "kpi" | "bar" | "line" | "area" | "pie" | "donut" | "table";
+export type ExplorerWidgetType =
+  | "kpi"
+  | "bar"
+  | "line"
+  | "area"
+  | "pie"
+  | "donut"
+  | "gauge"
+  | "barGauge"
+  | "stackedBar"
+  | "timeSeries"
+  | "statusMatrix"
+  | "table";
 export type ExplorerAggregation = "count" | "countDistinct" | "sum" | "avg" | "min" | "max";
 export type ExplorerTimeBucket = "hour" | "day" | "week" | "month";
 export type ExplorerJoinType = "left" | "inner";
@@ -81,6 +93,7 @@ export interface ExplorerAggregationPoint {
 
 export interface ExplorerAggregationResult {
   widgetId: string;
+  title?: string;
   mode: "sql" | "sample";
   value?: number | null;
   formattedValue?: string;
@@ -612,6 +625,7 @@ function normalizeAggregationResult(
 
   return {
     widgetId: String(raw.widgetId ?? widgetId),
+    title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : undefined,
     mode,
     value,
     formattedValue: typeof raw.formattedValue === "string" ? raw.formattedValue : undefined,

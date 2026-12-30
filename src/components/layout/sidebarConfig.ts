@@ -328,6 +328,12 @@ export const SIDEBAR_GROUPS: SidebarGroup[] = [
             keywords: ['bi', 'explorer', 'consulta', 'interativa', 'dashboard', 'ia'],
           },
           {
+            to: '/reports/displays',
+            label: 'Telas / Wallboards',
+            matchPrefixes: ['/reports/displays'],
+            keywords: ['tv', 'wallboard', 'display', 'noc', 'painel', 'qrcode'],
+          },
+          {
             to: '/reports/templates',
             label: 'Templates',
             matchPrefixes: ['/reports/templates', '/reports/run'],
