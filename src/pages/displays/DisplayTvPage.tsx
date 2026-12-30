@@ -314,7 +314,7 @@ export default function DisplayTvPage() {
           <div className="space-y-6">
             <div>
               <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-400">
-                <Icon name="desktop_windows" className="h-3.5 w-3.5" />
+                <Icon name="tv" className="h-3.5 w-3.5" />
                 Discovery RMM • Wallboard TV
               </span>
               <h1 className="mt-4 text-3xl font-bold tracking-tight">Vincular esta TV</h1>

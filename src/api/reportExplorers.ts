@@ -172,6 +172,7 @@ export interface ReportExplorerDto {
   queryDefinition: ExplorerQueryDefinition;
   widgets: ExplorerWidgetSpec[];
   linkedTemplateId?: string | null;
+  isTemplateOutdated?: boolean;
   isArchived?: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -211,6 +212,7 @@ export interface SaveExplorerAsTemplateResponse {
   templateId: string;
   templateName?: string;
   name?: string;
+  updatedExisting?: boolean;
 }
 
 export interface ReportExplorerAiStatusResponse {
@@ -761,6 +763,7 @@ function normalizeExplorerDto(raw: Record<string, unknown>): ReportExplorerDto {
     },
     widgets: Array.isArray(widgets) ? widgets : [],
     linkedTemplateId: raw.linkedTemplateId ? String(raw.linkedTemplateId) : null,
+    isTemplateOutdated: Boolean(raw.isTemplateOutdated),
     isArchived: Boolean(raw.isArchived),
     createdAt: raw.createdAt ? String(raw.createdAt) : undefined,
     updatedAt: raw.updatedAt ? String(raw.updatedAt) : undefined,
@@ -1000,6 +1003,7 @@ export async function saveExplorerAsTemplate(
     templateId: String(raw.templateId ?? raw.id ?? ""),
     templateName,
     name: templateName,
+    updatedExisting: Boolean(raw.updatedExisting),
   };
 }
 

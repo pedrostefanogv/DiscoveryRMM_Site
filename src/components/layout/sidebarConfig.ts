@@ -328,21 +328,10 @@ export const SIDEBAR_GROUPS: SidebarGroup[] = [
             keywords: ['bi', 'explorer', 'consulta', 'interativa', 'dashboard', 'ia'],
           },
           {
-            to: '/reports/dashboards',
-            label: 'Painéis TV Salvos',
-            matchPrefixes: ['/reports/dashboards', '/reports/explorers'],
-            keywords: ['tv', 'wallboard', 'painel', 'dashboard', 'salvos', 'modelos'],
-          },
-          {
-            to: '/reports/displays',
-            label: 'Telas / Wallboards',
-            matchPrefixes: ['/reports/displays'],
-            keywords: ['tv', 'wallboard', 'display', 'noc', 'painel', 'qrcode'],
-          },
-          {
             to: '/reports/templates',
-            label: 'Templates',
+            label: 'Templates & Consultas',
             matchPrefixes: ['/reports/templates', '/reports/run'],
+            keywords: ['template', 'relatorio', 'pdf', 'excel', 'consulta', 'bi'],
           },
           {
             to: '/reports/executions',
@@ -351,6 +340,18 @@ export const SIDEBAR_GROUPS: SidebarGroup[] = [
           {
             to: '/reports/schedules',
             label: 'Agendamentos',
+          },
+          {
+            to: '/reports/dashboards',
+            label: 'Painéis TV',
+            matchPrefixes: ['/reports/dashboards', '/reports/explorers'],
+            keywords: ['tv', 'wallboard', 'painel', 'dashboard', 'noc'],
+          },
+          {
+            to: '/reports/displays',
+            label: 'Telas / Wallboards',
+            matchPrefixes: ['/reports/displays'],
+            keywords: ['tv', 'wallboard', 'display', 'noc', 'painel', 'qrcode'],
           },
         ],
       },

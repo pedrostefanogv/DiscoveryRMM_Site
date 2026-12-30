@@ -9,7 +9,7 @@ import {
   type DisplayExpirationMode,
 } from "@/api/wallboards";
 import { Button, Icon } from "@/components/ui";
-import { formatDisplayPairingCode, QrCodeIcon, QrScannerModal } from "./QrScannerModal";
+import { formatDisplayPairingCode, QrScannerModal } from "./QrScannerModal";
 
 const VALID_DAY_PRESETS = [7, 15, 30];
 
@@ -137,7 +137,7 @@ export function RepairDisplayModal({ device, onClose, onRepaired }: RepairDispla
                   variant="secondary"
                   onClick={() => setScannerOpen(true)}
                 >
-                  <QrCodeIcon className="h-4 w-4 text-primary" />
+                  <Icon name="qr_code_scanner" className="h-4 w-4 text-primary" />
                   Ler QR Code
                 </Button>
               </div>

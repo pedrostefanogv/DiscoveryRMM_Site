@@ -405,7 +405,12 @@ export default function ReportExplorerPage() {
     setIsSavingTemplate(true);
     try {
       const res = await saveExplorerAsTemplate(explorerId, { name: name.trim() });
-      toast.success("Template criado para agendamento!");
+      toast.success(
+        res.updatedExisting
+          ? "Template vinculado atualizado!"
+          : "Template criado para agendamento!",
+      );
+      await queryClient.invalidateQueries({ queryKey: ["report-explorer", "saved"] });
       if (res.templateId) {
         navigate(`/reports/run?templateId=${encodeURIComponent(res.templateId)}`);
       }

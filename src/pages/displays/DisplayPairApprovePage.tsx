@@ -12,7 +12,7 @@ import {
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import { Button, Icon } from "@/components/ui";
-import { formatDisplayPairingCode, QrCodeIcon, QrScannerModal } from "./QrScannerModal";
+import { formatDisplayPairingCode, QrScannerModal } from "./QrScannerModal";
 
 const VALID_DAY_PRESETS = [7, 15, 30];
 const REFRESH_PRESETS = [30, 60, 120, 300];
@@ -103,7 +103,7 @@ export default function DisplayPairApprovePage() {
     <div className="mx-auto max-w-xl space-y-5 p-4 sm:p-6">
       <div className="flex items-center gap-3">
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-          <Icon name="desktop_windows" className="h-6 w-6" />
+          <Icon name="tv" className="h-6 w-6" />
         </div>
         <div>
           <h1 className="text-xl font-bold text-foreground">Autorizar TV / Wallboard</h1>
@@ -126,7 +126,7 @@ export default function DisplayPairApprovePage() {
               variant="secondary"
               onClick={() => setScannerOpen(true)}
             >
-              <QrCodeIcon className="h-4 w-4 text-primary" />
+              <Icon name="qr_code_scanner" className="h-4 w-4 text-primary" />
               Ler QR Code
             </Button>
           </div>

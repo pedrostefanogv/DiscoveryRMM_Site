@@ -17,7 +17,7 @@ import {
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import { Badge, Button, Card, EmptyState, Icon, Loading } from "@/components/ui";
-import { QrCodeIcon, QrScannerModal } from "./QrScannerModal";
+import { QrScannerModal } from "./QrScannerModal";
 import { formatExpirationPolicy, resolveDisplayPresence } from "./displayStatus";
 import { RepairDisplayModal } from "./RepairDisplayModal";
 
@@ -289,7 +289,7 @@ export default function DisplayManagementPage() {
             Abrir URL da TV
           </Button>
           <Button variant="secondary" onClick={() => setScannerOpen(true)}>
-            <QrCodeIcon className="h-4 w-4 text-primary" />
+            <Icon name="qr_code_scanner" className="h-4 w-4 text-primary" />
             Ler QR Code
           </Button>
           <Button onClick={() => navigate("/reports/displays/pair")}>
@@ -478,7 +478,7 @@ export default function DisplayManagementPage() {
                   {presence.isInactive ? (
                     <>
                       <Button size="sm" onClick={() => setRepairing(d)}>
-                        <QrCodeIcon className="h-3.5 w-3.5" />
+                        <Icon name="qr_code_2" className="h-3.5 w-3.5" />
                         Vincular novamente
                       </Button>
                       <Button
@@ -498,7 +498,7 @@ export default function DisplayManagementPage() {
                       </Button>
                       {canRepair && (
                         <Button size="sm" variant="secondary" onClick={() => setRepairing(d)}>
-                          <QrCodeIcon className="h-3.5 w-3.5 text-primary" />
+                          <Icon name="qr_code_2" className="h-3.5 w-3.5 text-primary" />
                           Vincular
                         </Button>
                       )}

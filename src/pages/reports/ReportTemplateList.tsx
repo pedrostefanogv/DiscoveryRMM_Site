@@ -19,6 +19,7 @@ import { Icon,
 PageHeader,
 } from "@/components/ui";
 import { ReportTemplateHistoryPanel } from "@/components/reports/ReportTemplateHistoryPanel";
+import { SavedExplorersTable } from "./explorer/SavedExplorersTable";
 import type { ReportTemplate } from "@/api/types";
 import type { Column } from "@/components/ui";
 import toast from "react-hot-toast";
@@ -116,7 +117,15 @@ type TemplateContextMenuState = {
 };
 
 export default function ReportTemplateList() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab: "exportable" | "bi" =
+    searchParams.get("tab") === "bi" ? "bi" : "exportable";
+  const setActiveTab = (tab: "exportable" | "bi") => {
+    const next = new URLSearchParams(searchParams);
+    if (tab === "exportable") next.delete("tab");
+    else next.set("tab", "bi");
+    setSearchParams(next, { replace: true });
+  };
   const clientIdParam = searchParams.get("clientId");
   const clientId =
     clientIdParam && clientIdParam !== "undefined" && clientIdParam !== "null"
@@ -507,23 +516,6 @@ export default function ReportTemplateList() {
     },
   ];
 
-  if (templates.isLoading) return <Loading />;
-
-  if (templates.isError) {
-    return (
-      <div className="space-y-6">
-        <PageHeader
-          title="Central de Relatórios"
-          description="Gere relatórios diretamente da lista de templates."
-        />
-        <ErrorDisplay
-          message="Não foi possível carregar os templates de relatório. Tente novamente."
-          onRetry={() => templates.refetch()}
-        />
-      </div>
-    );
-  }
-
   const favoritesFilteredTemplates = showOnlyFavorites
     ? templates.data?.filter((t) => isFavorite(t.id)) || []
     : templates.data || [];
@@ -550,7 +542,10 @@ export default function ReportTemplateList() {
   return (
     <div ref={pageRef} className="relative space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader title="Central de Relatórios" description="Gere relatórios diretamente da lista de templates. Dataset inicial fica no fluxo de Novo Template." />
+        <PageHeader
+          title="Templates & Consultas"
+          description="Central única de relatórios: gere/agende documentos formais (PDF/Excel/CSV) ou reabra consultas BI ao vivo."
+        />
         <div className="flex flex-wrap items-center gap-3 justify-end">
           <Button
             variant="secondary"
@@ -559,6 +554,12 @@ export default function ReportTemplateList() {
             }
           >
             <Icon name="auto_awesome" className="h-4 w-4" /> Modelos Iniciais
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => navigate("/reports/explorer")}
+          >
+            <Icon name="insert_chart" className="h-4 w-4" /> Consulta Interativa
           </Button>
           <Button
             onClick={() =>
@@ -582,6 +583,52 @@ export default function ReportTemplateList() {
         </div>
       </div>
 
+      <div
+        role="tablist"
+        aria-label="Categorias de relatórios"
+        className="inline-flex rounded-xl border border-border bg-surface-light p-1 text-xs"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "exportable"}
+          onClick={() => setActiveTab("exportable")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-medium transition-colors ${
+            activeTab === "exportable"
+              ? "bg-surface text-foreground shadow-sm"
+              : "text-muted hover:text-foreground"
+          }`}
+        >
+          <Icon name="article" className="h-4 w-4" />
+          Modelos Exportáveis (PDF / Excel / CSV)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "bi"}
+          onClick={() => setActiveTab("bi")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-medium transition-colors ${
+            activeTab === "bi"
+              ? "bg-surface text-primary shadow-sm"
+              : "text-muted hover:text-foreground"
+          }`}
+        >
+          <Icon name="insert_chart" className="h-4 w-4" />
+          Consultas BI Salvas
+        </button>
+      </div>
+
+      {activeTab === "bi" ? (
+        <SavedExplorersTable kind="report" />
+      ) : templates.isLoading ? (
+        <Loading />
+      ) : templates.isError ? (
+        <ErrorDisplay
+          message="Não foi possível carregar os templates de relatório. Tente novamente."
+          onRetry={() => templates.refetch()}
+        />
+      ) : (
+        <>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Card className="p-3">
           <p className="text-xs uppercase tracking-wide text-muted">Templates Visíveis</p>
@@ -768,6 +815,8 @@ export default function ReportTemplateList() {
       >
         {historyId && <ReportTemplateHistoryPanel templateId={historyId} limit={25} />}
       </Modal>
+        </>
+      )}
     </div>
   );
 }

@@ -153,7 +153,7 @@ export function ExplorerTopBar({
                   : "text-muted hover:text-foreground"
               }`}
             >
-              <Icon name="desktop_windows" className="h-3.5 w-3.5" />
+              <Icon name="tv" className="h-3.5 w-3.5" />
               Painel TV
             </button>
           </div>
