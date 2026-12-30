@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
+import type { DatasetCatalogItem } from "@/api/types";
 import type {
   AiExplorerProposal,
   ExplorerAggregation,
@@ -13,7 +14,9 @@ import type {
 import { ReportAiAssistantPanel } from "@/components/reports/ReportAiAssistantPanel";
 import type { AiTimelineSnapshot } from "@/components/reports/aiTimeline";
 import { Icon } from "@/components/ui";
+import { getDatasetKey } from "@/pages/reports/ReportTemplateWizard/hooks/joinKeys";
 import { isTechnicalIdColumn } from "./columnUtils";
+import { THRESHOLD_PRESETS, type ThresholdDirection } from "./thresholdUtils";
 
 export type InspectorTab = "inspector" | "ai";
 
@@ -25,6 +28,7 @@ export interface ExplorerInspectorPanelProps {
   aiStatus: ReportExplorerAiStatusResponse;
   selectedWidget: ExplorerWidgetSpec | null;
   availableColumns: ExplorerColumnMeta[];
+  catalog?: DatasetCatalogItem[];
   currentQueryDefinition: ExplorerQueryDefinition;
   currentWidgets: ExplorerWidgetSpec[];
   onUpdateWidget: (widget: ExplorerWidgetSpec) => void;
@@ -75,6 +79,7 @@ export function ExplorerInspectorPanel({
   aiStatus,
   selectedWidget,
   availableColumns,
+  catalog = [],
   currentQueryDefinition,
   currentWidgets,
   onUpdateWidget,
@@ -215,6 +220,32 @@ export function ExplorerInspectorPanel({
 
             {selectedWidget.type !== "table" && (
               <>
+                {catalog.length > 0 && (
+                  <div className="space-y-1">
+                    <label className="font-medium text-foreground">Fonte do Widget (opcional)</label>
+                    <select
+                      value={selectedWidget.datasetType !== undefined ? String(selectedWidget.datasetType) : ""}
+                      onChange={(e) =>
+                        onUpdateWidget({
+                          ...selectedWidget,
+                          datasetType: e.target.value || undefined,
+                        })
+                      }
+                      className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
+                    >
+                      <option value="">Usar fonte principal do painel</option>
+                      {catalog.map((ds) => {
+                        const key = getDatasetKey(ds) || String(ds.datasetType ?? "");
+                        return (
+                          <option key={key} value={key}>
+                            {ds.name || key}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+
                 <div className="space-y-1">
                   <label className="font-medium text-foreground">Agregação (SQL)</label>
                   <select
@@ -305,7 +336,9 @@ export function ExplorerInspectorPanel({
               </>
             )}
 
-            {selectedWidget.type === "kpi" && (
+            {(selectedWidget.type === "kpi" ||
+              selectedWidget.type === "gauge" ||
+              selectedWidget.type === "barGauge") && (
               <div className="space-y-1">
                 <label className="font-medium text-foreground">Unidade (opcional)</label>
                 <input
@@ -317,6 +350,139 @@ export function ExplorerInspectorPanel({
                   placeholder="Ex.: h, %, ms"
                   className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
                 />
+              </div>
+            )}
+
+            {/* Ranges de Cor (Thresholds estilo Grafana) */}
+            {(selectedWidget.type === "kpi" ||
+              selectedWidget.type === "gauge" ||
+              selectedWidget.type === "barGauge" ||
+              selectedWidget.type === "statusMatrix") && (
+              <div className="space-y-2 border-t border-border pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    Ranges de Cor (Thresholds)
+                  </p>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedWidget.thresholds)}
+                      onChange={(e) =>
+                        onUpdateWidget({
+                          ...selectedWidget,
+                          thresholds: e.target.checked
+                            ? { direction: "asc", warn: 1, critical: 3 }
+                            : undefined,
+                          colorMode: e.target.checked ? selectedWidget.colorMode ?? "value" : undefined,
+                        })
+                      }
+                      className="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary"
+                    />
+                    Ativar
+                  </label>
+                </div>
+
+                {selectedWidget.thresholds && (
+                  <div className="space-y-2 rounded-lg border border-border bg-surface-light p-2.5">
+                    <div className="flex flex-wrap gap-1">
+                      {THRESHOLD_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          title={preset.description}
+                          onClick={() =>
+                            onUpdateWidget({
+                              ...selectedWidget,
+                              thresholds: { ...preset.thresholds },
+                              unit: preset.unit ?? selectedWidget.unit,
+                              colorMode: selectedWidget.colorMode ?? "value",
+                            })
+                          }
+                          className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:border-primary/50 hover:text-primary"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div className="space-y-0.5">
+                        <label className="text-[10px] text-muted">Direção</label>
+                        <select
+                          value={selectedWidget.thresholds.direction}
+                          onChange={(e) =>
+                            onUpdateWidget({
+                              ...selectedWidget,
+                              thresholds: {
+                                ...selectedWidget.thresholds!,
+                                direction: e.target.value as ThresholdDirection,
+                              },
+                            })
+                          }
+                          className="w-full rounded border border-border bg-surface px-1.5 py-1 text-[11px] text-foreground"
+                        >
+                          <option value="asc">Maior = pior (↑)</option>
+                          <option value="desc">Menor = pior (↓)</option>
+                        </select>
+                      </div>
+                      <div className="space-y-0.5">
+                        <label className="text-[10px] text-muted">Aplicar cor em</label>
+                        <select
+                          value={selectedWidget.colorMode ?? "value"}
+                          onChange={(e) =>
+                            onUpdateWidget({
+                              ...selectedWidget,
+                              colorMode: e.target.value as "value" | "background",
+                            })
+                          }
+                          className="w-full rounded border border-border bg-surface px-1.5 py-1 text-[11px] text-foreground"
+                        >
+                          <option value="value">Número</option>
+                          <option value="background">Fundo do card</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div className="space-y-0.5">
+                        <label className="text-[10px] text-amber-500">Alerta (Âmbar)</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={selectedWidget.thresholds.warn}
+                          onChange={(e) =>
+                            onUpdateWidget({
+                              ...selectedWidget,
+                              thresholds: {
+                                ...selectedWidget.thresholds!,
+                                warn: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="w-full rounded border border-border bg-surface px-2 py-1 text-[11px] tabular-nums text-foreground"
+                        />
+                      </div>
+                      <div className="space-y-0.5">
+                        <label className="text-[10px] text-rose-500">Crítico (Vermelho)</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={selectedWidget.thresholds.critical}
+                          onChange={(e) =>
+                            onUpdateWidget({
+                              ...selectedWidget,
+                              thresholds: {
+                                ...selectedWidget.thresholds!,
+                                critical: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="w-full rounded border border-border bg-surface px-2 py-1 text-[11px] tabular-nums text-foreground"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

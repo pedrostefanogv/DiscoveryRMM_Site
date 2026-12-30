@@ -218,21 +218,47 @@ export async function fetchMyDisplayConfig(
   return (await res.json()) as DisplayPublicConfig;
 }
 
+export interface DisplayDataConditionalResult {
+  notModified: boolean;
+  etag?: string | null;
+  data?: ReportExploreResponse;
+}
+
 export async function fetchMyDisplayData(
   token: string,
   explorerId: string,
   signal?: AbortSignal,
 ): Promise<ReportExploreResponse> {
+  const res = await fetchMyDisplayDataConditional(token, explorerId, null, signal);
+  return res.data!;
+}
+
+export async function fetchMyDisplayDataConditional(
+  token: string,
+  explorerId: string,
+  etag?: string | null,
+  signal?: AbortSignal,
+): Promise<DisplayDataConditionalResult> {
+  const headers: Record<string, string> = { "X-Display-Token": token };
+  if (etag) headers["If-None-Match"] = etag;
+
   const res = await fetch(`/api/v1/displays/me/data/${encodeURIComponent(explorerId)}`, {
     method: "GET",
-    headers: { "X-Display-Token": token },
+    headers,
     signal,
   });
+  if (res.status === 304) {
+    return { notModified: true, etag: res.headers.get("etag") ?? etag ?? null };
+  }
   if (!res.ok) {
     throw new ApiError(res.status, await parseErrorMessage(res));
   }
   const raw = (await res.json()) as Record<string, unknown>;
-  return normalizeExploreResponse(raw);
+  return {
+    notModified: false,
+    etag: res.headers.get("etag"),
+    data: normalizeExploreResponse(raw),
+  };
 }
 
 // ── Admin / Management endpoints (JWT + Displays.* RBAC) ─────────────────────

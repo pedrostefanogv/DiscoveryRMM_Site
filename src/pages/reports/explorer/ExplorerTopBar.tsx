@@ -2,6 +2,7 @@ import { useState } from "react";
 import type {
   ExplorerDatePreset,
   ExplorerExportFormat,
+  ExplorerKind,
   ExplorerVisibility,
 } from "@/api/reportExplorers";
 import { Button, Icon } from "@/components/ui";
@@ -11,6 +12,9 @@ export interface ExplorerTopBarProps {
   onNameChange: (name: string) => void;
   visibility: ExplorerVisibility;
   onVisibilityChange: (visibility: ExplorerVisibility) => void;
+  kind?: ExplorerKind;
+  onKindChange?: (kind: ExplorerKind) => void;
+  onNavigateDisplays?: () => void;
   datePreset: ExplorerDatePreset;
   onDatePresetChange: (preset: ExplorerDatePreset) => void;
   onRefresh: () => void;
@@ -44,6 +48,9 @@ export function ExplorerTopBar({
   onNameChange,
   visibility,
   onVisibilityChange,
+  kind = "report",
+  onKindChange,
+  onNavigateDisplays,
   datePreset,
   onDatePresetChange,
   onRefresh,
@@ -115,6 +122,54 @@ export function ExplorerTopBar({
             Equipe
           </button>
         </div>
+
+        {/* Toggle Relatório / Painel TV */}
+        {onKindChange && (
+          <div
+            role="group"
+            aria-label="Tipo do modelo"
+            className="inline-flex rounded-lg border border-border bg-surface-light p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              onClick={() => onKindChange("report")}
+              aria-pressed={kind === "report"}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                kind === "report"
+                  ? "bg-surface text-foreground shadow-sm"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              <Icon name="article" className="h-3.5 w-3.5" />
+              Relatório
+            </button>
+            <button
+              type="button"
+              onClick={() => onKindChange("dashboard")}
+              aria-pressed={kind === "dashboard"}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                kind === "dashboard"
+                  ? "bg-surface text-primary shadow-sm"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              <Icon name="desktop_windows" className="h-3.5 w-3.5" />
+              Painel TV
+            </button>
+          </div>
+        )}
+
+        {kind === "dashboard" && onNavigateDisplays && (
+          <button
+            type="button"
+            onClick={onNavigateDisplays}
+            className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/15"
+            title="Abrir gerenciamento de TVs e Wallboards"
+          >
+            <Icon name="open_in_new" className="h-3 w-3" />
+            Telas
+          </button>
+        )}
 
         {/* Pill estrito de amostra */}
         <span
@@ -263,7 +318,9 @@ export function ExplorerTopBar({
           className="gap-1.5"
         >
           <Icon name="save" className="h-4 w-4" />
-          <span className="hidden sm:inline">{isSaving ? "Salvando..." : "Salvar"}</span>
+          <span className="hidden sm:inline">
+            {isSaving ? "Salvando..." : kind === "dashboard" ? "Salvar Painel TV" : "Salvar"}
+          </span>
         </Button>
 
         {/* Assistente IA — COMPLETAMENTE OCULTO quando aiEnabled === false */}

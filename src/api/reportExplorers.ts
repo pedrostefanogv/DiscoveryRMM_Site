@@ -1,9 +1,14 @@
 import { api, apiFetchResponse, ApiError, parseErrorMessage } from "./client";
 import type { ReportDatasetTypeValue } from "./types";
+import type {
+  ExplorerThresholds,
+  ThresholdColorMode,
+} from "@/pages/reports/explorer/thresholdUtils";
 
 // ── Types (UI Domain) ─────────────────────────────────────────────────────────
 
 export type ExplorerVisibility = "private" | "team";
+export type ExplorerKind = "report" | "dashboard";
 export type ExplorerExportFormat = "csv" | "xlsx" | "pdf";
 export type ExplorerWidgetType =
   | "kpi"
@@ -62,6 +67,8 @@ export interface ExplorerWidgetSpec {
   title: string;
   type: ExplorerWidgetType;
   colSpan: 3 | 4 | 6 | 8 | 12;
+  /** Dataset específico deste widget (opcional; essencial em painéis multi-domínio). */
+  datasetType?: ReportDatasetTypeValue | string;
   metricField?: string;
   aggregation?: ExplorerAggregation;
   groupByField?: string;
@@ -69,6 +76,10 @@ export interface ExplorerWidgetSpec {
   seriesField?: string;
   tone?: "primary" | "accent" | "success" | "warning";
   unit?: string;
+  /** Modo de cor Grafana Stat Panel: número colorido ou fundo preenchido. */
+  colorMode?: ThresholdColorMode;
+  /** Ranges de cor (thresholds) configuráveis estilo Grafana. */
+  thresholds?: ExplorerThresholds;
   limitGroups?: number;
   columns?: string[];
   crossFilterField?: string;
@@ -132,6 +143,7 @@ export interface ReportExploreResponse {
   columns: ExplorerColumnMeta[];
   rows: Record<string, unknown>[];
   aggregations: Record<string, ExplorerAggregationResult>;
+  widgets?: ExplorerWidgetSpec[];
   meta: ExplorerMeta;
 }
 
@@ -150,6 +162,7 @@ export interface ReportExplorerDto {
   id: string;
   ownerUserId?: string;
   visibility: ExplorerVisibility;
+  kind: ExplorerKind;
   name: string;
   description?: string | null;
   queryDefinition: ExplorerQueryDefinition;
@@ -165,6 +178,7 @@ export interface CreateReportExplorerRequest {
   name: string;
   description?: string | null;
   visibility: ExplorerVisibility;
+  kind?: ExplorerKind;
   queryDefinition: ExplorerQueryDefinition;
   widgets: ExplorerWidgetSpec[];
 }
@@ -173,6 +187,7 @@ export interface UpdateReportExplorerRequest {
   name?: string;
   description?: string | null;
   visibility?: ExplorerVisibility;
+  kind?: ExplorerKind;
   queryDefinition?: ExplorerQueryDefinition;
   widgets?: ExplorerWidgetSpec[];
   isArchived?: boolean;
@@ -363,24 +378,62 @@ function normalizeColSpan(raw: unknown, fallback: ExplorerWidgetSpec["colSpan"])
 function normalizeWidgetType(raw: unknown): ExplorerWidgetType {
   if (typeof raw !== "string") return "kpi";
   const lower = raw.trim().toLowerCase();
-  if (
-    lower === "kpi" ||
-    lower === "bar" ||
-    lower === "line" ||
-    lower === "area" ||
-    lower === "pie" ||
-    lower === "donut" ||
-    lower === "table"
-  ) {
-    return lower;
+  switch (lower) {
+    case "kpi":
+      return "kpi";
+    case "bar":
+    case "horizontalbar":
+      return "bar";
+    case "stackedbar":
+      return "stackedBar";
+    case "line":
+      return "line";
+    case "timeseries":
+      return "timeSeries";
+    case "area":
+      return "area";
+    case "pie":
+      return "pie";
+    case "donut":
+    case "doughnut":
+      return "donut";
+    case "gauge":
+      return "gauge";
+    case "bargauge":
+      return "barGauge";
+    case "statusmatrix":
+      return "statusMatrix";
+    case "table":
+      return "table";
+    default:
+      return "kpi";
   }
-  return "kpi";
+}
+
+function parseOptionalNumber(raw: unknown): number {
+  if (raw === null || raw === undefined || raw === "") return Number.NaN;
+  return typeof raw === "number" ? raw : Number(raw);
+}
+
+function normalizeThresholds(raw: unknown): ExplorerThresholds | undefined {
+  if (!isRecord(raw)) return undefined;
+  const dir = raw.direction === "desc" ? "desc" : "asc";
+  const warn = parseOptionalNumber(raw.warn);
+  const critical = parseOptionalNumber(raw.critical);
+  if (Number.isNaN(warn) && Number.isNaN(critical)) return undefined;
+  return {
+    direction: dir,
+    warn: Number.isNaN(warn) ? critical : warn,
+    critical: Number.isNaN(critical) ? warn : critical,
+  };
 }
 
 function toBackendWidget(widget: ExplorerWidgetSpec, index: number): BackendReportExploreWidgetSpec {
   const options: Record<string, unknown> = {};
   if (widget.tone) options.tone = widget.tone;
   if (widget.unit) options.unit = widget.unit;
+  if (widget.colorMode) options.colorMode = widget.colorMode;
+  if (widget.thresholds) options.thresholds = widget.thresholds;
   if (widget.seriesField) options.seriesField = widget.seriesField;
   if (widget.crossFilterField) options.crossFilterField = widget.crossFilterField;
   if (widget.columns && widget.columns.length > 0) options.columns = widget.columns;
@@ -389,6 +442,7 @@ function toBackendWidget(widget: ExplorerWidgetSpec, index: number): BackendRepo
     id: widget.id,
     type: widget.type,
     title: widget.title,
+    datasetType: widget.datasetType ?? null,
     groupBy: widget.groupByField ?? null,
     dateBucket: widget.timeBucket ?? null,
     metricField: widget.metricField ?? null,
@@ -420,12 +474,19 @@ function fromBackendWidget(raw: Record<string, unknown>, index: number): Explore
     timeBucketRaw === "month"
       ? timeBucketRaw
       : undefined;
+  const rawColorMode = options.colorMode ?? raw.colorMode;
+  const colorMode: ThresholdColorMode | undefined =
+    rawColorMode === "background" || rawColorMode === "value" ? rawColorMode : undefined;
 
   return {
     id: String(raw.id ?? `w-ai-${index}`),
     title: String(raw.title ?? `Widget ${index + 1}`),
     type,
     colSpan: normalizeColSpan(raw.colSpan, fallbackSpan),
+    datasetType:
+      raw.datasetType !== null && raw.datasetType !== undefined && raw.datasetType !== ""
+        ? (raw.datasetType as ReportDatasetTypeValue | string)
+        : undefined,
     metricField: typeof raw.metricField === "string" ? raw.metricField : undefined,
     aggregation: fromBackendAggregation(raw.aggregation),
     groupByField,
@@ -449,6 +510,8 @@ function fromBackendWidget(raw: Record<string, unknown>, index: number): Explore
         : typeof raw.unit === "string"
           ? raw.unit
           : undefined,
+    colorMode,
+    thresholds: normalizeThresholds(options.thresholds ?? raw.thresholds),
     limitGroups:
       typeof raw.limitGroups === "number"
         ? raw.limitGroups
@@ -666,6 +729,7 @@ function normalizeExplorerDto(raw: Record<string, unknown>): ReportExplorerDto {
     id: String(raw.id ?? ""),
     ownerUserId: raw.ownerUserId ? String(raw.ownerUserId) : undefined,
     visibility: raw.visibility === "team" ? "team" : "private",
+    kind: raw.kind === "dashboard" ? "dashboard" : "report",
     name: String(raw.name ?? "Consulta sem título"),
     description: raw.description ? String(raw.description) : null,
     queryDefinition: {
@@ -737,10 +801,15 @@ export function normalizeExploreResponse(raw: Record<string, unknown>): ReportEx
     dateWindowApplied = metaRaw.dateWindowApplied as ExplorerMeta["dateWindowApplied"];
   }
 
+  const widgets = Array.isArray(raw?.widgets)
+    ? raw.widgets.filter(isRecord).map((w, idx) => fromBackendWidget(w, idx))
+    : undefined;
+
   return {
     columns,
     rows,
     aggregations,
+    widgets,
     meta: {
       sampled: metaRaw.sampled !== false,
       sampleLimit: typeof metaRaw.sampleLimit === "number" ? metaRaw.sampleLimit : EXPLORER_SAMPLE_LIMIT,
@@ -820,10 +889,12 @@ export async function exportExplorer(
 
 export async function listExplorers(params?: {
   visibility?: ExplorerVisibility;
+  kind?: ExplorerKind;
   search?: string;
 }): Promise<ReportExplorerDto[]> {
   const qs = new URLSearchParams();
   if (params?.visibility) qs.set("visibility", params.visibility);
+  if (params?.kind) qs.set("kind", params.kind);
   if (params?.search?.trim()) qs.set("search", params.search.trim());
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const raw = await api.get<unknown>(`/api/v1/reports/explorers${suffix}`);
@@ -847,6 +918,7 @@ export async function createExplorer(
     name: request.name,
     description: request.description ?? null,
     visibility: request.visibility,
+    kind: request.kind ?? "report",
     queryDefinitionJson: JSON.stringify(request.queryDefinition),
     widgetsJson: JSON.stringify(request.widgets),
   };
@@ -862,6 +934,7 @@ export async function updateExplorer(
   if (request.name !== undefined) body.name = request.name;
   if (request.description !== undefined) body.description = request.description;
   if (request.visibility !== undefined) body.visibility = request.visibility;
+  if (request.kind !== undefined) body.kind = request.kind;
   if (request.queryDefinition !== undefined) {
     body.queryDefinitionJson = JSON.stringify(request.queryDefinition);
   }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import toast from "react-hot-toast";
@@ -37,11 +37,19 @@ export default function DisplayPairApprovePage() {
   const [maskSensitiveFields, setMaskSensitiveFields] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [showReportsAlso, setShowReportsAlso] = useState(false);
 
-  const { data: explorers = [] } = useQuery({
+  const { data: allExplorers = [] } = useQuery({
     queryKey: ["report-explorer", "saved"],
     queryFn: () => listExplorers(),
   });
+  const explorers = useMemo(
+    () =>
+      showReportsAlso
+        ? allExplorers
+        : allExplorers.filter((ex) => (ex.kind ?? "report") === "dashboard"),
+    [allExplorers, showReportsAlso],
+  );
   const { data: clients = [] } = useClients(false);
   const { data: sites = [] } = useSites(clientId || undefined, false);
 
@@ -179,9 +187,19 @@ export default function DisplayPairApprovePage() {
             {explorers.map((ex) => (
               <option key={ex.id} value={ex.id}>
                 {ex.name}
+                {ex.kind === "dashboard" ? "" : " (Relatório)"}
               </option>
             ))}
           </select>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 pt-1 text-[11px] text-muted">
+            <input
+              type="checkbox"
+              checked={showReportsAlso}
+              onChange={(e) => setShowReportsAlso(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-border text-primary"
+            />
+            Mostrar também relatórios
+          </label>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

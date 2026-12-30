@@ -3,7 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   clearStoredDisplayToken,
   fetchMyDisplayConfig,
-  fetchMyDisplayData,
+  fetchMyDisplayDataConditional,
   getStoredDisplayToken,
   pollDisplayPairing,
   setStoredDisplayToken,
@@ -11,9 +11,13 @@ import {
   type DisplayPublicConfig,
   type StartDisplayPairingResponse,
 } from "@/api/wallboards";
-import type { ReportExploreResponse } from "@/api/reportExplorers";
+import type {
+  ExplorerWidgetSpec,
+  ExplorerWidgetType,
+  ReportExploreResponse,
+} from "@/api/reportExplorers";
 import { Icon } from "@/components/ui";
-import { isTechnicalIdColumn } from "@/pages/reports/explorer/columnUtils";
+import { ExplorerWidgetView } from "@/pages/reports/explorer/ExplorerWidgetCard";
 import { fullscreenApi } from "@/utils/fullscreen";
 
 function formatClock(now: Date): string {
@@ -31,6 +35,35 @@ function formatRemaining(expiresAtIso: string, nowMs: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+function deriveWidgetsFromAggregations(data: ReportExploreResponse): ExplorerWidgetSpec[] {
+  const aggs = Object.values(data.aggregations ?? {});
+  return aggs
+    .filter((a) => a.type?.toLowerCase() !== "table")
+    .map((agg) => {
+      const rawType = (agg.type ?? "kpi").toLowerCase();
+      let type: ExplorerWidgetType = "kpi";
+      if (rawType === "bar" || rawType === "horizontalbar") type = "bar";
+      else if (rawType === "stackedbar") type = "stackedBar";
+      else if (rawType === "line") type = "line";
+      else if (rawType === "timeseries") type = "timeSeries";
+      else if (rawType === "area") type = "area";
+      else if (rawType === "pie") type = "pie";
+      else if (rawType === "donut" || rawType === "doughnut") type = "donut";
+      else if (rawType === "gauge") type = "gauge";
+      else if (rawType === "bargauge") type = "barGauge";
+      else if (rawType === "statusmatrix") type = "statusMatrix";
+      else if (agg.points && agg.points.length > 0) type = "bar";
+
+      const isScalar = type === "kpi" || type === "gauge";
+      return {
+        id: agg.widgetId,
+        title: agg.title || agg.widgetId,
+        type,
+        colSpan: isScalar ? 3 : 6,
+      };
+    });
+}
+
 export default function DisplayTvPage() {
   const [token, setToken] = useState<string | null>(() => getStoredDisplayToken());
   const [config, setConfig] = useState<DisplayPublicConfig | null>(null);
@@ -44,6 +77,9 @@ export default function DisplayTvPage() {
   const [pairing, setPairing] = useState<StartDisplayPairingResponse | null>(null);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const failureCountRef = useRef(0);
+  const cacheByExplorerRef = useRef<
+    Map<string, { etag: string | null; data: ReportExploreResponse }>
+  >(new Map());
 
   // Relógio de 1s
   useEffect(() => {
@@ -73,6 +109,7 @@ export default function DisplayTvPage() {
 
   const resetToPairing = useCallback(() => {
     clearStoredDisplayToken();
+    cacheByExplorerRef.current.clear();
     setToken(null);
     setConfig(null);
     setData(null);
@@ -137,7 +174,6 @@ export default function DisplayTvPage() {
   }, [config]);
 
   const activeSlide = slides.length > 0 ? slides[activeSlideIdx % slides.length] : null;
-
   const activeSlideExplorerId = activeSlide?.explorerId ?? null;
   const activeSlideDuration = activeSlide?.durationSeconds ?? 60;
 
@@ -151,7 +187,7 @@ export default function DisplayTvPage() {
     return () => window.clearTimeout(timer);
   }, [slides.length, activeSlideExplorerId, activeSlideDuration, activeSlideIdx]);
 
-  // Fetch config + dados com jitter (±10%), backoff exponencial e wipe em 401/403
+  // Fetch config + dados com ETag (304), jitter (±10%), backoff exponencial e wipe em 401/403
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -170,9 +206,19 @@ export default function DisplayTvPage() {
             : nextConfig.primaryExplorerId) ?? null;
 
         if (targetId) {
-          const nextData = await fetchMyDisplayData(token, targetId, abort.signal);
+          const cached = cacheByExplorerRef.current.get(targetId);
+          const prevEtag = cached?.etag ?? null;
+          const res = await fetchMyDisplayDataConditional(token, targetId, prevEtag, abort.signal);
           if (cancelled) return;
-          setData(nextData);
+          if (res.notModified && cached) {
+            setData(cached.data);
+          } else if (!res.notModified && res.data) {
+            cacheByExplorerRef.current.set(targetId, {
+              etag: res.etag ?? null,
+              data: res.data,
+            });
+            setData(res.data);
+          }
           setLastUpdatedAt(new Date());
         } else {
           setData(null);
@@ -188,7 +234,6 @@ export default function DisplayTvPage() {
         if (cancelled) return;
         const status = (err as { status?: number })?.status;
         if (status === 401 || status === 403) {
-          // Fail-closed imediato: limpa dados sensíveis da tela e volta ao QR Code
           resetToPairing();
           return;
         }
@@ -208,29 +253,11 @@ export default function DisplayTvPage() {
     };
   }, [token, activeSlideIdx, resetToPairing]);
 
-  const kpis = useMemo(
-    () =>
-      data
-        ? Object.values(data.aggregations ?? {}).filter(
-            (a) =>
-              a.type?.toLowerCase() !== "table" &&
-              (!a.points || a.points.length === 0),
-          )
-        : [],
-    [data],
-  );
-
-  const charts = useMemo(
-    () =>
-      data
-        ? Object.values(data.aggregations ?? {}).filter((a) => a.points && a.points.length > 0)
-        : [],
-    [data],
-  );
-
-  const visibleColumns = useMemo(() => {
+  // Widgets reais do painel (tabela só renderiza se existir explicitamente um widget type="table"!)
+  const renderedWidgets = useMemo<ExplorerWidgetSpec[]>(() => {
     if (!data) return [];
-    return data.columns.filter((c) => !isTechnicalIdColumn(c, data.rows)).slice(0, 10);
+    if (data.widgets && data.widgets.length > 0) return data.widgets;
+    return deriveWidgetsFromAggregations(data);
   }, [data]);
 
   // ── Tela de Pareamento (QR Code) ───────────────────────────────────────────
@@ -294,25 +321,39 @@ export default function DisplayTvPage() {
 
   // ── Modo Wallboard Passivo (Dark NOC / Light) ──────────────────────────────
   const isDark = (config?.theme ?? "dark_noc") === "dark_noc";
+  const tvTheme: "dark_noc" | "light" = isDark ? "dark_noc" : "light";
 
   return (
     <div
       onDoubleClick={() => void fullscreenApi.toggle(document.documentElement)}
       className={`flex min-h-screen flex-col ${isDark ? "bg-[#030712] text-slate-100" : "bg-slate-50 text-slate-900"}`}
     >
-      {/* Barra superior ultrafina (sem controles para trocar painel ou filtros) */}
+      {/* Barra superior 3 colunas: Esquerda = Nome da TV (+ local + slide), Centro = Título do painel, Direita = Atualizado + relógio */}
       <header
         className={`grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b px-4 text-xs ${
           isDark ? "border-white/10 bg-[#0b1220]" : "border-slate-200 bg-white"
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+          <span
+            className="truncate font-semibold"
+            data-testid="display-tv-name"
+            title={config?.name || undefined}
+          >
+            {config?.name || "TV"}
+          </span>
           {config?.locationLabel && (
-            <span className="hidden truncate text-slate-400 sm:inline">{config.locationLabel}</span>
+            <span className="hidden truncate text-slate-400 md:inline">
+              • {config.locationLabel}
+            </span>
           )}
           {slides.length > 1 && (
-            <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium tabular-nums ${isDark ? "bg-white/10 text-slate-200" : "bg-slate-200 text-slate-700"}`}>
+            <span
+              className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium tabular-nums ${
+                isDark ? "bg-white/10 text-slate-200" : "bg-slate-200 text-slate-700"
+              }`}
+            >
               {(activeSlideIdx % slides.length) + 1}/{slides.length}
             </span>
           )}
@@ -337,8 +378,8 @@ export default function DisplayTvPage() {
         </div>
       </header>
 
-      {/* Conteúdo */}
-      <main className="flex-1 space-y-4 overflow-hidden p-4">
+      {/* Conteúdo: grid de 12 colunas usando ExplorerWidgetView (tvMode) */}
+      <main className="flex-1 overflow-y-auto p-4">
         {!data ? (
           <div className="flex h-[70vh] flex-col items-center justify-center gap-3 text-slate-400">
             <Icon name="progress_activity" className="h-8 w-8 animate-spin text-emerald-400" />
@@ -348,106 +389,25 @@ export default function DisplayTvPage() {
                 : "Aguardando administrador vincular um painel a esta TV..."}
             </p>
           </div>
+        ) : renderedWidgets.length === 0 ? (
+          <div className="flex h-[70vh] flex-col items-center justify-center gap-2 text-slate-400">
+            <Icon name="insert_chart" className="h-10 w-10 opacity-40" />
+            <p className="text-sm">Este painel ainda não possui widgets configurados.</p>
+          </div>
         ) : (
-          <>
-            {/* KPIs */}
-            {kpis.length > 0 && (
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                {kpis.map((kpi) => (
-                  <div
-                    key={kpi.widgetId}
-                    className={`rounded-2xl border p-4 ${
-                      isDark ? "border-white/10 bg-[#0b1220]" : "border-slate-200 bg-white"
-                    }`}
-                  >
-                    <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-                      {kpi.title || kpi.widgetId}
-                    </p>
-                    <p className="mt-2 text-4xl font-bold tabular-nums text-emerald-400">
-                      {kpi.value !== null && kpi.value !== undefined
-                        ? kpi.value.toLocaleString("pt-BR")
-                        : "—"}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Gráficos resumidos em barras horizontais legíveis a 3-5m */}
-            {charts.length > 0 && (
-              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                {charts.map((chart) => {
-                  const pts = chart.points ?? [];
-                  const maxVal = Math.max(1, ...pts.map((p) => p.value ?? 0));
-                  return (
-                    <div
-                      key={chart.widgetId}
-                      className={`rounded-2xl border p-4 ${
-                        isDark ? "border-white/10 bg-[#0b1220]" : "border-slate-200 bg-white"
-                      }`}
-                    >
-                      <h2 className="mb-3 text-sm font-semibold">{chart.title || chart.widgetId}</h2>
-                      <div className="space-y-2">
-                        {pts.slice(0, 8).map((pt) => {
-                          const val = pt.value ?? 0;
-                          const pct = Math.max(3, Math.round((val / maxVal) * 100));
-                          return (
-                            <div key={pt.label} className="space-y-1">
-                              <div className="flex justify-between text-xs">
-                                <span className="truncate pr-2">{pt.label || "(vazio)"}</span>
-                                <span className="font-semibold tabular-nums">{val.toLocaleString("pt-BR")}</span>
-                              </div>
-                              <div className={`h-2.5 w-full overflow-hidden rounded-full ${isDark ? "bg-white/10" : "bg-slate-200"}`}>
-                                <div className="h-full rounded-full bg-blue-500" style={{ width: `${pct}%` }} />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Tabela resumida sem IDs técnicos */}
-            {data.rows.length > 0 && visibleColumns.length > 0 && (
-              <div
-                className={`overflow-hidden rounded-2xl border ${
-                  isDark ? "border-white/10 bg-[#0b1220]" : "border-slate-200 bg-white"
-                }`}
-              >
-                <table className="w-full text-left text-xs">
-                  <thead className={isDark ? "bg-white/5 text-slate-300" : "bg-slate-100 text-slate-600"}>
-                    <tr>
-                      {visibleColumns.map((col) => (
-                        <th key={col.key} className="px-3 py-2 font-semibold">
-                          {col.label || col.key}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className={`divide-y ${isDark ? "divide-white/5" : "divide-slate-200"}`}>
-                    {data.rows.slice(0, 12).map((row, idx) => (
-                      <tr key={idx}>
-                        {visibleColumns.map((col) => (
-                          <td key={col.key} className="truncate px-3 py-2 max-w-[220px]">
-                            {row[col.key] === null || row[col.key] === undefined
-                              ? "—"
-                              : typeof row[col.key] === "boolean"
-                                ? row[col.key]
-                                  ? "Sim"
-                                  : "Não"
-                                : String(row[col.key])}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
+          <div className="grid grid-cols-12 gap-3.5">
+            {renderedWidgets.map((widget) => (
+              <ExplorerWidgetView
+                key={widget.id}
+                widget={widget}
+                aggregation={data.aggregations?.[widget.id]}
+                columns={data.columns}
+                rows={data.rows}
+                tvMode
+                theme={tvTheme}
+              />
+            ))}
+          </div>
         )}
       </main>
     </div>

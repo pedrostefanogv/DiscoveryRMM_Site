@@ -41,8 +41,14 @@ export function ExplorerSourcesPanel({
   onAddFieldWidget,
 }: ExplorerSourcesPanelProps) {
   const [tab, setTab] = useState<SourcesTab>("sources");
+  const [savedKindFilter, setSavedKindFilter] = useState<"all" | "report" | "dashboard">("all");
   const [search, setSearch] = useState("");
   const [fieldSearch, setFieldSearch] = useState("");
+
+  const filteredSavedExplorers = useMemo(() => {
+    if (savedKindFilter === "all") return savedExplorers;
+    return savedExplorers.filter((e) => (e.kind ?? "report") === savedKindFilter);
+  }, [savedExplorers, savedKindFilter]);
 
   const maxReached = dataSources.length >= 3;
 
@@ -338,12 +344,35 @@ export function ExplorerSourcesPanel({
 
       {tab === "saved" && (
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
-          {savedExplorers.length === 0 ? (
+          <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-surface-light p-0.5 text-[10px]">
+            {(
+              [
+                { value: "all", label: "Todos" },
+                { value: "report", label: "Relatórios" },
+                { value: "dashboard", label: "Painéis TV" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setSavedKindFilter(opt.value)}
+                className={`rounded px-1.5 py-1 font-medium transition-colors ${
+                  savedKindFilter === opt.value
+                    ? "bg-surface text-foreground shadow-sm"
+                    : "text-muted hover:text-foreground"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredSavedExplorers.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted">
-              Nenhum modelo salvo ainda.
+              Nenhum modelo salvo neste filtro.
             </div>
           ) : (
-            savedExplorers.map((exp) => (
+            filteredSavedExplorers.map((exp) => (
               <div
                 key={exp.id}
                 className={`flex items-start justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
@@ -357,7 +386,12 @@ export function ExplorerSourcesPanel({
                   onClick={() => onSelectSaved(exp)}
                   className="min-w-0 flex-1 text-left"
                 >
-                  <p className="truncate text-xs font-semibold text-foreground">{exp.name}</p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-xs font-semibold text-foreground">{exp.name}</p>
+                    <Badge color={exp.kind === "dashboard" ? "primary" : "slate"}>
+                      {exp.kind === "dashboard" ? "TV" : "Rel."}
+                    </Badge>
+                  </div>
                   <div className="mt-1 flex items-center gap-1.5 text-[10px] text-muted">
                     <Icon
                       name={exp.visibility === "team" ? "group" : "lock"}

@@ -18,6 +18,7 @@ import {
   type ExplorerDatePreset,
   type ExplorerExportFormat,
   type ExplorerFilter,
+  type ExplorerKind,
   type ExplorerQueryDefinition,
   type ExplorerVisibility,
   type ExplorerWidgetSpec,
@@ -60,6 +61,7 @@ export default function ReportExplorerPage() {
   const [explorerId, setExplorerId] = useState<string | null>(routeId ?? null);
   const [name, setName] = useState("Nova consulta BI");
   const [visibility, setVisibility] = useState<ExplorerVisibility>("private");
+  const [kind, setKind] = useState<ExplorerKind>("report");
   const [queryDefinition, setQueryDefinition] = useState<ExplorerQueryDefinition>(
     DEFAULT_QUERY_DEFINITION,
   );
@@ -138,6 +140,7 @@ export default function ReportExplorerPage() {
         setExplorerId(dto.id);
         setName(dto.name);
         setVisibility(dto.visibility);
+        setKind(dto.kind ?? "report");
         setQueryDefinition(dto.queryDefinition);
         setWidgets(dto.widgets);
         setSelectedWidgetId(dto.widgets[0]?.id ?? null);
@@ -356,33 +359,44 @@ export default function ReportExplorerPage() {
     }));
   };
 
-  const handleSave = async () => {
+  const handleSave = async (overrideKind?: ExplorerKind) => {
     if (!name.trim()) {
       toast.error("Informe um nome para salvar a consulta.");
       return;
     }
+    const targetKind = overrideKind ?? kind;
     setIsSaving(true);
     try {
       if (explorerId) {
         const updated = await updateExplorer(explorerId, {
           name: name.trim(),
           visibility,
+          kind: targetKind,
           queryDefinition,
           widgets,
         });
         setExplorerId(updated.id);
-        toast.success("Modelo atualizado.");
+        setKind(updated.kind ?? targetKind);
+        toast.success(
+          targetKind === "dashboard" ? "Painel TV atualizado." : "Relatório atualizado.",
+        );
       } else {
         const created = await createExplorer({
           name: name.trim(),
           visibility,
+          kind: targetKind,
           queryDefinition,
           widgets,
         });
         setExplorerId(created.id);
+        setKind(created.kind ?? targetKind);
         loadedRouteIdRef.current = created.id;
         navigate(`/reports/explorer/${created.id}`, { replace: true });
-        toast.success("Modelo salvo com sucesso.");
+        toast.success(
+          targetKind === "dashboard"
+            ? "Painel TV salvo! Já está disponível em Telas / Wallboards."
+            : "Relatório salvo com sucesso.",
+        );
       }
       await queryClient.invalidateQueries({ queryKey: ["report-explorer", "saved"] });
     } catch (err) {
@@ -468,6 +482,7 @@ export default function ReportExplorerPage() {
         setExplorerId(dto.id);
         setName(dto.name);
         setVisibility(dto.visibility);
+        setKind(dto.kind ?? "report");
         setQueryDefinition(dto.queryDefinition);
         setWidgets(dto.widgets);
         setSelectedWidgetId(dto.widgets[0]?.id ?? null);
@@ -487,6 +502,9 @@ export default function ReportExplorerPage() {
         onNameChange={setName}
         visibility={visibility}
         onVisibilityChange={setVisibility}
+        kind={kind}
+        onKindChange={setKind}
+        onNavigateDisplays={() => navigate("/reports/displays")}
         datePreset={queryDefinition.dateWindow?.preset ?? "30d"}
         onDatePresetChange={handleDatePresetChange}
         onRefresh={() => void exploreQuery.refetch()}
@@ -614,6 +632,7 @@ export default function ReportExplorerPage() {
           aiStatus={aiStatus}
           selectedWidget={selectedWidget}
           availableColumns={columns}
+          catalog={catalog}
           currentQueryDefinition={queryDefinition}
           currentWidgets={widgets}
           onUpdateWidget={handleUpdateWidget}
