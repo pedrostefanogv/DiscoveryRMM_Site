@@ -5,12 +5,10 @@ import toast from "react-hot-toast";
 import { getDatasetCatalog } from "@/api/reports";
 import {
   createExplorer,
-  deleteExplorer,
   EXPLORER_SAMPLE_LIMIT,
   exportExplorer,
   getExplorer,
   getExplorerAiStatus,
-  listExplorers,
   saveExplorerAsTemplate,
   updateExplorer,
   type AiExplorerProposal,
@@ -108,13 +106,6 @@ export default function ReportExplorerPage() {
     queryKey: ["reports", "dataset-catalog"],
     queryFn: getDatasetCatalog,
     staleTime: 5 * 60_000,
-  });
-
-  // Lista de modelos salvos
-  const { data: savedExplorers = [] } = useQuery({
-    queryKey: ["report-explorer", "saved"],
-    queryFn: () => listExplorers(),
-    staleTime: 30_000,
   });
 
   // Status do Assistente de IA (fail-closed: default enabled=false)
@@ -406,20 +397,6 @@ export default function ReportExplorerPage() {
     }
   };
 
-  const handleDeleteSaved = async (id: string) => {
-    try {
-      await deleteExplorer(id);
-      if (explorerId === id) {
-        setExplorerId(null);
-        navigate("/reports/explorer", { replace: true });
-      }
-      await queryClient.invalidateQueries({ queryKey: ["report-explorer", "saved"] });
-      toast.success("Modelo removido.");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao remover modelo.");
-    }
-  };
-
   const handleSaveAsTemplate = async () => {
     if (!explorerId) {
       toast.error("Salve o modelo primeiro antes de convertê-lo em Template.");
@@ -473,24 +450,9 @@ export default function ReportExplorerPage() {
     <ExplorerSourcesPanel
       catalog={catalog}
       dataSources={queryDefinition.dataSources}
-      savedExplorers={savedExplorers}
-      activeExplorerId={explorerId}
       onAddSource={handleAddSource}
       onRemoveSource={handleRemoveSource}
       onSelectRecipe={handleSelectRecipe}
-      onSelectSaved={(dto) => {
-        setExplorerId(dto.id);
-        setName(dto.name);
-        setVisibility(dto.visibility);
-        setKind(dto.kind ?? "report");
-        setQueryDefinition(dto.queryDefinition);
-        setWidgets(dto.widgets);
-        setSelectedWidgetId(dto.widgets[0]?.id ?? null);
-        setCrossFilters([]);
-        setMobileSourcesOpen(false);
-        navigate(`/reports/explorer/${dto.id}`, { replace: true });
-      }}
-      onDeleteSaved={(id) => void handleDeleteSaved(id)}
       onAddFieldWidget={(field, label) => handleAddWidget("bar", field, `Por ${label}`)}
     />
   );
@@ -582,9 +544,9 @@ export default function ReportExplorerPage() {
 
       {/* Workspace 3 Colunas */}
       <div className="flex min-h-0 flex-1 gap-3">
-        {/* Esquerda: Fontes, Receitas e Modelos Salvos (>= lg) */}
+        {/* Esquerda: Fontes e Receitas (>= lg) */}
         <aside
-          aria-label="Fontes, receitas e modelos salvos"
+          aria-label="Fontes e receitas"
           className="hidden w-[290px] shrink-0 flex-col rounded-2xl border border-border bg-surface p-3.5 shadow-sm lg:flex"
         >
           {sourcesPanelContent}

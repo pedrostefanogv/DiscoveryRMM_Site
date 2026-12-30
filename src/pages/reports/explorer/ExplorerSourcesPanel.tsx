@@ -1,9 +1,6 @@
 import { useMemo, useState } from "react";
 import type { DatasetCatalogItem } from "@/api/types";
-import type {
-  ExplorerDataSource,
-  ReportExplorerDto,
-} from "@/api/reportExplorers";
+import type { ExplorerDataSource } from "@/api/reportExplorers";
 import {
   findCommonJoinKeys,
   getDatasetKey,
@@ -11,44 +8,30 @@ import {
   pickPreferredJoinKey,
 } from "@/pages/reports/ReportTemplateWizard/hooks/joinKeys";
 import { EXPLORER_RECIPES, type ExplorerRecipe } from "./explorerRecipes";
-import { Badge, Button, Icon } from "@/components/ui";
+import { Badge, Icon } from "@/components/ui";
 
 export interface ExplorerSourcesPanelProps {
   catalog: DatasetCatalogItem[];
   dataSources: ExplorerDataSource[];
-  savedExplorers: ReportExplorerDto[];
-  activeExplorerId?: string | null;
   onAddSource: (source: ExplorerDataSource) => void;
   onRemoveSource: (alias: string) => void;
   onSelectRecipe: (recipe: ExplorerRecipe) => void;
-  onSelectSaved: (explorer: ReportExplorerDto) => void;
-  onDeleteSaved: (id: string) => void;
   onAddFieldWidget: (field: string, label: string) => void;
 }
 
-type SourcesTab = "sources" | "recipes" | "saved";
+type SourcesTab = "sources" | "recipes";
 
 export function ExplorerSourcesPanel({
   catalog,
   dataSources,
-  savedExplorers,
-  activeExplorerId,
   onAddSource,
   onRemoveSource,
   onSelectRecipe,
-  onSelectSaved,
-  onDeleteSaved,
   onAddFieldWidget,
 }: ExplorerSourcesPanelProps) {
   const [tab, setTab] = useState<SourcesTab>("sources");
-  const [savedKindFilter, setSavedKindFilter] = useState<"all" | "report" | "dashboard">("all");
   const [search, setSearch] = useState("");
   const [fieldSearch, setFieldSearch] = useState("");
-
-  const filteredSavedExplorers = useMemo(() => {
-    if (savedKindFilter === "all") return savedExplorers;
-    return savedExplorers.filter((e) => (e.kind ?? "report") === savedKindFilter);
-  }, [savedExplorers, savedKindFilter]);
 
   const maxReached = dataSources.length >= 3;
 
@@ -145,7 +128,7 @@ export function ExplorerSourcesPanel({
   return (
     <div className="flex h-full flex-col gap-3">
       {/* Segmented Tabs */}
-      <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-light p-1 text-xs">
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-surface-light p-1 text-xs">
         <button
           type="button"
           onClick={() => setTab("sources")}
@@ -167,17 +150,6 @@ export function ExplorerSourcesPanel({
           }`}
         >
           Receitas
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("saved")}
-          className={`rounded-lg px-2 py-1.5 font-medium transition-colors ${
-            tab === "saved"
-              ? "bg-surface text-foreground shadow-sm"
-              : "text-muted hover:text-foreground"
-          }`}
-        >
-          Salvos
         </button>
       </div>
 
@@ -339,82 +311,6 @@ export function ExplorerSourcesPanel({
               </div>
             </button>
           ))}
-        </div>
-      )}
-
-      {tab === "saved" && (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
-          <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-surface-light p-0.5 text-[10px]">
-            {(
-              [
-                { value: "all", label: "Todos" },
-                { value: "report", label: "Relatórios" },
-                { value: "dashboard", label: "Painéis TV" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setSavedKindFilter(opt.value)}
-                className={`rounded px-1.5 py-1 font-medium transition-colors ${
-                  savedKindFilter === opt.value
-                    ? "bg-surface text-foreground shadow-sm"
-                    : "text-muted hover:text-foreground"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {filteredSavedExplorers.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted">
-              Nenhum modelo salvo neste filtro.
-            </div>
-          ) : (
-            filteredSavedExplorers.map((exp) => (
-              <div
-                key={exp.id}
-                className={`flex items-start justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
-                  activeExplorerId === exp.id
-                    ? "border-primary/50 bg-primary/10"
-                    : "border-border bg-surface-light/70 hover:border-primary/30"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectSaved(exp)}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <p className="truncate text-xs font-semibold text-foreground">{exp.name}</p>
-                    <Badge color={exp.kind === "dashboard" ? "primary" : "slate"}>
-                      {exp.kind === "dashboard" ? "TV" : "Rel."}
-                    </Badge>
-                  </div>
-                  <div className="mt-1 flex items-center gap-1.5 text-[10px] text-muted">
-                    <Icon
-                      name={exp.visibility === "team" ? "group" : "lock"}
-                      className="h-3 w-3"
-                    />
-                    <span>{exp.visibility === "team" ? "Equipe" : "Pessoal"}</span>
-                    <span>•</span>
-                    <span>{exp.widgets.length} widgets</span>
-                  </div>
-                </button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Excluir ${exp.name}`}
-                  onClick={() => onDeleteSaved(exp.id)}
-                  className="h-7 w-7 p-0 text-muted hover:text-error"
-                >
-                  <Icon name="delete" className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            ))
-          )}
         </div>
       )}
     </div>
