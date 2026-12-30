@@ -322,6 +322,12 @@ export const SIDEBAR_GROUPS: SidebarGroup[] = [
         anyOfPermissions: ['reports.*', 'reports.read', 'admin.*'],
         children: [
           {
+            to: '/reports/explorer',
+            label: 'Consulta Interativa',
+            matchPrefixes: ['/reports/explorer'],
+            keywords: ['bi', 'explorer', 'consulta', 'interativa', 'dashboard', 'ia'],
+          },
+          {
             to: '/reports/templates',
             label: 'Templates',
             matchPrefixes: ['/reports/templates', '/reports/run'],

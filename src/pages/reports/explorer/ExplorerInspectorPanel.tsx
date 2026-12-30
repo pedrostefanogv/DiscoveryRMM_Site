@@ -1,0 +1,363 @@
+import { createPortal } from "react-dom";
+import type {
+  AiExplorerProposal,
+  ExplorerAggregation,
+  ExplorerColumnMeta,
+  ExplorerQueryDefinition,
+  ExplorerTimeBucket,
+  ExplorerWidgetSpec,
+  ExplorerWidgetType,
+  ReportExplorerAiStatusResponse,
+} from "@/api/reportExplorers";
+import { ReportAiAssistantPanel } from "@/components/reports/ReportAiAssistantPanel";
+import { Icon } from "@/components/ui";
+
+export type InspectorTab = "inspector" | "ai";
+
+export interface ExplorerInspectorPanelProps {
+  open: boolean;
+  onClose: () => void;
+  activeTab: InspectorTab;
+  onTabChange: (tab: InspectorTab) => void;
+  aiStatus: ReportExplorerAiStatusResponse;
+  selectedWidget: ExplorerWidgetSpec | null;
+  availableColumns: ExplorerColumnMeta[];
+  currentQueryDefinition: ExplorerQueryDefinition;
+  currentWidgets: ExplorerWidgetSpec[];
+  onUpdateWidget: (widget: ExplorerWidgetSpec) => void;
+  onApplyAiProposal: (proposal: AiExplorerProposal, mode: "replace" | "append") => void;
+}
+
+const WIDGET_TYPES: Array<{ value: ExplorerWidgetType; label: string }> = [
+  { value: "kpi", label: "KPI (StatCard)" },
+  { value: "bar", label: "Gráfico de Barras" },
+  { value: "line", label: "Gráfico de Linha" },
+  { value: "area", label: "Gráfico de Área" },
+  { value: "pie", label: "Gráfico de Pizza" },
+  { value: "donut", label: "Gráfico de Rosca" },
+  { value: "table", label: "Tabela (máx. 100)" },
+];
+
+const AGGREGATIONS: Array<{ value: ExplorerAggregation; label: string }> = [
+  { value: "count", label: "Contagem (COUNT)" },
+  { value: "countDistinct", label: "Distintos (COUNT DISTINCT)" },
+  { value: "sum", label: "Soma (SUM)" },
+  { value: "avg", label: "Média (AVG)" },
+  { value: "min", label: "Mínimo (MIN)" },
+  { value: "max", label: "Máximo (MAX)" },
+];
+
+const TIME_BUCKETS: Array<{ value: ExplorerTimeBucket; label: string }> = [
+  { value: "hour", label: "Hora" },
+  { value: "day", label: "Dia" },
+  { value: "week", label: "Semana" },
+  { value: "month", label: "Mês" },
+];
+
+const COL_SPANS: ExplorerWidgetSpec["colSpan"][] = [3, 4, 6, 8, 12];
+
+export function ExplorerInspectorPanel({
+  open,
+  onClose,
+  activeTab,
+  onTabChange,
+  aiStatus,
+  selectedWidget,
+  availableColumns,
+  currentQueryDefinition,
+  currentWidgets,
+  onUpdateWidget,
+  onApplyAiProposal,
+}: ExplorerInspectorPanelProps) {
+  if (!open) return null;
+
+  // Se IA estiver desabilitada, força aba Inspetor e nunca renderiza aba IA.
+  const effectiveTab: InspectorTab = aiStatus.enabled ? activeTab : "inspector";
+
+  const panelBody = (
+    <div className="flex h-full flex-col gap-3">
+      {/* Cabeçalho + abas segmentadas */}
+      <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+        <div
+          role="tablist"
+          className={`grid flex-1 gap-1 rounded-xl border border-border bg-surface-light p-1 text-xs ${
+            aiStatus.enabled ? "grid-cols-2" : "grid-cols-1"
+          }`}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === "inspector"}
+            onClick={() => onTabChange("inspector")}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 font-medium transition-colors ${
+              effectiveTab === "inspector"
+                ? "bg-surface text-foreground shadow-sm"
+                : "text-muted hover:text-foreground"
+            }`}
+          >
+            <Icon name="tune" className="h-3.5 w-3.5" />
+            Inspetor
+          </button>
+
+          {/* Aba Assistente IA COMPLETAMENTE OCULTA quando aiStatus.enabled === false */}
+          {aiStatus.enabled && (
+            <button
+              type="button"
+              role="tab"
+              data-testid="inspector-ai-tab"
+              aria-selected={effectiveTab === "ai"}
+              onClick={() => onTabChange("ai")}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 font-medium transition-colors ${
+                effectiveTab === "ai"
+                  ? "bg-surface text-primary shadow-sm"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              <Icon name="auto_awesome" className="h-3.5 w-3.5" />
+              Assistente IA
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar painel"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-light hover:text-foreground"
+        >
+          <Icon name="close" className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Conteúdo */}
+      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+        {effectiveTab === "ai" && aiStatus.enabled ? (
+          <ReportAiAssistantPanel
+            aiStatus={aiStatus}
+            currentQueryDefinition={currentQueryDefinition}
+            currentWidgets={currentWidgets}
+            onApplyProposal={onApplyAiProposal}
+          />
+        ) : !selectedWidget ? (
+          <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted">
+            Selecione um widget no canvas para editar suas propriedades.
+          </div>
+        ) : (
+          <div className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <label className="font-medium text-foreground">Título do Widget</label>
+              <input
+                type="text"
+                value={selectedWidget.title}
+                onChange={(e) => onUpdateWidget({ ...selectedWidget, title: e.target.value })}
+                className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-medium text-foreground">Visualização</label>
+              <select
+                value={selectedWidget.type}
+                onChange={(e) =>
+                  onUpdateWidget({
+                    ...selectedWidget,
+                    type: e.target.value as ExplorerWidgetType,
+                  })
+                }
+                className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
+              >
+                {WIDGET_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-medium text-foreground">Largura (colunas / 12)</label>
+              <div className="grid grid-cols-5 gap-1">
+                {COL_SPANS.map((span) => (
+                  <button
+                    key={span}
+                    type="button"
+                    onClick={() => onUpdateWidget({ ...selectedWidget, colSpan: span })}
+                    className={`rounded-lg border py-1.5 font-medium transition-colors ${
+                      selectedWidget.colSpan === span
+                        ? "border-primary bg-primary/15 text-primary"
+                        : "border-border bg-surface-light text-muted hover:text-foreground"
+                    }`}
+                  >
+                    {span}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {selectedWidget.type !== "table" && (
+              <>
+                <div className="space-y-1">
+                  <label className="font-medium text-foreground">Agregação (SQL)</label>
+                  <select
+                    value={selectedWidget.aggregation ?? "count"}
+                    onChange={(e) =>
+                      onUpdateWidget({
+                        ...selectedWidget,
+                        aggregation: e.target.value as ExplorerAggregation,
+                      })
+                    }
+                    className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
+                  >
+                    {AGGREGATIONS.map((a) => (
+                      <option key={a.value} value={a.value}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-medium text-foreground">Campo de métrica</label>
+                  <select
+                    value={selectedWidget.metricField ?? ""}
+                    onChange={(e) =>
+                      onUpdateWidget({
+                        ...selectedWidget,
+                        metricField: e.target.value || undefined,
+                      })
+                    }
+                    className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
+                  >
+                    <option value="">Automático / registro</option>
+                    {availableColumns.map((col) => (
+                      <option key={col.key} value={col.key}>
+                        {col.label} ({col.key})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+
+            {selectedWidget.type !== "kpi" && selectedWidget.type !== "table" && (
+              <>
+                <div className="space-y-1">
+                  <label className="font-medium text-foreground">Agrupar por</label>
+                  <select
+                    value={selectedWidget.groupByField ?? ""}
+                    onChange={(e) =>
+                      onUpdateWidget({
+                        ...selectedWidget,
+                        groupByField: e.target.value || undefined,
+                        crossFilterField: e.target.value || undefined,
+                      })
+                    }
+                    className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
+                  >
+                    <option value="">Selecione um campo...</option>
+                    {availableColumns.map((col) => (
+                      <option key={col.key} value={col.key}>
+                        {col.label} ({col.key})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-medium text-foreground">Granularidade temporal (opcional)</label>
+                  <select
+                    value={selectedWidget.timeBucket ?? ""}
+                    onChange={(e) =>
+                      onUpdateWidget({
+                        ...selectedWidget,
+                        timeBucket: (e.target.value || undefined) as ExplorerTimeBucket | undefined,
+                      })
+                    }
+                    className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
+                  >
+                    <option value="">Nenhuma (categoria)</option>
+                    {TIME_BUCKETS.map((tb) => (
+                      <option key={tb.value} value={tb.value}>
+                        {tb.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+
+            {selectedWidget.type === "kpi" && (
+              <div className="space-y-1">
+                <label className="font-medium text-foreground">Unidade (opcional)</label>
+                <input
+                  type="text"
+                  value={selectedWidget.unit ?? ""}
+                  onChange={(e) =>
+                    onUpdateWidget({ ...selectedWidget, unit: e.target.value || undefined })
+                  }
+                  placeholder="Ex.: h, %, ms"
+                  className="w-full rounded-lg border border-border bg-surface-light px-2.5 py-2 text-foreground focus:border-primary focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop (>= 1280px): coluna fixa 360px */}
+      <aside
+        aria-label="Painel Inspetor e Assistente"
+        className="hidden h-full w-[360px] shrink-0 rounded-2xl border border-border bg-surface p-3.5 shadow-sm xl:flex xl:flex-col"
+      >
+        {panelBody}
+      </aside>
+
+      {/* Tablet (1024-1279px): Slide-Over drawer */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <div className="hidden lg:block xl:hidden">
+            <div
+              className="fixed inset-0 z-[110] bg-overlay backdrop-blur-sm"
+              onClick={onClose}
+            />
+            <aside
+              role="dialog"
+              aria-modal="true"
+              aria-label="Inspetor"
+              className="fixed inset-y-0 right-0 z-[115] flex w-[360px] max-w-[92vw] flex-col border-l border-border bg-surface p-4 shadow-2xl"
+            >
+              {panelBody}
+            </aside>
+          </div>,
+          document.body,
+        )}
+
+      {/* Mobile (< 1024px): Bottom sheet */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <div className="lg:hidden">
+            <div
+              className="fixed inset-0 z-[110] flex items-end bg-overlay backdrop-blur-sm"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) onClose();
+              }}
+            >
+              <aside
+                role="dialog"
+                aria-modal="true"
+                aria-label="Inspetor"
+                className="flex max-h-[82dvh] w-full flex-col rounded-t-2xl border-t border-border bg-surface p-4 shadow-2xl"
+              >
+                {panelBody}
+              </aside>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}

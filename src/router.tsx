@@ -91,6 +91,7 @@ const ReportTemplateCatalog = lazy(() => import('@/pages/reports/ReportTemplateC
 const ReportSchedulesPage = lazy(() => import('@/pages/reports/ReportSchedulesPage'));
 const RunReport = lazy(() => import('@/pages/reports/RunReport'));
 const ReportExecutionList = lazy(() => import('@/pages/reports/ReportExecutionList'));
+const ReportExplorerPage = lazy(() => import('@/pages/reports/explorer/ReportExplorerPage'));
 const KnowledgeList = lazy(() => import('@/pages/knowledge/KnowledgeList'));
 const KnowledgeViewer = lazy(() => import('@/pages/knowledge/KnowledgeViewer'));
 const KnowledgeEditor = lazy(() => import('@/pages/knowledge/KnowledgeEditor'));
@@ -1129,6 +1130,22 @@ export const routes: RouteObject[] = [
         element: (
           <PermissionGate anyOf={['reports.*', 'reports.execute', 'admin.*']}>
             <LazyPage><RunReport /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'reports/explorer',
+        element: (
+          <PermissionGate anyOf={['reports.*', 'reports.read', 'admin.*']}>
+            <LazyPage><ReportExplorerPage /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'reports/explorer/:id',
+        element: (
+          <PermissionGate anyOf={['reports.*', 'reports.read', 'admin.*']}>
+            <LazyPage><ReportExplorerPage /></LazyPage>
           </PermissionGate>
         ),
       },
