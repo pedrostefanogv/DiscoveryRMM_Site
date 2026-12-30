@@ -260,6 +260,36 @@ export default function DisplayTvPage() {
     return deriveWidgetsFromAggregations(data);
   }, [data]);
 
+  // Agrupa widgets em linhas (soma de colSpan <= 12) para distribuir 100% da altura em TVs 16:9 sem cortar.
+  const widgetRows = useMemo(() => {
+    const rows: Array<{ isKpiOnly: boolean; widgets: ExplorerWidgetSpec[] }> = [];
+    let current: ExplorerWidgetSpec[] = [];
+    let spanSum = 0;
+
+    for (const w of renderedWidgets) {
+      const span = Math.min(12, Math.max(1, Number(w.colSpan) || 4));
+      if (current.length > 0 && spanSum + span > 12) {
+        rows.push({
+          isKpiOnly: current.every((x) => x.type === "kpi"),
+          widgets: current,
+        });
+        current = [];
+        spanSum = 0;
+      }
+      current.push(w);
+      spanSum += span;
+    }
+
+    if (current.length > 0) {
+      rows.push({
+        isKpiOnly: current.every((x) => x.type === "kpi"),
+        widgets: current,
+      });
+    }
+
+    return rows;
+  }, [renderedWidgets]);
+
   // ── Tela de Pareamento (QR Code) ───────────────────────────────────────────
   if (!token) {
     const pairLink = pairing?.qrUrl || `${window.location.origin}/reports/displays/pair`;
@@ -326,11 +356,11 @@ export default function DisplayTvPage() {
   return (
     <div
       onDoubleClick={() => void fullscreenApi.toggle(document.documentElement)}
-      className={`flex min-h-screen flex-col ${isDark ? "bg-[#030712] text-slate-100" : "bg-slate-50 text-slate-900"}`}
+      className={`flex h-screen flex-col overflow-hidden ${isDark ? "bg-[#030712] text-slate-100" : "bg-slate-50 text-slate-900"}`}
     >
       {/* Barra superior 3 colunas: Esquerda = Nome da TV (+ local + slide), Centro = Título do painel, Direita = Atualizado + relógio */}
       <header
-        className={`grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b px-4 text-xs ${
+        className={`grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b px-4 text-xs ${
           isDark ? "border-white/10 bg-[#0b1220]" : "border-slate-200 bg-white"
         }`}
       >
@@ -378,10 +408,10 @@ export default function DisplayTvPage() {
         </div>
       </header>
 
-      {/* Conteúdo: grid de 12 colunas usando ExplorerWidgetView (tvMode) */}
-      <main className="flex-1 overflow-y-auto p-4">
+      {/* Conteúdo: ocupa exatamente o restante da tela 16:9 com margem de segurança para overscan de TV */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 lg:overflow-hidden">
         {!data ? (
-          <div className="flex h-[70vh] flex-col items-center justify-center gap-3 text-slate-400">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-slate-400">
             <Icon name="progress_activity" className="h-8 w-8 animate-spin text-emerald-400" />
             <p className="text-sm">
               {config?.primaryExplorerId || slides.length > 0
@@ -389,23 +419,32 @@ export default function DisplayTvPage() {
                 : "Aguardando administrador vincular um painel a esta TV..."}
             </p>
           </div>
-        ) : renderedWidgets.length === 0 ? (
-          <div className="flex h-[70vh] flex-col items-center justify-center gap-2 text-slate-400">
+        ) : widgetRows.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-slate-400">
             <Icon name="insert_chart" className="h-10 w-10 opacity-40" />
             <p className="text-sm">Este painel ainda não possui widgets configurados.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-12 gap-3.5">
-            {renderedWidgets.map((widget) => (
-              <ExplorerWidgetView
-                key={widget.id}
-                widget={widget}
-                aggregation={data.aggregations?.[widget.id]}
-                columns={data.columns}
-                rows={data.rows}
-                tvMode
-                theme={tvTheme}
-              />
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+            {widgetRows.map((row, rowIdx) => (
+              <div
+                key={`row-${rowIdx}`}
+                className={`grid min-h-0 grid-cols-12 gap-2.5 ${
+                  row.isKpiOnly ? "shrink-0" : "flex-1"
+                }`}
+              >
+                {row.widgets.map((widget) => (
+                  <ExplorerWidgetView
+                    key={widget.id}
+                    widget={widget}
+                    aggregation={data.aggregations?.[widget.id]}
+                    columns={data.columns}
+                    rows={data.rows}
+                    tvMode
+                    theme={tvTheme}
+                  />
+                ))}
+              </div>
             ))}
           </div>
         )}

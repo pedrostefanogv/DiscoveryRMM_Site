@@ -8,6 +8,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
   Line,
   LineChart,
@@ -38,6 +39,80 @@ const CHART_COLORS = [
   "#f97316",
   "#6366f1",
 ];
+
+function resolveBarColor(
+  label: string,
+  idx: number,
+  value: number,
+  thresholds?: ExplorerWidgetSpec["thresholds"],
+  isDark = false,
+): string {
+  if (thresholds) {
+    return getThresholdStyles(resolveThresholdTone(value, thresholds), "value", isDark).barColorHex;
+  }
+
+  const lower = (label || "").trim().toLowerCase();
+  if (
+    lower === "online" ||
+    lower === "ok" ||
+    lower === "normal" ||
+    lower === "success" ||
+    lower === "sucesso" ||
+    lower.includes("resolvido") ||
+    lower.includes("resolved") ||
+    lower.includes("fechado") ||
+    lower.includes("closed") ||
+    lower.includes("instalado") ||
+    lower.includes("installed") ||
+    lower.includes("dentro do sla") ||
+    lower === "low" ||
+    lower === "baixo" ||
+    lower === "baixa"
+  ) {
+    return "#10b981";
+  }
+
+  if (
+    lower === "offline" ||
+    lower.includes("critic") ||
+    lower.includes("crític") ||
+    lower.includes("error") ||
+    lower.includes("erro") ||
+    lower.includes("fail") ||
+    lower.includes("falha") ||
+    lower.includes("violad") ||
+    lower.includes("breach") ||
+    lower.includes("urgent")
+  ) {
+    return "#ef4444";
+  }
+
+  if (
+    lower.includes("warn") ||
+    lower.includes("alerta") ||
+    lower.includes("pend") ||
+    lower.includes("indeterminado") ||
+    lower.includes("degrad") ||
+    lower === "high" ||
+    lower === "alto" ||
+    lower === "alta"
+  ) {
+    return "#f59e0b";
+  }
+
+  if (
+    lower === "medium" ||
+    lower === "médio" ||
+    lower === "medio" ||
+    lower === "open" ||
+    lower === "aberto" ||
+    lower === "info"
+  ) {
+    return "#3b82f6";
+  }
+
+  return CHART_COLORS[idx % CHART_COLORS.length];
+}
 
 const COL_SPAN_CLASS: Record<ExplorerWidgetSpec["colSpan"], string> = {
   3: "col-span-12 sm:col-span-6 lg:col-span-3",
@@ -125,6 +200,37 @@ export function ExplorerWidgetView({
     }));
   }, [aggregation]);
 
+  const totalChartValue = useMemo(
+    () => chartPoints.reduce((acc, p) => acc + (typeof p.value === "number" && p.value > 0 ? p.value : 0), 0),
+    [chartPoints],
+  );
+
+  const showValues = widget.showValues ?? tvMode;
+  const showPercentages =
+    widget.showPercentages ?? (tvMode && (widget.type === "pie" || widget.type === "donut"));
+
+  const tooltipFormatter = (val: unknown): [string, string] => {
+    const num = typeof val === "number" ? val : Number(val);
+    if (Number.isNaN(num)) return [String(val ?? "—"), "Valor"];
+    const base = formatNumber(num, widget.unit);
+    if (showPercentages && totalChartValue > 0) {
+      return [`${base} (${Math.round((num / totalChartValue) * 100)}%)`, "Valor"];
+    }
+    return [base, "Valor"];
+  };
+
+  const formatChartLabel = (rawValue: unknown): string => {
+    const num = typeof rawValue === "number" ? rawValue : Number(rawValue);
+    if (Number.isNaN(num)) return "";
+    const parts: string[] = [];
+    if (showValues) parts.push(formatNumber(num, widget.unit));
+    if (showPercentages && totalChartValue > 0) {
+      parts.push(`${Math.round((num / totalChartValue) * 100)}%`);
+    }
+    if (parts.length === 2) return `${parts[0]} (${parts[1]})`;
+    return parts[0] ?? "";
+  };
+
   const [showHiddenIds, setShowHiddenIds] = useState(false);
 
   const sampleRows = useMemo(
@@ -203,15 +309,19 @@ export function ExplorerWidgetView({
       style={containerStyle}
       onClick={tvMode ? undefined : onSelect}
       data-testid={`widget-card-${widget.id}`}
-      className={`${COL_SPAN_CLASS[widget.colSpan]} group relative flex flex-col rounded-2xl border transition-all ${cardSurfaceClass} ${
+      className={`${COL_SPAN_CLASS[widget.colSpan]} group relative flex flex-col rounded-2xl border transition-all ${
+        tvMode ? "h-full min-h-0" : ""
+      } ${cardSurfaceClass} ${
         isDragging ? "z-30 opacity-80 shadow-2xl" : "shadow-sm"
       }`}
     >
       {/* Header do widget */}
       <div
-        className={`flex items-center justify-between gap-2 px-3 py-2 ${
+        className={`flex shrink-0 items-center justify-between gap-2 px-3 ${
+          tvMode ? "py-1.5" : "py-2"
+        } ${
           widget.type === "kpi" && tvMode
-            ? "pb-0 pt-3.5"
+            ? "pb-0 pt-2.5"
             : isBgThreshold
               ? "border-b border-white/15"
               : isDarkTv
@@ -257,7 +367,7 @@ export function ExplorerWidgetView({
       </div>
 
       {/* Body */}
-      <div className={`flex min-h-[96px] flex-1 flex-col ${tvMode ? "p-3.5" : "p-3"}`}>
+      <div className={`flex min-h-0 flex-1 flex-col ${tvMode ? "overflow-hidden p-2.5" : "min-h-[96px] p-3"}`}>
         {isLoading && !aggregation && rows.length === 0 ? (
           <div className="flex flex-1 items-center justify-center py-6 text-xs text-muted">
             <Icon name="progress_activity" className="mr-2 h-4 w-4 animate-spin text-primary" />
@@ -265,9 +375,9 @@ export function ExplorerWidgetView({
           </div>
         ) : widget.type === "kpi" ? (
           tvMode || widget.thresholds ? (
-            <div className="flex flex-1 flex-col justify-center gap-1 py-1">
+            <div className="flex flex-1 flex-col justify-center gap-0.5 py-0.5">
               <p
-                className={`${tvMode ? "text-4xl xl:text-5xl" : "text-3xl"} font-bold tabular-nums leading-tight ${
+                className={`${tvMode ? "text-3xl xl:text-4xl 2xl:text-5xl" : "text-3xl"} font-bold tabular-nums leading-tight ${
                   widget.thresholds ? thStyles.valueClass : isDarkTv ? "text-emerald-400" : "text-primary"
                 }`}
               >
@@ -379,8 +489,11 @@ export function ExplorerWidgetView({
             const color = getThresholdStyles(gaugeTone, "value", isDarkTv).barColorHex;
             const dash = Math.round(pct * 220);
             return (
-              <div className="flex flex-1 flex-col items-center justify-center py-2">
-                <svg viewBox="0 0 180 105" className={tvMode ? "h-[160px] w-[270px]" : "h-[130px] w-[220px]"}>
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center py-1">
+                <svg
+                  viewBox="0 0 180 105"
+                  className={tvMode ? "h-full max-h-[160px] w-full max-w-[270px]" : "h-[130px] w-[220px]"}
+                >
                   <path
                     d="M 20 90 A 70 70 0 0 1 160 90"
                     fill="none"
@@ -515,10 +628,10 @@ export function ExplorerWidgetView({
             })}
           </div>
         ) : (
-          <div className={`${tvMode ? "h-[260px]" : "h-[240px]"} w-full min-w-0`}>
+          <div className={`${tvMode ? "min-h-[110px] flex-1" : "h-[240px]"} w-full min-w-0`}>
             <ResponsiveContainer width="100%" height="100%">
               {widget.type === "bar" || widget.type === "stackedBar" ? (
-                <BarChart data={chartPoints} margin={{ top: 8, right: 12, left: 0, bottom: 16 }}>
+                <BarChart data={chartPoints} margin={{ top: showValues || showPercentages ? 20 : 8, right: 12, left: 0, bottom: 16 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                   <XAxis
                     dataKey="name"
@@ -529,7 +642,7 @@ export function ExplorerWidgetView({
                     height={chartPoints.length > 6 ? 52 : 28}
                   />
                   <YAxis tick={{ fontSize: tvMode ? 12 : 11, fill: axisTickColor }} />
-                  <RechartsTooltip contentStyle={tooltipStyle} />
+                  <RechartsTooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
                   <Bar
                     dataKey="value"
                     fill={CHART_COLORS[0]}
@@ -540,14 +653,39 @@ export function ExplorerWidgetView({
                     onClick={(entry) =>
                       handlePointClick((entry as { rawLabel?: string; name?: string })?.rawLabel ?? (entry as { name?: string })?.name)
                     }
-                  />
+                  >
+                    {chartPoints.map((pt, idx) => (
+                      <Cell
+                        key={`bar-cell-${idx}`}
+                        fill={resolveBarColor(
+                          pt.rawLabel ?? pt.name,
+                          idx,
+                          pt.value,
+                          widget.thresholds,
+                          isDarkTv,
+                        )}
+                      />
+                    ))}
+                    {(showValues || showPercentages) && (
+                      <LabelList
+                        dataKey="value"
+                        position="top"
+                        formatter={(val: unknown) => formatChartLabel(val)}
+                        style={{
+                          fill: isDarkTv ? "#e2e8f0" : "#1e293b",
+                          fontSize: tvMode ? 12 : 11,
+                          fontWeight: 600,
+                        }}
+                      />
+                    )}
+                  </Bar>
                 </BarChart>
               ) : widget.type === "line" || widget.type === "timeSeries" ? (
-                <LineChart data={chartPoints} margin={{ top: 8, right: 12, left: 0, bottom: 16 }}>
+                <LineChart data={chartPoints} margin={{ top: showValues || showPercentages ? 20 : 8, right: 12, left: 0, bottom: 16 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                   <XAxis dataKey="name" tick={{ fontSize: tvMode ? 12 : 11, fill: axisTickColor }} />
                   <YAxis tick={{ fontSize: tvMode ? 12 : 11, fill: axisTickColor }} />
-                  <RechartsTooltip contentStyle={tooltipStyle} />
+                  <RechartsTooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
                   <Line
                     type="monotone"
                     dataKey="value"
@@ -555,14 +693,27 @@ export function ExplorerWidgetView({
                     strokeWidth={tvMode ? 3 : 2}
                     dot={{ r: tvMode ? 4 : 3 }}
                     isAnimationActive={!tvMode}
-                  />
+                  >
+                    {(showValues || showPercentages) && (
+                      <LabelList
+                        dataKey="value"
+                        position="top"
+                        formatter={(val: unknown) => formatChartLabel(val)}
+                        style={{
+                          fill: isDarkTv ? "#e2e8f0" : "#1e293b",
+                          fontSize: tvMode ? 11 : 10,
+                          fontWeight: 600,
+                        }}
+                      />
+                    )}
+                  </Line>
                 </LineChart>
               ) : widget.type === "area" ? (
-                <AreaChart data={chartPoints} margin={{ top: 8, right: 12, left: 0, bottom: 16 }}>
+                <AreaChart data={chartPoints} margin={{ top: showValues || showPercentages ? 20 : 8, right: 12, left: 0, bottom: 16 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                   <XAxis dataKey="name" tick={{ fontSize: tvMode ? 12 : 11, fill: axisTickColor }} />
                   <YAxis tick={{ fontSize: tvMode ? 12 : 11, fill: axisTickColor }} />
-                  <RechartsTooltip contentStyle={tooltipStyle} />
+                  <RechartsTooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
                   <Area
                     type="monotone"
                     dataKey="value"
@@ -571,30 +722,73 @@ export function ExplorerWidgetView({
                     fillOpacity={0.22}
                     strokeWidth={tvMode ? 3 : 2}
                     isAnimationActive={!tvMode}
-                  />
+                  >
+                    {(showValues || showPercentages) && (
+                      <LabelList
+                        dataKey="value"
+                        position="top"
+                        formatter={(val: unknown) => formatChartLabel(val)}
+                        style={{
+                          fill: isDarkTv ? "#e2e8f0" : "#1e293b",
+                          fontSize: tvMode ? 11 : 10,
+                          fontWeight: 600,
+                        }}
+                      />
+                    )}
+                  </Area>
                 </AreaChart>
               ) : (
                 <PieChart>
-                  <RechartsTooltip contentStyle={tooltipStyle} />
-                  <Legend wrapperStyle={{ fontSize: tvMode ? 12 : 11, color: axisTickColor }} />
+                  <RechartsTooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+                  <Legend
+                    wrapperStyle={{ fontSize: tvMode ? 12 : 11, color: axisTickColor }}
+                    formatter={(value: string) => {
+                      if (!showValues && !showPercentages) return value;
+                      const match = chartPoints.find((p) => p.name === value);
+                      const label = match ? formatChartLabel(match.value) : "";
+                      return label ? `${value}: ${label}` : value;
+                    }}
+                  />
                   <Pie
                     data={chartPoints}
                     dataKey="value"
                     nameKey="name"
                     cx="50%"
                     cy="48%"
-                    innerRadius={widget.type === "donut" ? 50 : 0}
-                    outerRadius={tvMode ? 90 : 82}
+                    innerRadius={widget.type === "donut" ? (tvMode ? "42%" : 48) : 0}
+                    outerRadius={tvMode ? "68%" : 76}
                     paddingAngle={2}
                     isAnimationActive={!tvMode}
+                    label={
+                      showValues || showPercentages
+                        ? ({ value, percent }: { value?: number; percent?: number }) => {
+                            if (typeof percent === "number" && percent < 0.04) return "";
+                            const parts: string[] = [];
+                            if (showValues && typeof value === "number") {
+                              parts.push(formatNumber(value, widget.unit));
+                            }
+                            if (showPercentages && typeof percent === "number") {
+                              parts.push(`${Math.round(percent * 100)}%`);
+                            }
+                            return parts.length === 2 ? `${parts[0]} (${parts[1]})` : (parts[0] ?? "");
+                          }
+                        : false
+                    }
+                    labelLine={showValues || showPercentages}
                     onClick={(entry) =>
                       handlePointClick((entry as { rawLabel?: string; name?: string })?.rawLabel ?? (entry as { name?: string })?.name)
                     }
                   >
-                    {chartPoints.map((_, idx) => (
+                    {chartPoints.map((pt, idx) => (
                       <Cell
                         key={`cell-${idx}`}
-                        fill={CHART_COLORS[idx % CHART_COLORS.length]}
+                        fill={resolveBarColor(
+                          pt.rawLabel ?? pt.name,
+                          idx,
+                          pt.value,
+                          widget.thresholds,
+                          isDarkTv,
+                        )}
                         cursor={!tvMode && (widget.crossFilterField || widget.groupByField) ? "pointer" : "default"}
                       />
                     ))}

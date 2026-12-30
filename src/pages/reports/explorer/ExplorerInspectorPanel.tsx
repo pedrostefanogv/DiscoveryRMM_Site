@@ -353,6 +353,52 @@ export function ExplorerInspectorPanel({
               </div>
             )}
 
+            {/* Rótulos de dados (útil para TVs sem mouse) */}
+            {(selectedWidget.type === "bar" ||
+              selectedWidget.type === "stackedBar" ||
+              selectedWidget.type === "line" ||
+              selectedWidget.type === "timeSeries" ||
+              selectedWidget.type === "area" ||
+              selectedWidget.type === "pie" ||
+              selectedWidget.type === "donut") && (
+              <div className="space-y-2 border-t border-border pt-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Rótulos no Gráfico
+                </p>
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedWidget.showValues)}
+                    onChange={(e) =>
+                      onUpdateWidget({
+                        ...selectedWidget,
+                        showValues: e.target.checked,
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary"
+                  />
+                  Mostrar valores no gráfico
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedWidget.showPercentages)}
+                    onChange={(e) =>
+                      onUpdateWidget({
+                        ...selectedWidget,
+                        showPercentages: e.target.checked,
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary"
+                  />
+                  Mostrar percentuais (%)
+                </label>
+                <p className="text-[10px] text-muted">
+                  Na TV, valores e percentuais aparecem por padrão se não forem desativados manualmente.
+                </p>
+              </div>
+            )}
+
             {/* Ranges de Cor (Thresholds estilo Grafana) */}
             {(selectedWidget.type === "kpi" ||
               selectedWidget.type === "gauge" ||

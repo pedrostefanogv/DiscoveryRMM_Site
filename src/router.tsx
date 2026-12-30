@@ -92,6 +92,7 @@ const ReportSchedulesPage = lazy(() => import('@/pages/reports/ReportSchedulesPa
 const RunReport = lazy(() => import('@/pages/reports/RunReport'));
 const ReportExecutionList = lazy(() => import('@/pages/reports/ReportExecutionList'));
 const ReportExplorerPage = lazy(() => import('@/pages/reports/explorer/ReportExplorerPage'));
+const ReportExplorerListPage = lazy(() => import('@/pages/reports/explorer/ReportExplorerListPage'));
 const DisplayTvPage = lazy(() => import('@/pages/displays/DisplayTvPage'));
 const DisplayManagementPage = lazy(() => import('@/pages/displays/DisplayManagementPage'));
 const DisplayPairApprovePage = lazy(() => import('@/pages/displays/DisplayPairApprovePage'));
@@ -1161,6 +1162,18 @@ export const routes: RouteObject[] = [
             <LazyPage><ReportExplorerPage /></LazyPage>
           </PermissionGate>
         ),
+      },
+      {
+        path: 'reports/dashboards',
+        element: (
+          <PermissionGate anyOf={['reports.*', 'reports.read', 'admin.*']}>
+            <LazyPage><ReportExplorerListPage /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'reports/explorers',
+        element: <Navigate to="/reports/dashboards" replace />,
       },
       {
         path: 'reports/displays',

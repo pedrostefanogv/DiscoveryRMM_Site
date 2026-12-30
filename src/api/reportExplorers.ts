@@ -80,6 +80,10 @@ export interface ExplorerWidgetSpec {
   colorMode?: ThresholdColorMode;
   /** Ranges de cor (thresholds) configuráveis estilo Grafana. */
   thresholds?: ExplorerThresholds;
+  /** Exibir valores diretamente sobre barras/linhas/fatias (útil em TVs sem mouse). */
+  showValues?: boolean;
+  /** Exibir percentuais (%) nos gráficos (ex.: pizza/rosca/barras). */
+  showPercentages?: boolean;
   limitGroups?: number;
   columns?: string[];
   crossFilterField?: string;
@@ -434,6 +438,8 @@ function toBackendWidget(widget: ExplorerWidgetSpec, index: number): BackendRepo
   if (widget.unit) options.unit = widget.unit;
   if (widget.colorMode) options.colorMode = widget.colorMode;
   if (widget.thresholds) options.thresholds = widget.thresholds;
+  if (widget.showValues !== undefined) options.showValues = widget.showValues;
+  if (widget.showPercentages !== undefined) options.showPercentages = widget.showPercentages;
   if (widget.seriesField) options.seriesField = widget.seriesField;
   if (widget.crossFilterField) options.crossFilterField = widget.crossFilterField;
   if (widget.columns && widget.columns.length > 0) options.columns = widget.columns;
@@ -512,6 +518,18 @@ function fromBackendWidget(raw: Record<string, unknown>, index: number): Explore
           : undefined,
     colorMode,
     thresholds: normalizeThresholds(options.thresholds ?? raw.thresholds),
+    showValues:
+      typeof options.showValues === "boolean"
+        ? options.showValues
+        : typeof raw.showValues === "boolean"
+          ? raw.showValues
+          : undefined,
+    showPercentages:
+      typeof options.showPercentages === "boolean"
+        ? options.showPercentages
+        : typeof raw.showPercentages === "boolean"
+          ? raw.showPercentages
+          : undefined,
     limitGroups:
       typeof raw.limitGroups === "number"
         ? raw.limitGroups
@@ -890,11 +908,13 @@ export async function exportExplorer(
 export async function listExplorers(params?: {
   visibility?: ExplorerVisibility;
   kind?: ExplorerKind;
+  includeArchived?: boolean;
   search?: string;
 }): Promise<ReportExplorerDto[]> {
   const qs = new URLSearchParams();
   if (params?.visibility) qs.set("visibility", params.visibility);
   if (params?.kind) qs.set("kind", params.kind);
+  if (params?.includeArchived) qs.set("includeArchived", "true");
   if (params?.search?.trim()) qs.set("search", params.search.trim());
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const raw = await api.get<unknown>(`/api/v1/reports/explorers${suffix}`);
