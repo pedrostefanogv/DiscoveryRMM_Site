@@ -68,6 +68,29 @@ describe("useWizardState - join e ordenacao", () => {
     expect(result.current.state.selectedDatasets).toHaveLength(2);
     expect(result.current.state.selectedDatasets[0].isPrimary).toBe(true);
     expect(result.current.state.selectedDatasets[1].isPrimary).toBe(false);
+    expect(result.current.state.selectedDatasets[0].joinToAlias).toBeUndefined();
+    expect(result.current.state.columns.every((c) => c.sourceAlias !== "hw")).toBe(true);
+    expect(result.current.state.selectedDatasets[1].joinToAlias).toBe(
+      result.current.state.selectedDatasets[0].alias,
+    );
+  });
+
+  it("removeDataset limpa colunas orfas da fonte removida e promove a nova principal", () => {
+    const inventory = catalogItem("agentInventoryComposite", "5", "inv", ["agentId", "clientId", "siteId"]);
+    const p2p = catalogItem("p2pTelemetry", "11", "p2p", ["agentId", "clientId", "siteId"]);
+    const { result } = renderHook(() => useWizardState());
+
+    act(() => result.current.addDataset(inventory));
+    act(() => result.current.addDataset(p2p));
+    act(() => result.current.removeDataset("inv"));
+    act(() => result.current.addDataset(hardware));
+
+    expect(result.current.state.columns.some((c) => c.sourceAlias === "inv")).toBe(false);
+    expect(result.current.state.subTables.some((st) => st.sourceAlias === "inv")).toBe(false);
+    expect(result.current.state.selectedDatasets[0].alias).toBe("p2p");
+    expect(result.current.state.selectedDatasets[0].joinToAlias).toBeUndefined();
+    expect(result.current.state.columns.length).toBeGreaterThan(0);
+    expect(result.current.state.columns.every((c) => c.sourceAlias === "p2p")).toBe(true);
   });
 
   it("moveDataset down troca a fonte principal e repara o joinToAlias", () => {

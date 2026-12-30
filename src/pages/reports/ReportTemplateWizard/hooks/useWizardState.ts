@@ -271,7 +271,7 @@ const DEFAULT_COLUMNS: Record<string, LayoutColumn[]> = {
   softwareCatalog: [
     { field: "name", header: "Nome", format: "text", align: "left" },
     { field: "publisher", header: "Fabricante", format: "text", align: "left" },
-    { field: "latestVersion", header: "Versão", format: "text", align: "left" },
+    { field: "updatedAt", header: "Atualizado em", format: "datetime", align: "left" },
   ],
   automationScripts: [
     { field: "name", header: "Nome", format: "text", align: "left" },
@@ -355,6 +355,86 @@ const DEFAULT_COLUMNS: Record<string, LayoutColumn[]> = {
     { field: "reason", header: "Motivo", format: "text", align: "left" },
     { field: "changedBy", header: "Por", format: "text", align: "left" },
     { field: "ipAddress", header: "IP", format: "text", align: "left" },
+  ],
+  ticketWorklogs: [
+    { field: "ticketTitle", header: "Chamado", format: "text", align: "left" },
+    { field: "userName", header: "Técnico", format: "text", align: "left" },
+    { field: "minutes", header: "Minutos", format: "number", align: "right" },
+    { field: "isBillable", header: "Faturável", format: "text", align: "center" },
+    { field: "workDate", header: "Data", format: "datetime", align: "left" },
+  ],
+  aiCostUsage: [
+    { field: "modelVersion", header: "Modelo", format: "text", align: "left" },
+    { field: "tokensUsed", header: "Tokens", format: "number", align: "right" },
+    { field: "latencyMs", header: "Latência (ms)", format: "number", align: "right" },
+    { field: "toolName", header: "Ferramenta", format: "text", align: "left" },
+    { field: "createdAt", header: "Data", format: "datetime", align: "left" },
+  ],
+  technicianMetrics: [
+    { field: "userName", header: "Técnico", format: "text", align: "left" },
+    { field: "assignedTotal", header: "Atribuídos", format: "number", align: "right" },
+    { field: "resolvedTotal", header: "Resolvidos", format: "number", align: "right" },
+    { field: "avgResolutionMinutes", header: "TMR (min)", format: "number", align: "right" },
+    { field: "slaBreachRate", header: "Violação SLA (%)", format: "number", align: "right" },
+  ],
+  remoteSessions: [
+    { field: "agentHostname", header: "Hostname", format: "text", align: "left" },
+    { field: "userName", header: "Técnico", format: "text", align: "left" },
+    { field: "kind", header: "Tipo", format: "text", align: "center" },
+    { field: "status", header: "Status", format: "text", align: "center" },
+    { field: "durationSeconds", header: "Duração (s)", format: "number", align: "right" },
+    { field: "startedAt", header: "Início", format: "datetime", align: "left" },
+  ],
+  ticketCsat: [
+    { field: "title", header: "Chamado", format: "text", align: "left" },
+    { field: "assignedToUserName", header: "Técnico", format: "text", align: "left" },
+    { field: "rating", header: "Nota", format: "number", align: "center" },
+    { field: "ratingFeedback", header: "Comentário", format: "text", align: "left" },
+    { field: "ratedAt", header: "Avaliado em", format: "datetime", align: "left" },
+  ],
+  agentBatteries: [
+    { field: "agentHostname", header: "Hostname", format: "text", align: "left" },
+    { field: "percentRemaining", header: "Carga (%)", format: "number", align: "right" },
+    { field: "healthPercent", header: "Saúde (%)", format: "number", align: "right" },
+    { field: "cycleCount", header: "Ciclos", format: "number", align: "right" },
+    { field: "state", header: "Estado", format: "text", align: "center" },
+  ],
+  sensorRollups: [
+    { field: "agentHostname", header: "Hostname", format: "text", align: "left" },
+    { field: "sensorName", header: "Sensor", format: "text", align: "left" },
+    { field: "avg", header: "Média", format: "number", align: "right" },
+    { field: "max", header: "Máximo", format: "number", align: "right" },
+    { field: "worstStatus", header: "Pior status", format: "text", align: "center" },
+    { field: "bucketStart", header: "Período", format: "datetime", align: "left" },
+  ],
+  sensorEvents: [
+    { field: "agentHostname", header: "Hostname", format: "text", align: "left" },
+    { field: "sensorName", header: "Sensor", format: "text", align: "left" },
+    { field: "severity", header: "Severidade", format: "text", align: "center" },
+    { field: "status", header: "Status", format: "text", align: "center" },
+    { field: "message", header: "Mensagem", format: "text", align: "left" },
+    { field: "occurredAt", header: "Ocorrido em", format: "datetime", align: "left" },
+  ],
+  autoTicketExecutions: [
+    { field: "ruleName", header: "Regra", format: "text", align: "left" },
+    { field: "agentHostname", header: "Hostname", format: "text", align: "left" },
+    { field: "decision", header: "Decisão", format: "text", align: "center" },
+    { field: "reason", header: "Motivo", format: "text", align: "left" },
+    { field: "evaluatedAt", header: "Avaliado em", format: "datetime", align: "left" },
+  ],
+  ticketApprovals: [
+    { field: "ticketTitle", header: "Chamado", format: "text", align: "left" },
+    { field: "approverUserName", header: "Aprovador", format: "text", align: "left" },
+    { field: "status", header: "Status", format: "text", align: "center" },
+    { field: "reason", header: "Motivo", format: "text", align: "left" },
+    { field: "createdAt", header: "Solicitado em", format: "datetime", align: "left" },
+  ],
+  patchPolicies: [
+    { field: "scopeType", header: "Escopo", format: "text", align: "left" },
+    { field: "clientName", header: "Cliente", format: "text", align: "left" },
+    { field: "enforcementMode", header: "Modo", format: "text", align: "center" },
+    { field: "rebootPolicy", header: "Reinício", format: "text", align: "center" },
+    { field: "updatedAt", header: "Atualizado em", format: "datetime", align: "left" },
   ],
   agents: [
     { field: "hostname", header: "Hostname", format: "text", align: "left" },
@@ -450,17 +530,37 @@ export function useWizardState(initialState?: Partial<WizardState>) {
 
       const newDatasets = [...prev.selectedDatasets, dataset];
 
-      // Auto-add default columns for this dataset
-      const defaults = DEFAULT_COLUMNS[key];
+      // Auto-add default columns for this dataset (filtra contra item.fields
+      // quando ha intersecao real com o catalogo, e faz fallback para os
+      // primeiros campos do catalogo se o dataset for novo sem DEFAULT_COLUMNS).
+      const rawDefaults = DEFAULT_COLUMNS[key];
+      const catalogFields = item.fields?.length
+        ? new Set(item.fields.map((f) => f.toLowerCase()))
+        : null;
+      const filteredDefaults = rawDefaults?.filter(
+        (c) => !catalogFields || catalogFields.has(c.field.toLowerCase()),
+      );
+      const defaults: LayoutColumn[] | undefined =
+        filteredDefaults && filteredDefaults.length > 0
+          ? filteredDefaults
+          : rawDefaults ??
+            (item.fields?.length
+              ? item.fields.slice(0, 3).map((field) => ({
+                  field,
+                  header: field,
+                  format: "text" as const,
+                  align: "left" as const,
+                }))
+              : undefined);
       let newColumns = prev.columns;
       let newSubTables = prev.subTables;
 
-      if (isPrimary && defaults) {
+      if (isPrimary && defaults && defaults.length > 0) {
         newColumns = defaults.map((c) => ({
           ...c,
           sourceAlias: alias,
         }));
-      } else if (defaults) {
+      } else if (defaults && defaults.length > 0) {
         // Add as sub-table
         const subTable: SubTable = {
           id: `sub-${Date.now()}`,
@@ -485,14 +585,105 @@ export function useWizardState(initialState?: Partial<WizardState>) {
 
   const removeDataset = useCallback((alias: string) => {
     setState((prev) => {
-      const newDatasets = withDerivedPrimary(
-        prev.selectedDatasets.filter((d) => d.alias !== alias),
+      const removedIndex = prev.selectedDatasets.findIndex((d) => d.alias === alias);
+      const wasPrimary = removedIndex === 0;
+      const aliasPrefix = `${alias.toLowerCase()}.`;
+
+      const matchesRemovedAlias = (field?: string | null, sourceAlias?: string | null) => {
+        if (sourceAlias && sourceAlias.toLowerCase() === alias.toLowerCase()) return true;
+        if (field && field.toLowerCase().startsWith(aliasPrefix)) return true;
+        return false;
+      };
+
+      const filteredDatasets = prev.selectedDatasets.filter((d) => d.alias !== alias);
+      const nextPrimary = filteredDatasets[0];
+      const repairedDatasets = filteredDatasets.map((ds, idx) => {
+        if (idx === 0 && wasPrimary) {
+          return {
+            ...ds,
+            joinToAlias: undefined,
+            joinSourceKey: undefined,
+            joinTargetKey: undefined,
+          };
+        }
+        if (ds.joinToAlias === alias && nextPrimary) {
+          const suggested = suggestJoinKey(ds.catalogItem, nextPrimary.catalogItem);
+          return {
+            ...ds,
+            joinToAlias: nextPrimary.alias,
+            joinSourceKey: suggested ?? ds.joinSourceKey,
+            joinTargetKey: suggested ?? ds.joinTargetKey,
+            joinType: ds.joinType ?? "left",
+          };
+        }
+        return ds;
+      });
+      const newDatasets = withDerivedPrimary(repairedDatasets);
+
+      let newColumns = prev.columns.filter(
+        (c) => !matchesRemovedAlias(c.field, c.sourceAlias),
       );
-      const newSubTables = prev.subTables.filter((st) => st.sourceAlias !== alias);
+      let newSubTables = prev.subTables
+        .filter((st) => st.sourceAlias !== alias)
+        .map((st) => ({
+          ...st,
+          columns: st.columns.filter((c) => !matchesRemovedAlias(c.field, c.sourceAlias)),
+        }));
+
+      // Se a fonte principal foi removida e a proxima virou principal, promove
+      // sua sub-tabela (ou colunas padrao) para a tabela principal.
+      if (newColumns.length === 0 && nextPrimary) {
+        const promotedSubTable = newSubTables.find(
+          (st) => st.sourceAlias === nextPrimary.alias,
+        );
+        if (promotedSubTable && promotedSubTable.columns.length > 0) {
+          newColumns = promotedSubTable.columns;
+          newSubTables = newSubTables.filter((st) => st.id !== promotedSubTable.id);
+        } else {
+          const nextKey = nextPrimary.catalogItem.key ?? "";
+          const nextFields = nextPrimary.catalogItem.fields;
+          const nextCatalogFields = nextFields?.length
+            ? new Set(nextFields.map((f) => f.toLowerCase()))
+            : null;
+          const rawNextDefaults = DEFAULT_COLUMNS[nextKey];
+          const filtered = rawNextDefaults?.filter(
+            (c) => !nextCatalogFields || nextCatalogFields.has(c.field.toLowerCase()),
+          );
+          const defaults: LayoutColumn[] | undefined =
+            filtered && filtered.length > 0
+              ? filtered
+              : rawNextDefaults ??
+                (nextFields?.length
+                  ? nextFields.slice(0, 3).map((field) => ({
+                      field,
+                      header: field,
+                      format: "text" as const,
+                      align: "left" as const,
+                    }))
+                  : undefined);
+          if (defaults && defaults.length > 0) {
+            newColumns = defaults.map((c) => ({
+              ...c,
+              sourceAlias: nextPrimary.alias,
+            }));
+          }
+        }
+      }
+
+      const newGroupBy = matchesRemovedAlias(prev.groupBy) ? "" : prev.groupBy;
+      const newSummaries = prev.summaries.filter((s) => !matchesRemovedAlias(s.field));
+      const newGroupSummaries = prev.groupSummaries.filter((s) => !matchesRemovedAlias(s.field));
+      const newGroupDetails = prev.groupDetails.filter((d) => !matchesRemovedAlias(d.field));
+
       return {
         ...prev,
         selectedDatasets: newDatasets,
+        columns: newColumns,
         subTables: newSubTables,
+        groupBy: newGroupBy,
+        summaries: newSummaries,
+        groupSummaries: newGroupSummaries,
+        groupDetails: newGroupDetails,
       };
     });
   }, []);

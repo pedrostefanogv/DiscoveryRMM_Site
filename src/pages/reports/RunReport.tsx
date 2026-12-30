@@ -1341,7 +1341,7 @@ export default function RunReport() {
           title={`Preview em Tela Cheia — ${template.data.name}`}
           maxWidth="max-w-[96vw]"
           heightClassName="h-[92vh]"
-          bodyClassName="flex-1 overflow-hidden p-4 flex flex-col"
+          bodyClassName="flex-1 overflow-hidden p-2 sm:p-3 flex flex-col"
           footer={
             <div className="flex flex-wrap items-center justify-between gap-2 w-full">
               <span className="text-xs text-muted">

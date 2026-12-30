@@ -241,9 +241,9 @@ export function ReportExecutionViewerModal({
       open={Boolean(execution)}
       onClose={onClose}
       title={title}
-      maxWidth="max-w-6xl"
-      heightClassName="h-[88vh]"
-      bodyClassName="flex-1 overflow-hidden p-4 flex flex-col"
+      maxWidth="max-w-[96vw]"
+      heightClassName="h-[92vh]"
+      bodyClassName="flex-1 overflow-hidden p-2 sm:p-3 flex flex-col"
       footer={footer}
     >
       {loading ? (
