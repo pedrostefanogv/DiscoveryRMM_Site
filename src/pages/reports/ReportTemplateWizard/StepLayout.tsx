@@ -132,31 +132,108 @@ export function StepLayout({ wizard, onBack, onNext }: Props) {
               {state.groupBy && (
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted">
-                    Título do grupo
+                    Campo exibido no título
                   </label>
+                  <select
+                    aria-label="Campo exibido no título do grupo"
+                    value={
+                      wizard.allFields.find((f) =>
+                        state.groupTitleTemplate.includes(`{{${f.reference}}}`),
+                      )?.reference ?? ""
+                    }
+                    onChange={(e) => {
+                      const selectedField = e.target.value;
+                      if (!selectedField) {
+                        wizard.setField("groupTitleTemplate", "{{value}} ({{count}})");
+                      } else {
+                        wizard.setField(
+                          "groupTitleTemplate",
+                          `{{${selectedField}}} ({{count}})`,
+                        );
+                      }
+                    }}
+                    className="w-full rounded-lg border border-border bg-surface-light px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="" className="bg-surface">
+                      Valor do agrupamento (&#123;&#123;value&#125;&#125;)
+                    </option>
+                    {wizard.allFields.map((f) => (
+                      <option
+                        key={f.reference}
+                        value={f.reference}
+                        className="bg-surface"
+                      >
+                        {f.reference} ({f.datasetName})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+            {state.groupBy && (
+              <div className="mt-3 space-y-2">
+                <div>
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-muted">
+                      Modelo do título do grupo (opcional)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          wizard.setField(
+                            "groupTitleTemplate",
+                            state.groupTitleTemplate
+                              ? `${state.groupTitleTemplate} {{value}}`
+                              : "{{value}}",
+                          )
+                        }
+                        className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                        title="Inserir valor da chave de agrupamento"
+                      >
+                        + &#123;&#123;value&#125;&#125;
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          wizard.setField(
+                            "groupTitleTemplate",
+                            state.groupTitleTemplate
+                              ? `${state.groupTitleTemplate} ({{count}})`
+                              : "{{value}} ({{count}})",
+                          )
+                        }
+                        className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                        title="Inserir quantidade de registros do grupo"
+                      >
+                        + &#123;&#123;count&#125;&#125;
+                      </button>
+                    </div>
+                  </div>
                   <input
                     type="text"
-                    placeholder={"{{" + state.groupBy + "}}"}
+                    placeholder="Ex: {{value}} ({{count}})"
                     value={state.groupTitleTemplate}
                     onChange={(e) =>
                       wizard.setField("groupTitleTemplate", e.target.value)
                     }
                     className="w-full rounded-lg border border-border bg-surface-light px-3 py-2 text-sm text-foreground placeholder-muted"
                   />
+                  <p className="mt-1 text-[11px] text-muted">
+                    Você pode agrupar por um ID único (ex.: <code className="font-mono">agentId</code>) e exibir outro campo no título (ex.: <code className="font-mono">&#123;&#123;hw.agentHostname&#125;&#125;</code>).
+                  </p>
                 </div>
-              )}
-            </div>
-            {state.groupBy && (
-              <label className="mt-2 flex items-center gap-2 text-sm text-muted">
-                <input
-                  type="checkbox"
-                  checked={state.hideGroupColumn}
-                  onChange={(e) =>
-                    wizard.setField("hideGroupColumn", e.target.checked)
-                  }
-                />
-                Ocultar coluna de agrupamento
-              </label>
+                <label className="flex items-center gap-2 text-sm text-muted">
+                  <input
+                    type="checkbox"
+                    checked={state.hideGroupColumn}
+                    onChange={(e) =>
+                      wizard.setField("hideGroupColumn", e.target.checked)
+                    }
+                  />
+                  Ocultar coluna de agrupamento
+                </label>
+              </div>
             )}
           </div>
 

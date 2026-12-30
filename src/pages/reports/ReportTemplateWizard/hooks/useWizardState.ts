@@ -671,6 +671,12 @@ export function useWizardState(initialState?: Partial<WizardState>) {
       }
 
       const newGroupBy = matchesRemovedAlias(prev.groupBy) ? "" : prev.groupBy;
+      const newGroupTitleTemplate =
+        !newGroupBy ||
+        (prev.groupTitleTemplate &&
+          prev.groupTitleTemplate.toLowerCase().includes(`{{${aliasPrefix}`))
+          ? ""
+          : prev.groupTitleTemplate;
       const newSummaries = prev.summaries.filter((s) => !matchesRemovedAlias(s.field));
       const newGroupSummaries = prev.groupSummaries.filter((s) => !matchesRemovedAlias(s.field));
       const newGroupDetails = prev.groupDetails.filter((d) => !matchesRemovedAlias(d.field));
@@ -681,6 +687,7 @@ export function useWizardState(initialState?: Partial<WizardState>) {
         columns: newColumns,
         subTables: newSubTables,
         groupBy: newGroupBy,
+        groupTitleTemplate: newGroupTitleTemplate,
         summaries: newSummaries,
         groupSummaries: newGroupSummaries,
         groupDetails: newGroupDetails,
