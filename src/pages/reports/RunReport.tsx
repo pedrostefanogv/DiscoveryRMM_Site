@@ -12,8 +12,9 @@ import {
   useAgentsBySite,
 } from "@/hooks";
 import { Icon, Button, Card, Loading, Badge, Input,
-PageHeader,
+PageHeader, Modal,
 } from "@/components/ui";
+import { ReportExecutionViewerModal } from "@/components/reports/ReportExecutionViewerModal";
 import {
   ReportFormat,
   ReportExecutionStatus,
@@ -28,7 +29,6 @@ import {
 } from "@/api/types";
 import { downloadReportFile } from "@/api/reports";
 import { normalizeReportFormat } from "./reportConstants";
-import { printHtmlAsPdf } from "@/utils/reportPrint";
 import DOMPurify from "dompurify";
 import toast from "react-hot-toast";
 
@@ -175,6 +175,8 @@ export default function RunReport() {
   const execution = useReportExecution(executionId || "", clientIdParam);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewRowCount, setPreviewRowCount] = useState<number | null>(null);
+  const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
+  const [isExecutionViewerOpen, setIsExecutionViewerOpen] = useState(false);
 
   const clients = useClients(false);
   const sites = useSites(dynamicFilters.clientId || "", false);
@@ -235,6 +237,8 @@ export default function RunReport() {
     setLastAutoDownloadedExecutionId(null);
     setPreviewHtml(null);
     setPreviewRowCount(null);
+    setIsPreviewFullscreen(false);
+    setIsExecutionViewerOpen(false);
   }, [templateId, clientIdParam, initialFormatParam]);
 
   // Inicializar orientação, orderBy, orderDirection e presets quando o template carrega
@@ -563,7 +567,16 @@ export default function RunReport() {
     );
   };
 
-  const handleRun = () => {
+  const sanitizedPreviewHtml = useMemo(() => {
+    if (!previewHtml) return null;
+    return DOMPurify.sanitize(previewHtml, {
+      WHOLE_DOCUMENT: /<html[\s>]/i.test(previewHtml),
+      ADD_TAGS: ["style"],
+      FORBID_TAGS: ["script", "iframe", "object", "embed", "form"],
+    });
+  }, [previewHtml]);
+
+  const handleRun = (formatOverride?: ReportFormat) => {
     if (!template.data) return;
 
     const filters = buildEffectiveFilters(effectiveFilterDefs);
@@ -587,10 +600,15 @@ export default function RunReport() {
     // backend assumir 0 (Xlsx) e ignorar o formato padrao do template.
     const templateDefaultFormat = template.data?.defaultFormat;
     const resolvedFormat =
+      formatOverride ??
       format ??
       (templateDefaultFormat !== undefined && templateDefaultFormat !== null
         ? (normalizeReportFormat(templateDefaultFormat) as ReportFormat)
         : ReportFormat.Xlsx);
+
+    if (formatOverride !== undefined) {
+      setFormat(formatOverride);
+    }
 
     const effectiveClient = (filters.clientId as string | undefined) || clientIdParam || undefined;
     const effectiveSite = (filters.siteId as string | undefined) || undefined;
@@ -608,7 +626,12 @@ export default function RunReport() {
       onSuccess: (response) => {
         setExecutionId(response.executionId);
         setLastAutoDownloadedExecutionId(null);
-        toast.success("Relatório enfileirado para processamento.");
+        setIsPreviewFullscreen(false);
+        toast.success(
+          resolvedFormat === ReportFormat.PdfV2
+            ? "PDF (Servidor) enfileirado para geração."
+            : "Relatório enfileirado para processamento.",
+        );
       },
       onError: (error: unknown) => {
         // O cliente HTTP lanca ApiError (Error com .message) — nao existe
@@ -936,7 +959,7 @@ export default function RunReport() {
         </Card>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 lg:grid-cols-2 items-start">
         <Card>
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-semibold text-foreground">
@@ -1123,7 +1146,7 @@ export default function RunReport() {
 
             <div className="flex flex-wrap gap-2 pt-2">
               <Button
-                onClick={handleRun}
+                onClick={() => handleRun()}
                 disabled={runMutation.isPending || isProcessing}
                 className="flex-1"
               >
@@ -1137,102 +1160,131 @@ export default function RunReport() {
                 disabled={previewMutation.isPending}
               >
                 <Icon name="visibility" className="h-4 w-4" />
-                {previewMutation.isPending ? "Gerando Preview..." : "Visualizar / PDF"}
+                {previewMutation.isPending ? "Gerando Preview..." : "Visualizar Preview"}
               </Button>
             </div>
           </div>
         </Card>
 
-        <Card>
-          <h2 className="mb-4 text-lg font-semibold text-foreground">Status da Execução</h2>
-          {runMutation.isPending ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-8 text-sm text-muted">
-              <Loading />
-              <span>Enfileirando relatório...</span>
-            </div>
-          ) : !executionId ? (
-            <p className="text-center text-muted py-6">
-              Nenhuma execução iniciada. Use <strong>Executar Relatório</strong> para gerar o arquivo ou <strong>Visualizar / PDF</strong> para abrir o preview imediato.
-            </p>
-          ) : execution.isLoading ? (
-            <Loading />
-          ) : execution.data ? (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-muted">Status:</span>
-                <Badge color={executionStatusConfig?.color ?? "slate"}>
-                  {executionStatusConfig?.label ?? "Desconhecido"}
-                </Badge>
-              </div>
-
-              {execution.data.rowCount != null && (
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted">Linhas:</span>
-                  <span className="text-foreground">
-                    {execution.data.rowCount.toLocaleString()}
-                  </span>
+        <div className="space-y-6">
+          {template.data.description && (
+            <Card>
+              <div className="flex items-start gap-3">
+                <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                  <Icon name="description" className="h-4 w-4" />
                 </div>
-              )}
-
-              {execution.data.resultSizeBytes != null && (
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted">Tamanho:</span>
-                  <span className="text-foreground">
-                    {(execution.data.resultSizeBytes / 1024 / 1024).toFixed(2)}{" "}
-                    MB
-                  </span>
-                </div>
-              )}
-
-              {execution.data.executionTimeMs != null && (
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted">Tempo:</span>
-                  <span className="text-foreground">
-                    {(execution.data.executionTimeMs / 1000).toFixed(2)}s
-                  </span>
-                </div>
-              )}
-
-              {execution.data.errorMessage && (
-                <div className="rounded-lg bg-red-500/10 border border-red-500/20 p-3">
-                  <p className="text-sm text-danger">
-                    {execution.data.errorMessage}
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-foreground mb-1">Descrição</h2>
+                  <p className="text-sm text-muted-foreground whitespace-pre-wrap">
+                    {template.data.description}
                   </p>
                 </div>
-              )}
+              </div>
+            </Card>
+          )}
 
-              {executionStatus === ReportExecutionStatus.Completed && (
-                <Button
-                  className="w-full"
-                  disabled={isDownloading}
-                  onClick={async () => {
-                    setIsDownloading(true);
-                    try {
-                      await downloadReportFile(
-                        executionId,
-                        undefined,
-                        dynamicFilters.clientId || clientIdParam || undefined,
-                      );
-                      toast.success("Download iniciado!");
-                    } catch (error) {
-                      toast.error(
-                        `Erro ao fazer download: ${error instanceof Error ? error.message : "Erro desconhecido"}`,
-                      );
-                    } finally {
-                      setIsDownloading(false);
-                    }
-                  }}
-                >
-                  <Icon name="download" className="h-4 w-4" />
-                  {isDownloading ? "Baixando..." : "Baixar Relatório"}
-                </Button>
-              )}
-            </div>
-          ) : null}
-        </Card>
+          <Card>
+            <h2 className="mb-4 text-lg font-semibold text-foreground">Status da Execução</h2>
+            {runMutation.isPending ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-8 text-sm text-muted">
+                <Loading />
+                <span>Enfileirando relatório...</span>
+              </div>
+            ) : !executionId ? (
+              <p className="text-center text-muted py-6">
+                Nenhuma execução iniciada. Use <strong>Executar Relatório</strong> para gerar o arquivo ou <strong>Visualizar Preview</strong> para abrir a prévia imediata.
+              </p>
+            ) : execution.isLoading ? (
+              <Loading />
+            ) : execution.data ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted">Status:</span>
+                  <Badge color={executionStatusConfig?.color ?? "slate"}>
+                    {executionStatusConfig?.label ?? "Desconhecido"}
+                  </Badge>
+                </div>
+
+                {execution.data.rowCount != null && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted">Linhas:</span>
+                    <span className="text-foreground">
+                      {execution.data.rowCount.toLocaleString()}
+                    </span>
+                  </div>
+                )}
+
+                {execution.data.resultSizeBytes != null && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted">Tamanho:</span>
+                    <span className="text-foreground">
+                      {(execution.data.resultSizeBytes / 1024 / 1024).toFixed(2)}{" "}
+                      MB
+                    </span>
+                  </div>
+                )}
+
+                {execution.data.executionTimeMs != null && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted">Tempo:</span>
+                    <span className="text-foreground">
+                      {(execution.data.executionTimeMs / 1000).toFixed(2)}s
+                    </span>
+                  </div>
+                )}
+
+                {execution.data.errorMessage && (
+                  <div className="rounded-lg bg-red-500/10 border border-red-500/20 p-3">
+                    <p className="text-sm text-danger">
+                      {execution.data.errorMessage}
+                    </p>
+                  </div>
+                )}
+
+                {executionStatus === ReportExecutionStatus.Completed && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="flex-1"
+                      onClick={() => setIsExecutionViewerOpen(true)}
+                    >
+                      <Icon name="visibility" className="h-4 w-4" />
+                      Visualizar
+                    </Button>
+                    <Button
+                      className="flex-1"
+                      disabled={isDownloading}
+                      onClick={async () => {
+                        setIsDownloading(true);
+                        try {
+                          await downloadReportFile(
+                            executionId,
+                            undefined,
+                            dynamicFilters.clientId || clientIdParam || undefined,
+                          );
+                          toast.success("Download iniciado!");
+                        } catch (error) {
+                          toast.error(
+                            `Erro ao fazer download: ${error instanceof Error ? error.message : "Erro desconhecido"}`,
+                          );
+                        } finally {
+                          setIsDownloading(false);
+                        }
+                      }}
+                    >
+                      <Icon name="download" className="h-4 w-4" />
+                      {isDownloading ? "Baixando..." : "Baixar Relatório"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </Card>
+        </div>
       </div>
 
-      {previewHtml && (
+      {sanitizedPreviewHtml && (
         <Card>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1241,20 +1293,33 @@ export default function RunReport() {
                 <p className="text-xs text-muted">{previewRowCount.toLocaleString()} registros exibidos no preview</p>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setIsPreviewFullscreen(true)}
+              >
+                <Icon name="open_in_full" className="h-4 w-4" />
+                Tela cheia
+              </Button>
               <Button
                 type="button"
                 size="sm"
-                onClick={() => printHtmlAsPdf(previewHtml, template.data?.name || "Relatorio")}
+                disabled={runMutation.isPending || isProcessing}
+                onClick={() => handleRun(ReportFormat.PdfV2)}
               >
-                <Icon name="print" className="h-4 w-4" />
-                Imprimir / Salvar PDF
+                <Icon name="description" className="h-4 w-4" />
+                {runMutation.isPending || isProcessing ? "Gerando PDF..." : "Gerar PDF (Servidor)"}
               </Button>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => setPreviewHtml(null)}
+                onClick={() => {
+                  setPreviewHtml(null);
+                  setIsPreviewFullscreen(false);
+                }}
               >
                 Fechar
               </Button>
@@ -1264,17 +1329,78 @@ export default function RunReport() {
             title="Preview HTML do relatório"
             className="h-[540px] w-full rounded-lg border border-border bg-white"
             sandbox=""
-            srcDoc={DOMPurify.sanitize(previewHtml, { WHOLE_DOCUMENT: /<html[\s>]/i.test(previewHtml), ADD_TAGS: ["style"], FORBID_TAGS: ["script", "iframe", "object", "embed", "form"] })}
+            srcDoc={sanitizedPreviewHtml}
           />
         </Card>
       )}
 
-      {template.data.description && (
-        <Card>
-          <h3 className="mb-2 text-sm font-medium text-muted-foreground">Descrição</h3>
-          <p className="text-sm text-muted">{template.data.description}</p>
-        </Card>
+      {sanitizedPreviewHtml && (
+        <Modal
+          open={isPreviewFullscreen}
+          onClose={() => setIsPreviewFullscreen(false)}
+          title={`Preview em Tela Cheia — ${template.data.name}`}
+          maxWidth="max-w-[96vw]"
+          heightClassName="h-[92vh]"
+          bodyClassName="flex-1 overflow-hidden p-4 flex flex-col"
+          footer={
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <span className="text-xs text-muted">
+                {previewRowCount != null ? `${previewRowCount.toLocaleString()} registros exibidos no preview` : ""}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={runMutation.isPending || isProcessing}
+                  onClick={() => handleRun(ReportFormat.PdfV2)}
+                >
+                  <Icon name="description" className="h-4 w-4" />
+                  {runMutation.isPending || isProcessing ? "Gerando PDF..." : "Gerar PDF (Servidor)"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setIsPreviewFullscreen(false)}
+                >
+                  Fechar
+                </Button>
+              </div>
+            </div>
+          }
+        >
+          <iframe
+            title="Preview HTML do relatório em tela cheia"
+            className="h-full w-full flex-1 rounded-lg border border-border bg-white"
+            sandbox=""
+            srcDoc={sanitizedPreviewHtml}
+          />
+        </Modal>
       )}
+
+      <ReportExecutionViewerModal
+        execution={isExecutionViewerOpen && execution.data ? execution.data : null}
+        templateName={template.data.name}
+        fallbackClientId={dynamicFilters.clientId || clientIdParam || undefined}
+        onClose={() => setIsExecutionViewerOpen(false)}
+        onDownload={async (exec) => {
+          setIsDownloading(true);
+          try {
+            await downloadReportFile(
+              exec.id,
+              undefined,
+              exec.clientId || dynamicFilters.clientId || clientIdParam || undefined,
+            );
+            toast.success("Download iniciado!");
+          } catch (error) {
+            toast.error(
+              `Erro ao fazer download: ${error instanceof Error ? error.message : "Erro desconhecido"}`,
+            );
+          } finally {
+            setIsDownloading(false);
+          }
+        }}
+      />
     </div>
   );
 }

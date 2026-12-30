@@ -15,6 +15,7 @@ import type { ReportExecution } from "@/api/types";
 import type { Column } from "@/components/ui";
 import { ReportExecutionStatus, ReportFormat } from "@/api/types";
 import { normalizeReportFormat as normalizeSharedReportFormat } from "./reportConstants";
+import { ReportExecutionViewerModal } from "@/components/reports/ReportExecutionViewerModal";
 
 const STATUS_CONFIG = {
   [ReportExecutionStatus.Pending]: {
@@ -91,6 +92,7 @@ export default function ReportExecutionList() {
   const [limit, setLimit] = useState(50);
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [templateFilter, setTemplateFilter] = useState<string>("all");
+  const [viewingExecution, setViewingExecution] = useState<ReportExecution | null>(null);
 
   const executions = useReportExecutions({
     clientId,
@@ -308,18 +310,32 @@ export default function ReportExecutionList() {
         }
 
         return normalizedStatus === ReportExecutionStatus.Completed ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Baixar relatório"
-            title="Baixar relatório"
-            onClick={(event) => {
-              event.stopPropagation();
-              downloadReport(e.id, { clientId: e.clientId ?? clientId });
-            }}
-          >
-            <Icon name="download" className="h-4 w-4" aria-hidden="true" />
-          </Button>
+          <div className="flex items-center justify-end gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Visualizar relatório"
+              title="Visualizar relatório sem baixar"
+              onClick={(event) => {
+                event.stopPropagation();
+                setViewingExecution(e);
+              }}
+            >
+              <Icon name="visibility" className="h-4 w-4" aria-hidden="true" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Baixar relatório"
+              title="Baixar relatório"
+              onClick={(event) => {
+                event.stopPropagation();
+                downloadReport(e.id, { clientId: e.clientId ?? clientId });
+              }}
+            >
+              <Icon name="download" className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
         ) : null;
       },
     },
@@ -433,6 +449,14 @@ export default function ReportExecutionList() {
           pageSize={limit}
         />
       </Card>
+
+      <ReportExecutionViewerModal
+        execution={viewingExecution}
+        templateName={viewingExecution ? templateNameById.get(viewingExecution.templateId) : undefined}
+        fallbackClientId={clientId}
+        onClose={() => setViewingExecution(null)}
+        onDownload={(exec) => downloadReport(exec.id, { clientId: exec.clientId ?? clientId })}
+      />
     </div>
   );
 }

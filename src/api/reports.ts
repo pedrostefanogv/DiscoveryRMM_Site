@@ -484,14 +484,20 @@ function parseContentDispositionFileName(
 
 // â   Download Helper                    ”
 
+export interface ReportFileBlobResult {
+  blob: Blob;
+  contentType: string;
+  fileName: string;
+}
+
 /**
- * Downloads a report file using direct redirect for better browser handling
+ * Fetches a completed report execution file as a Blob (for inline viewing or download).
  */
-export async function downloadReportFile(
+export async function fetchReportFileBlob(
   executionId: string,
   fileName?: string,
   clientId?: string,
-): Promise<void> {
+): Promise<ReportFileBlobResult> {
   const response = await apiFetchResponse(
     getReportDownloadPath(executionId, clientId),
     {
@@ -506,9 +512,31 @@ export async function downloadReportFile(
   }
 
   const blob = await response.blob();
-  const downloadName = parseContentDispositionFileName(
+  const contentType = response.headers.get("Content-Type") || blob.type || "application/octet-stream";
+  const resolvedName = parseContentDispositionFileName(
     response.headers.get("Content-Disposition"),
     fileName ?? `report-${executionId}`,
+  );
+
+  return {
+    blob,
+    contentType,
+    fileName: resolvedName,
+  };
+}
+
+/**
+ * Downloads a report file using direct redirect for better browser handling
+ */
+export async function downloadReportFile(
+  executionId: string,
+  fileName?: string,
+  clientId?: string,
+): Promise<void> {
+  const { blob, fileName: downloadName } = await fetchReportFileBlob(
+    executionId,
+    fileName,
+    clientId,
   );
 
   const blobUrl = URL.createObjectURL(blob);
