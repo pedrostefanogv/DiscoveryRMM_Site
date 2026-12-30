@@ -5,7 +5,9 @@ import toast from "react-hot-toast";
 import { listExplorers } from "@/api/reportExplorers";
 import {
   approveDisplayPairing,
+  OFFLINE_REVOKE_PRESETS,
   previewDisplayPairing,
+  type DisplayExpirationMode,
 } from "@/api/wallboards";
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
@@ -19,14 +21,17 @@ export default function DisplayPairApprovePage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const initialCode = formatDisplayPairingCode(searchParams.get("code") ?? "");
+  const initialClientId = searchParams.get("clientId") ?? "";
 
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState("");
   const [locationLabel, setLocationLabel] = useState("");
-  const [clientId, setClientId] = useState<string>("");
+  const [clientId, setClientId] = useState<string>(initialClientId);
   const [siteId, setSiteId] = useState<string>("");
   const [primaryExplorerId, setPrimaryExplorerId] = useState<string>("");
+  const [expirationMode, setExpirationMode] = useState<DisplayExpirationMode>("fixed_days");
   const [validDays, setValidDays] = useState<number>(30);
+  const [offlineMinutes, setOfflineMinutes] = useState<number>(1440);
   const [refreshSeconds, setRefreshSeconds] = useState<number>(60);
   const [theme, setTheme] = useState<"dark_noc" | "light">("dark_noc");
   const [maskSensitiveFields, setMaskSensitiveFields] = useState(true);
@@ -74,6 +79,8 @@ export default function DisplayPairApprovePage() {
         theme,
         maskSensitiveFields,
         validDays: Math.min(30, Math.max(1, validDays)),
+        expirationMode,
+        offlineRevokeMinutes: expirationMode === "offline_timeout" ? offlineMinutes : null,
       });
       toast.success("TV autorizada com sucesso!");
       navigate("/reports/displays");
@@ -214,24 +221,76 @@ export default function DisplayPairApprovePage() {
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-foreground">Validade da autorização (máx. 30 dias)</label>
-          <div className="flex flex-wrap gap-2">
-            {VALID_DAY_PRESETS.map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setValidDays(d)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  validDays === d
-                    ? "border-primary bg-primary text-white"
-                    : "border-border bg-surface-light text-foreground hover:border-primary/50"
-                }`}
-              >
-                {d} dias
-              </button>
-            ))}
+        <div className="space-y-2">
+          <label className="text-xs font-semibold text-foreground">Política de autorização</label>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              aria-pressed={expirationMode === "fixed_days"}
+              onClick={() => setExpirationMode("fixed_days")}
+              className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                expirationMode === "fixed_days"
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-surface-light text-muted hover:text-foreground"
+              }`}
+            >
+              Dias corridos após aprovação
+            </button>
+            <button
+              type="button"
+              aria-pressed={expirationMode === "offline_timeout"}
+              onClick={() => setExpirationMode("offline_timeout")}
+              className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                expirationMode === "offline_timeout"
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-surface-light text-muted hover:text-foreground"
+              }`}
+            >
+              Revogar se ficar offline
+            </button>
           </div>
+          {expirationMode === "fixed_days" ? (
+            <div className="flex flex-wrap gap-2">
+              {VALID_DAY_PRESETS.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={validDays === d}
+                  onClick={() => setValidDays(d)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    validDays === d
+                      ? "border-primary bg-primary text-white"
+                      : "border-border bg-surface-light text-foreground hover:border-primary/50"
+                  }`}
+                >
+                  {d} dias
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-1.5">
+                {OFFLINE_REVOKE_PRESETS.map((p) => (
+                  <button
+                    key={p.minutes}
+                    type="button"
+                    aria-pressed={offlineMinutes === p.minutes}
+                    onClick={() => setOfflineMinutes(p.minutes)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      offlineMinutes === p.minutes
+                        ? "border-primary bg-primary text-white"
+                        : "border-border bg-surface-light text-foreground hover:border-primary/50"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-muted">
+                Enquanto a TV estiver online ela permanece ativa (teto deslizante de 30 dias). Se ficar sem contato além do limite, é revogada automaticamente e volta ao QR Code.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

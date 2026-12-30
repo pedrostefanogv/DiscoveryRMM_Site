@@ -59,15 +59,35 @@ export interface DisplayPairingPreview {
   createdAt: string;
 }
 
+export type DisplayExpirationMode = "fixed_days" | "offline_timeout";
+
+export const OFFLINE_REVOKE_PRESETS = [
+  { minutes: 30, label: "30 min" },
+  { minutes: 60, label: "1 hora" },
+  { minutes: 360, label: "6 horas" },
+  { minutes: 1440, label: "24 horas" },
+  { minutes: 4320, label: "3 dias" },
+  { minutes: 10080, label: "7 dias" },
+] as const;
+
 export interface DisplayDeviceDto {
   id: string;
   name: string;
   locationLabel?: string | null;
   tokenPrefix: string;
   status: "active" | "revoked" | "expired";
+  effectiveStatus?: "active" | "revoked" | "expired";
+  expirationMode?: DisplayExpirationMode;
+  offlineRevokeMinutes?: number | null;
+  revokeReason?: string | null;
   authorizedByUserId: string;
+  authorizedByName?: string | null;
+  revokedByUserId?: string | null;
+  revokedByName?: string | null;
   clientId?: string | null;
+  clientName?: string | null;
   siteId?: string | null;
+  siteName?: string | null;
   primaryExplorerId?: string | null;
   primaryExplorerName?: string | null;
   playlist: DisplayPlaylistItem[];
@@ -77,11 +97,14 @@ export interface DisplayDeviceDto {
   configVersion: number;
   expiresAt: string;
   lastSeenAt?: string | null;
+  lastPairedAt?: string | null;
+  lastIpChangedAt?: string | null;
   lastIp?: string | null;
   userAgent?: string | null;
   createdAt: string;
   updatedAt: string;
   revokedAt?: string | null;
+  archivedAt?: string | null;
 }
 
 export interface ApproveDisplayPairingRequest {
@@ -96,6 +119,8 @@ export interface ApproveDisplayPairingRequest {
   theme?: "dark_noc" | "light";
   maskSensitiveFields?: boolean;
   validDays: number; // 1..30
+  expirationMode?: DisplayExpirationMode;
+  offlineRevokeMinutes?: number | null;
 }
 
 export interface UpdateDisplayDeviceRequest {
@@ -108,6 +133,21 @@ export interface UpdateDisplayDeviceRequest {
   refreshIntervalSeconds?: number;
   theme?: "dark_noc" | "light";
   maskSensitiveFields?: boolean;
+  expirationMode?: DisplayExpirationMode;
+  offlineRevokeMinutes?: number | null;
+}
+
+export interface RenewDisplayRequest {
+  validDays: number;
+  expirationMode?: DisplayExpirationMode;
+  offlineRevokeMinutes?: number | null;
+}
+
+export interface RepairDisplayRequest {
+  userCode: string;
+  expirationMode?: DisplayExpirationMode;
+  validDays?: number | null;
+  offlineRevokeMinutes?: number | null;
 }
 
 // ── Public TV endpoints (isolated X-Display-Token) ───────────────────────────
@@ -221,12 +261,31 @@ export async function updateDisplay(
   return api.put<DisplayDeviceDto>(`/api/v1/displays/${encodeURIComponent(id)}`, data);
 }
 
-export async function renewDisplay(id: string, validDays = 30): Promise<DisplayDeviceDto> {
-  return api.post<DisplayDeviceDto>(`/api/v1/displays/${encodeURIComponent(id)}/renew`, {
-    validDays: Math.min(DISPLAY_MAX_VALID_DAYS, Math.max(1, validDays)),
-  });
+export async function renewDisplay(
+  id: string,
+  payload: number | RenewDisplayRequest = 30,
+): Promise<DisplayDeviceDto> {
+  const body =
+    typeof payload === "number"
+      ? { validDays: Math.min(DISPLAY_MAX_VALID_DAYS, Math.max(1, payload)) }
+      : {
+          ...payload,
+          validDays: Math.min(DISPLAY_MAX_VALID_DAYS, Math.max(1, payload.validDays)),
+        };
+  return api.post<DisplayDeviceDto>(`/api/v1/displays/${encodeURIComponent(id)}/renew`, body);
+}
+
+export async function repairDisplay(
+  id: string,
+  data: RepairDisplayRequest,
+): Promise<DisplayDeviceDto> {
+  return api.post<DisplayDeviceDto>(`/api/v1/displays/${encodeURIComponent(id)}/repair`, data);
 }
 
 export async function revokeDisplay(id: string): Promise<void> {
   await api.post(`/api/v1/displays/${encodeURIComponent(id)}/revoke`, {});
+}
+
+export async function archiveDisplay(id: string): Promise<void> {
+  await api.del(`/api/v1/displays/${encodeURIComponent(id)}`);
 }

@@ -302,26 +302,27 @@ export default function DisplayTvPage() {
     >
       {/* Barra superior ultrafina (sem controles para trocar painel ou filtros) */}
       <header
-        className={`flex h-10 shrink-0 items-center justify-between border-b px-4 text-xs ${
+        className={`grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b px-4 text-xs ${
           isDark ? "border-white/10 bg-[#0b1220]" : "border-slate-200 bg-white"
         }`}
       >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-          <span className="truncate font-semibold">
-            {activeSlide?.title || config?.name || "Wallboard"}
-          </span>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
           {config?.locationLabel && (
-            <span className="hidden truncate text-slate-400 sm:inline">• {config.locationLabel}</span>
+            <span className="hidden truncate text-slate-400 sm:inline">{config.locationLabel}</span>
           )}
           {slides.length > 1 && (
-            <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-medium tabular-nums">
+            <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium tabular-nums ${isDark ? "bg-white/10 text-slate-200" : "bg-slate-200 text-slate-700"}`}>
               {(activeSlideIdx % slides.length) + 1}/{slides.length}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-3 tabular-nums">
+        <h1 className="truncate text-center text-sm font-bold tracking-wide sm:text-base">
+          {activeSlide?.title || config?.name || "Wallboard"}
+        </h1>
+
+        <div className="flex items-center justify-end gap-3 tabular-nums">
           {networkError && (
             <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-300">
               {networkError}
