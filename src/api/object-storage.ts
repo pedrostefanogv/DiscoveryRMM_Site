@@ -1,7 +1,7 @@
 import { api, type ApiRequestInit } from "./client";
 
 /** Modo efetivo do object storage no servidor. */
-export type ObjectStorageMode = "internal" | "external" | "not_configured";
+export type ObjectStorageMode = "external" | "not_configured";
 
 /**
  * Metricas PASSIVAS: contadores das operacoes que a aplicacao ja executou.

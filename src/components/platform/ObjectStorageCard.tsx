@@ -58,7 +58,6 @@ function relativeSeconds(fromIso: string | null | undefined, now: number): strin
 }
 
 function modeLabel(mode: string): string {
-  if (mode === 'internal') return 'Interno (RustFS)';
   if (mode === 'external') return 'Externo (S3-compatível)';
   return 'Não configurado';
 }

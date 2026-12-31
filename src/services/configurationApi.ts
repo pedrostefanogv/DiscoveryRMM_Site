@@ -412,7 +412,6 @@ export interface NatsTestResult {
 }
 
 export interface ObjectStorageDraftPayload {
-  internal?: boolean;
   endpoint?: string;
   bucketName?: string;
   region?: string;

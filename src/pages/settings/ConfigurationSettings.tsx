@@ -30,7 +30,7 @@ const groups: SettingsGroup[] = [
         to: "/settings/server",
         icon: "dns",
         tint: tintedIcon.sky,
-        keywords: ["server", "servidor", "nats", "s3", "minio", "rustfs", "storage", "anexos", "ia", "global", "locks"],
+        keywords: ["server", "servidor", "nats", "s3", "minio", "storage", "anexos", "ia", "global", "locks"],
         badge: "Base",
       },
       {

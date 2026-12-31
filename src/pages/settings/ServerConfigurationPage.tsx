@@ -119,7 +119,7 @@ const SERVER_SECTION_ENTRIES: { key: SectionKey; label: string; keywords: string
   { key: "mcp", label: "Tools MCP", keywords: "ia ferramentas mcp chat allowlist" },
   { key: "remoteAccess", label: "Acesso remoto", keywords: "autorizacao consentimento banner desktop timeout" },
   { key: "agent", label: "Agente", keywords: "heartbeat inventario offline aba inicial" },
-  { key: "storage", label: "Object storage", keywords: "s3 minio rustfs bucket endpoint cors credenciais" },
+  { key: "storage", label: "Object storage", keywords: "s3 minio bucket endpoint cors credenciais" },
   { key: "nats", label: "NATS", keywords: "realtime wss jwt broker host" },
   { key: "attachments", label: "Anexos", keywords: "upload mime tamanho mb gb ttl" },
   { key: "email", label: "E-mail (SMTP)", keywords: "smtp email envio autoconfig spf dkim dmarc teste" },
@@ -410,7 +410,6 @@ export default function ServerConfigurationPage() {
   // Campos de object storage realmente renderizados na seção. attachmentTicketTotalQuotaBytes
   // é coluna long legada (não renderizada) e quebra o PATCH se enviada, então fica fora.
   const storageSaveWhitelist = new Set([
-    "objectStorageInternal",
     "objectStorageEndpoint",
     "objectStorageBucketName",
     "objectStorageRegion",
@@ -478,7 +477,6 @@ export default function ServerConfigurationPage() {
     const ttl = Number(readStr("objectStorageUrlTtlHours"));
     const secret = readStr("objectStorageSecretKey");
     return {
-      internal: readBool("objectStorageInternal"),
       endpoint: readStr("objectStorageEndpoint"),
       bucketName: readStr("objectStorageBucketName"),
       region: readStr("objectStorageRegion"),
@@ -510,7 +508,7 @@ export default function ServerConfigurationPage() {
     }
   };
 
-  type StoragePresetId = "rustfs" | "r2" | "aws" | "minio" | "custom";
+  type StoragePresetId = "r2" | "aws" | "minio" | "custom";
   const applyStoragePreset = (preset: StoragePresetId) => {
     const setField = (key: string, val: string) => {
       setValue(`values.${key}` as never, val as never, { shouldDirty: true, shouldTouch: true });
@@ -519,31 +517,22 @@ export default function ServerConfigurationPage() {
     setTestResult(null);
     setCorsProbeResult(null);
 
-    if (preset === "rustfs") {
-      setField("objectStorageInternal", "true");
-      setField("objectStorageUsePathStyle", "true");
-      setField("objectStorageRegion", "us-east-1");
-      setStoragePresetHint("RustFS interno: informe no Endpoint a URL pública do portal (ex.: https://portal.suaempresa.com.br). As chaves vêm do discovery.env.");
-    } else if (preset === "r2") {
-      setField("objectStorageInternal", "false");
+    if (preset === "r2") {
       setField("objectStorageUsePathStyle", "true");
       setField("objectStorageRegion", "auto");
       setStoragePresetHint("Cloudflare R2: use o endpoint S3 da conta (<account>.r2.cloudflarestorage.com) e região 'auto'.");
     } else if (preset === "aws") {
-      setField("objectStorageInternal", "false");
       setField("objectStorageUsePathStyle", "false");
       if (!String(getValues("values.objectStorageRegion" as never) ?? "").trim()) {
         setField("objectStorageRegion", "us-east-1");
       }
       setStoragePresetHint("AWS S3: informe o endpoint regional (ex.: https://s3.us-east-1.amazonaws.com) e a região correspondente.");
     } else if (preset === "minio") {
-      setField("objectStorageInternal", "false");
       setField("objectStorageUsePathStyle", "true");
       setField("objectStorageRegion", "us-east-1");
       setStoragePresetHint("MinIO / S3 compatível: Path-style habilitado; informe a URL pública acessível por navegadores e agentes.");
     } else {
-      setField("objectStorageInternal", "false");
-      setStoragePresetHint("Provedor S3 customizado (Wasabi, Oracle, Backblaze, etc.): ajuste Endpoint, Região e Path-style conforme o provedor.");
+      setStoragePresetHint("Provedor S3 customizado (Wasabi, Oracle OCI, Backblaze, etc.): ajuste Endpoint, Região e Path-style conforme o provedor.");
     }
   };
 
@@ -899,10 +888,6 @@ export default function ServerConfigurationPage() {
     isConfigFlagOn(formValues.values?.[field.key]),
   ).length;
   const natsEnabled = isConfigFlagOn(formValues.values?.natsEnabled);
-  // Modo interno (RustFS do servidor): as credenciais/loopback vem do env do
-  // servidor; o Endpoint S3 do formulario passa a ser a URL publica das URLs
-  // pre-assinadas entregues ao agent e ao navegador.
-  const storageInternal = isConfigFlagOn(formValues.values?.objectStorageInternal);
   // Endpoint de loopback NUNCA serve para as URLs pré-assinadas: o cliente
   // (agent/navegador) tentaria o SEU próprio localhost. Avisa no lugar onde o
   // admin configura, em vez de deixar o anexo falhar depois.
@@ -1739,7 +1724,6 @@ export default function ServerConfigurationPage() {
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   {[
-                    { id: "rustfs" as const, label: "RustFS Interno" },
                     { id: "r2" as const, label: "Cloudflare R2" },
                     { id: "aws" as const, label: "AWS S3" },
                     { id: "minio" as const, label: "MinIO" },
@@ -1761,32 +1745,13 @@ export default function ServerConfigurationPage() {
                 )}
               </div>
 
-              {storageInternal && (
-                <div className="rounded-lg border border-border bg-surface-light p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-muted">Modo interno (RustFS)</p>
-                  <ul className="mt-1.5 list-inside list-disc space-y-1 text-[11px] text-muted">
-                    <li>
-                      O servidor acessa o RustFS por <strong>loopback</strong> usando as chaves do{" "}
-                      <code>discovery.env</code> (<code>ObjectStorage__AccessKey</code> / <code>__SecretKey</code>).
-                    </li>
-                    <li>
-                      Agentes e navegadores usam URLs pré-assinadas com o <strong>Endpoint S3</strong> acima
-                      (URL pública, ex.: <code>https://portal.suaempresa.com.br</code>), roteada pelo nginx em{" "}
-                      <code>/&lt;bucket&gt;/</code>.
-                    </li>
-                    <li>
-                      Para migrar para um provedor externo, desative “Usar RustFS interno” ou escolha um preset acima, preencha Conexão/Credenciais e salve.
-                    </li>
-                  </ul>
-                </div>
-              )}
               {storageEndpointIsLoopback && (
                 <div className="rounded-lg border border-danger/40 bg-danger/10 p-4">
                   <p className="text-xs font-semibold uppercase tracking-wider text-danger">Endpoint inválido (loopback)</p>
                   <p className="mt-1 text-[11px] text-muted">
                     Não use <strong>localhost/127.0.0.1</strong> aqui: agentes e navegadores não alcançam o loopback do
-                    servidor e o anexo falha. Informe a <strong>URL pública</strong> que os clientes acessam
-                    (ex.: https://portal.suaempresa.com.br) — o caminho do bucket (/&lt;bucket&gt;/) é publicado pelo nginx.
+                    servidor e o anexo falha. Informe o <strong>endpoint HTTPS público</strong> do seu provedor S3 externo
+                    (AWS S3, Cloudflare R2, OCI Object Storage ou MinIO externo).
                   </p>
                 </div>
               )}
@@ -1805,8 +1770,7 @@ export default function ServerConfigurationPage() {
                 </div>
 
                 <div className="grid gap-4 lg:grid-cols-2">
-                  {/* Credenciais de acesso (no modo interno vêm do env do servidor) */}
-                  {!storageInternal && (
+                  {/* Credenciais de acesso */}
                   <div className="rounded-lg border border-border bg-surface-light p-4">
                     <p className="text-xs font-semibold uppercase tracking-wider text-muted">Credenciais</p>
                     <p className="mt-1 text-[11px] text-muted">
@@ -1817,7 +1781,6 @@ export default function ServerConfigurationPage() {
                       {renderStorageTextField("objectStorageSecretKey")}
                     </div>
                   </div>
-                  )}
 
                   {/* Validade das URLs geradas pelo servidor */}
                   <div className="rounded-lg border border-border bg-surface-light p-4">
@@ -1830,8 +1793,7 @@ export default function ServerConfigurationPage() {
                 </div>
               </div>
 
-              {!storageInternal && (
-                <div className="rounded-lg border border-border bg-surface-light p-4">
+              <div className="rounded-lg border border-border bg-surface-light p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold uppercase tracking-wider text-muted">
                       CORS do bucket (uploads diretos)
@@ -1876,7 +1838,6 @@ export default function ServerConfigurationPage() {
                     </div>
                   )}
                 </div>
-              )}
 
               {storageToggleFields.length > 0 && (
                 <div className="grid gap-3 sm:grid-cols-2">

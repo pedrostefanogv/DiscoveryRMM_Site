@@ -790,20 +790,12 @@ export const serverEditableFields: EditableField[] = [
   },
   // ── Object Storage (S3-compatible / MinIO) ─────────────────
   {
-    key: "objectStorageInternal",
-    label: "Usar RustFS interno (servidor)",
-    kind: "boolean",
-    group: "storage",
-    description:
-      "Liga o armazenamento interno deste servidor (RustFS). Nesse modo as credenciais e o endpoint de loopback vem da configuração do servidor (ObjectStorage__* no env) e o campo Endpoint S3 abaixo passa a ser a URL PUBLICA usada nas URLs pré-assinadas entregues ao agent e ao navegador. Desligando, o servidor usa o provedor externo configurado nos campos abaixo (o env interno só prevalece se o banco não tiver NENHUMA configuração externa — preencha endpoint, bucket e credenciais antes de salvar).",
-  },
-  {
     key: "objectStorageEndpoint",
     label: "Endpoint S3",
     kind: "string",
     group: "storage",
     description:
-      "URL base do servidor S3-compatível, sem o bucket no caminho (ex.: https://s3.us-east-1.amazonaws.com; Cloudflare R2: https://<accountid>.r2.cloudflarestorage.com). Com o RustFS interno ligado, informe aqui a URL PUBLICA do servidor (ex.: https://portal.suaempresa.com.br) — o anexo entra por /<bucket>/. Deixe em branco para desabilitar o armazenamento.",
+      "URL base do servidor S3-compatível, sem o bucket no caminho (ex.: https://s3.us-east-1.amazonaws.com; Cloudflare R2: https://<accountid>.r2.cloudflarestorage.com; OCI: https://<namespace>.compat.objectstorage.<region>.oraclecloud.com). Deixe em branco para desabilitar o armazenamento.",
   },
   {
     key: "objectStorageBucketName",
@@ -818,7 +810,7 @@ export const serverEditableFields: EditableField[] = [
     kind: "string",
     group: "storage",
     description:
-      "Região do bucket (ex.: us-east-1, sa-east-1). Pode ficar EM BRANCO: Cloudflare R2 não tem região (o servidor usa \"auto\"), a região da AWS é deduzida do endpoint e MinIO/RustFS ignoram o valor.",
+      "Região do bucket (ex.: us-east-1, sa-east-1). Pode ficar EM BRANCO: Cloudflare R2 não tem região (o servidor usa \"auto\"), a região da AWS é deduzida do endpoint e MinIO ignora o valor.",
   },
   {
     key: "objectStorageAccessKey",
