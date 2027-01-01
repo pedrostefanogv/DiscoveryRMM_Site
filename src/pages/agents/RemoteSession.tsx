@@ -1831,6 +1831,10 @@ export default function RemoteSession() {
         force: useForce,
         monitorIndex: newMonitor,
         auto: qs.mode === 'auto',
+        viewportWidth: Math.round(window.innerWidth),
+        viewportHeight: Math.round(window.innerHeight),
+        viewportDpr: Math.min(window.devicePixelRatio || 1, 1.25),
+        scaleMode: qs.mode === 'hd' ? 'native' : 'fit',
         ...(qs.mode === 'hd'
           ? { imageQuality: HD_IMAGE_QUALITY, maxFps: HD_MAX_FPS }
           : qs.mode === 'manual'
@@ -1865,20 +1869,12 @@ export default function RemoteSession() {
           natsUrl = resolveNatsWsUrl(creds.natsWssUrl ?? realtimeConfig.natsUrl);
         } catch { /* sem credenciais */ }
       }
-      // Mantém o modo HD/Manual também após reiniciar a captura (troca de
-      // monitor): a nova sessão nasce em auto e seria rebaixada sem isto.
-      const applied = await applyQualityModeToSession(session.sessionId);
-      // E a banda derivada do modo de tela, pelo mesmo motivo (mesma
-      // paridade de aviso: sem ela o operador confiaria num teto que não vale).
-      const bandApplied = await applyBandwidthToSession(session.sessionId);
-      // Como no connect: um único toast quando ambos falham, e nunca derrubar a
-      // sessão nova por causa da banda (o teto é secundário).
-      if (!applied && !bandApplied) {
-        toast.error('Monitor alterado, mas o modo de qualidade e o limite de banda não puderam ser reaplicados.');
-      } else if (!applied) {
-        toast.error('Monitor alterado, mas o modo de qualidade não pôde ser reaplicado. Selecione o modo novamente.');
-      } else if (!bandApplied) {
-        toast.error('Monitor alterado, mas o limite de banda não pôde ser reaplicado. Ajuste nos Ajustes Finos (modo Manual).');
+      // Mantém o modo HD/Manual também após troca de monitor; a banda já vai no POST /start.
+      if (qualityStateRef.current.mode !== 'auto') {
+        const applied = await applyQualityModeToSession(session.sessionId);
+        if (!applied) {
+          toast.error('Monitor alterado, mas o modo de qualidade não pôde ser reaplicado. Selecione o modo novamente.');
+        }
       }
       setSessions((prev) => ({
         ...prev,
