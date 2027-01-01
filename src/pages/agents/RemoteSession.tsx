@@ -1231,6 +1231,10 @@ export default function RemoteSession() {
           ? {
               monitorIndex,
               auto: qs.mode === 'auto',
+              viewportWidth: Math.round(window.innerWidth),
+              viewportHeight: Math.round(window.innerHeight),
+              viewportDpr: Math.min(window.devicePixelRatio || 1, 1.25),
+              scaleMode: qs.mode === 'hd' ? 'native' : 'fit',
               ...(qs.mode === 'hd'
                 ? { imageQuality: HD_IMAGE_QUALITY, maxFps: HD_MAX_FPS }
                 : qs.mode === 'manual'
@@ -1304,24 +1308,12 @@ export default function RemoteSession() {
         }
       }
 
-      // Aplica o modo HD/Manual à sessão recém-criada. Sem isso o agent inicia
-      // em modo auto (autoStart=true) e a escada adaptativa rebaixaria o HD
-      // para a semente de hardware em ~2s. Falha aqui não derruba a conexão,
-      // mas avisa o operador para ele não confiar em uma UI "HD" que não vale.
-      if (tab === 'screen') {
+      // Aplica o modo HD/Manual à sessão recém-criada. O teto/modo de banda já
+      // vai no POST /start (evitando PUT /bandwidth redundante em toda abertura).
+      if (tab === 'screen' && qualityStateRef.current.mode !== 'auto') {
         const applied = await applyQualityModeToSession(session.sessionId);
-        // A banda deriva do modo de tela: aplica o teto derivado à sessão nova
-        // (Auto → automático · HD → sem teto · Manual → preset dos Ajustes finos).
-        const bandApplied = await applyBandwidthToSession(session.sessionId);
-        // Uma única mensagem quando os dois falham: são o mesmo sintoma para o
-        // operador e empilhar dois toasts só polui. A sessão está viva — o teto
-        // é secundário e NÃO derruba a conexão.
-        if (!applied && !bandApplied) {
-          toast.error('Sessão iniciada, mas o modo de qualidade e o limite de banda não puderam ser aplicados.');
-        } else if (!applied) {
+        if (!applied) {
           toast.error('Sessão conectada, mas o modo de qualidade não pôde ser aplicado. Selecione o modo novamente.');
-        } else if (!bandApplied) {
-          toast.error('Sessão iniciada, mas o limite de banda não pôde ser aplicado. Ajuste nos Ajustes finos (modo Manual).');
         }
       }
 

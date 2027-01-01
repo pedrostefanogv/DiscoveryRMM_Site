@@ -510,8 +510,8 @@ export default function RemoteAccessWebRtcSettings({ embedded = false }: { embed
 
           <Card>
             <CardHeader
-              title="Servidores TURN"
-              subtitle="Relay para redes com NAT restritivo. Exige infraestrutura própria (ex.: coturn)."
+              title="Servidores TURN (Opcional — Servidor Privado)"
+              subtitle="Sem TURN configurado, o sistema usa STUN público (P2P direto) com fallback automático para o relay nativo NATS WSS (:443). Configure apenas se desejar apontar um servidor TURN privado (ex.: coturn próprio)."
             />
             <div className="space-y-3 p-4">
               {policy.ice.turnUrls.map((url, index) => (

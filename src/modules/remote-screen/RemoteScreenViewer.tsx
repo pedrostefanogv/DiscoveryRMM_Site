@@ -7,7 +7,6 @@ import { RemoteWebRtcPeer } from '@/modules/remote-shared/webrtcPeer';
 import {
   WebCodecsScreenDecoder,
   parseHvidPayload,
-  probeWebCodecsSupport,
 } from './webcodecsDecoder';
 import {
   buildViewerRemoteControlEnvelope,
@@ -438,6 +437,8 @@ export default function RemoteScreenViewer({
   // Combinação aguardando confirmação do agent (evento special_key em .event).
   const specialKeyPendingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frameCountRef = useRef(0);
+  const hasRenderedFrameRef = useRef(false);
+  const lastViewportSentRef = useRef<{ w: number; h: number; mode: string } | null>(null);
   // Telemetria de rede para a adaptação automática do agent (netstats):
   // bytes/frames recebidos na janela de 2s + última latência medida por frame.
   const netBytesRef = useRef(0);
@@ -612,7 +613,14 @@ export default function RemoteScreenViewer({
   //   2. Tiles (tile-mode): header 12B + [4B numRects+flags] + N×[tileHeader 12B + JPEG].
   //      O primeiro tile é o "key" (cobre a tela toda); os demais são patches.
   const decodeFrame = useCallback(
-    async (data: ArrayBuffer): Promise<{ kind: 'full' | 'tiles'; header: FrameHeader; bitmaps: ImageBitmap[]; rects?: { x: number; y: number }[] } | null> => {
+    async (data: ArrayBuffer): Promise<{
+      kind: 'full' | 'tiles';
+      header: FrameHeader;
+      bitmaps: ImageBitmap[];
+      rects?: { x: number; y: number }[];
+      moves?: { srcX: number; srcY: number; dstX: number; dstY: number; w: number; h: number }[];
+      isKeyframe?: boolean;
+    } | null> => {
       const header = decodeFrameHeader(data);
       if (!header) return null;
 
@@ -623,25 +631,43 @@ export default function RemoteScreenViewer({
         new Blob([p.slice().buffer as ArrayBuffer], { type: type ?? (currentCodec === 'webp' ? 'image/webp' : 'image/jpeg') });
 
       // Detecta formato tile: primeiros 4 bytes do payload, numRects (uint16) seguido de flags (uint16).
-      // Guard: numRects > 0 e < 512, e os 4 bytes não são o start code de um JPEG/WebP válido.
       const detectTiles = () => {
         if (payload.length < 4) return false;
         const numRects = (payload[0] << 8) | payload[1];
-        // JPEG começa com 0xFFD8; WebP começa com 'RIFF'. Tiles não começam assim.
+        const flags = (payload[2] << 8) | payload[3];
         const isJpeg = payload[0] === 0xff && payload[1] === 0xd8;
         const isRiff = payload[0] === 0x52 && payload[1] === 0x49; // 'R','I'
         if (isJpeg || isRiff) return false;
+        if ((flags & 0x02) !== 0 && numRects === 0) return true;
         return numRects >= 1 && numRects < 512;
       };
 
       const createdBitmaps: ImageBitmap[] = [];
       try {
         if (detectTiles()) {
-          // ── Decodifica tiles em paralelo (Promise.all) ──
+          // ── Decodifica MoveRects (opcional) + tiles em paralelo (Promise.all) ──
           const view = new DataView(payload.buffer, payload.byteOffset);
           const numRects = (payload[0] << 8) | payload[1];
-          // flags no bytes 2-3 (reservado)
+          const flags = view.getUint16(2, false);
+          const hasMoves = (flags & 0x02) !== 0;
+          const isKeyframe = (flags & 0x04) !== 0;
           let offset = 4;
+          const moves: { srcX: number; srcY: number; dstX: number; dstY: number; w: number; h: number }[] = [];
+          if (hasMoves && offset + 2 <= payload.length) {
+            const numMoves = view.getUint16(offset, false);
+            offset += 2;
+            for (let m = 0; m < numMoves && offset + 12 <= payload.length; m++) {
+              moves.push({
+                srcX: view.getUint16(offset, false),
+                srcY: view.getUint16(offset + 2, false),
+                dstX: view.getUint16(offset + 4, false),
+                dstY: view.getUint16(offset + 6, false),
+                w: view.getUint16(offset + 8, false),
+                h: view.getUint16(offset + 10, false),
+              });
+              offset += 12;
+            }
+          }
           const tileJobs: { x: number; y: number; blob: Blob }[] = [];
           for (let i = 0; i < numRects && offset + 12 <= payload.length; i++) {
             const x = view.getUint16(offset, false);
@@ -652,7 +678,7 @@ export default function RemoteScreenViewer({
             tileJobs.push({ x, y, blob: blob(payload.subarray(offset, offset + size)) });
             offset += size;
           }
-          if (tileJobs.length === 0) return null;
+          if (tileJobs.length === 0 && moves.length === 0) return null;
           const decoded = await Promise.all(
             tileJobs.map(async (job) => {
               try {
@@ -672,8 +698,8 @@ export default function RemoteScreenViewer({
               rects.push({ x: item.x, y: item.y });
             }
           }
-          if (bitmaps.length === 0) return null;
-          return { kind: 'tiles', header, bitmaps, rects };
+          if (bitmaps.length === 0 && moves.length === 0) return null;
+          return { kind: 'tiles', header, bitmaps, rects, moves: moves.length > 0 ? moves : undefined, isKeyframe };
         }
 
         // ── Frame completo ──
@@ -700,17 +726,15 @@ export default function RemoteScreenViewer({
     bitmaps: ImageBitmap[],
     rects?: { x: number; y: number }[],
     frameHeader?: FrameHeader,
+    moves?: { srcX: number; srcY: number; dstX: number; dstY: number; w: number; h: number }[],
   ) => {
     const closeBitmaps = () => {
       for (const bmp of bitmaps) bmp?.close?.();
     };
-    // RTP H.264 ativo: quem manda no canvas é o <video> (paintVideoFrameToCanvas).
-    // Um frame WebP/HVID do data channel não pode sobrescrever o vídeo.
     if (videoPathRef.current === 'video') {
       closeBitmaps();
       return;
     }
-    // MODO APRESENTAÇÃO: imagem congelada — frames novos são descartados.
     if (presentationModeRef.current) {
       closeBitmaps();
       return;
@@ -727,13 +751,8 @@ export default function RemoteScreenViewer({
       return;
     }
 
-    // ATENÇÃO (fix do freeze): pintar um frame de canvas NÃO desliga mais o
-    // RTP. O caminho ativo é decidido por resolveVideoPath (histerese): um
-    // patch de dirty-rect vindo por NATS não pode derrubar um track saudável.
     let dimsChanged = false;
-    if (!rects || rects.length === 0 || bitmaps.length === 0) {
-      // Frame completo — redimensiona somente se as dimensões mudaram (evita
-      // destruir e realocar o backing store da GPU a cada frame).
+    if ((!rects || rects.length === 0) && (!moves || moves.length === 0)) {
       const bmp = bitmaps[0];
       if (bmp) {
         if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
@@ -742,19 +761,38 @@ export default function RemoteScreenViewer({
           dimsChanged = true;
         }
         ctx.drawImage(bmp, 0, 0);
+        hasRenderedFrameRef.current = true;
       }
       closeBitmaps();
     } else {
-      // Modo tiles — garante o canvas com as dimensões reais da tela (header).
       if (frameHeader && (canvas.width !== frameHeader.width || canvas.height !== frameHeader.height)) {
         canvas.width = frameHeader.width;
         canvas.height = frameHeader.height;
         dimsChanged = true;
       }
-      // Desenha os patches
+      // 1. Aplica MoveRects (COPY_RECT nativo GPU-to-GPU) antes dos tiles da borda
+      if (moves && moves.length > 0 && hasRenderedFrameRef.current && !dimsChanged) {
+        if (moves.length === 1) {
+          const m = moves[0];
+          ctx.drawImage(canvas, m.srcX, m.srcY, m.w, m.h, m.dstX, m.dstY, m.w, m.h);
+        } else {
+          // Multi-move: snapshot em canvas auxiliar evita leitura sobre escrita
+          const snap = document.createElement('canvas');
+          snap.width = canvas.width;
+          snap.height = canvas.height;
+          const sctx = snap.getContext('2d');
+          if (sctx) {
+            sctx.drawImage(canvas, 0, 0);
+            for (const m of moves) {
+              ctx.drawImage(snap, m.srcX, m.srcY, m.w, m.h, m.dstX, m.dstY, m.w, m.h);
+            }
+          }
+        }
+      }
+      // 2. Desenha os patches WebP/JPEG
       for (let i = 0; i < bitmaps.length; i++) {
         const bmp = bitmaps[i];
-        const r = rects[i];
+        const r = rects?.[i];
         if (r) {
           ctx.drawImage(bmp, r.x, r.y);
         } else {
@@ -762,13 +800,13 @@ export default function RemoteScreenViewer({
         }
         bmp.close();
       }
+      if (bitmaps.length > 0 || (moves && moves.length > 0)) {
+        hasRenderedFrameRef.current = true;
+      }
     }
 
-    // Só CONTA o frame: o FPS/RTT do caminho ativo é publicado pelo tick de
-    // 1 Hz (HUD honesto, mesmo com um único quadro — ver hudTick).
     frameCountRef.current++;
 
-    // Aplica o scale 'fit' apenas quando as dimensões do canvas mudaram.
     if (dimsChanged && scaleRef.current === 'fit') applyFitScale();
   }, [applyFitScale]);
 
@@ -781,6 +819,8 @@ export default function RemoteScreenViewer({
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let keyframeTimer: ReturnType<typeof setTimeout> | null = null;
     reconnectAttemptsRef.current = 0;
+    hasRenderedFrameRef.current = false;
+    lastViewportSentRef.current = null;
     setConnectionState('connecting');
     let protocolBuffer: Uint8Array<ArrayBufferLike> = new Uint8Array();
     let protoOffset = 0;
@@ -974,6 +1014,8 @@ export default function RemoteScreenViewer({
       kind: 'full' | 'tiles';
       bitmaps: ImageBitmap[];
       rects?: { x: number; y: number }[];
+      moves?: { srcX: number; srcY: number; dstX: number; dstY: number; w: number; h: number }[];
+      isKeyframe?: boolean;
       header?: FrameHeader;
     };
     const pendingPaints: PendingPaint[] = [];
@@ -1002,8 +1044,9 @@ export default function RemoteScreenViewer({
           p.bitmaps,
           p.kind === 'tiles' ? p.rects : undefined,
           p.header,
+          p.moves,
         );
-        if (p.kind === 'full') {
+        if (p.kind === 'full' || p.isKeyframe) {
           hasBaseFrame = true;
         } else {
           if (canvas && (canvas.width !== prevW || canvas.height !== prevH)) {
@@ -1032,9 +1075,15 @@ export default function RemoteScreenViewer({
       if (buf.byteLength < 16) return false;
       const p = new Uint8Array(buf, 12);
       const numRects = (p[0] << 8) | p[1];
+      const flags = (p[2] << 8) | p[3];
       const isJpeg = p[0] === 0xff && p[1] === 0xd8;
       const isRiff = p[0] === 0x52 && p[1] === 0x49;
-      return !isJpeg && !isRiff && numRects >= 1 && numRects < 512;
+      if (isJpeg || isRiff) return false;
+      // Keyframe fatiado (FlagTileIsKeyframe = 0x04) substitui tiles antigos na fila
+      if ((flags & 0x04) !== 0) return false;
+      // Frame somente com MoveRects (FlagTileHasMoves = 0x02, numRects = 0) é delta
+      if ((flags & 0x02) !== 0 && numRects === 0) return true;
+      return numRects >= 1 && numRects < 512;
     };
 
     let webCodecsDecoder: WebCodecsScreenDecoder | null = null;
@@ -1195,6 +1244,8 @@ export default function RemoteScreenViewer({
           kind: result.kind,
           bitmaps: result.bitmaps,
           rects: result.rects,
+          moves: result.moves,
+          isKeyframe: result.isKeyframe,
           header: header ?? undefined,
         });
 
@@ -1652,7 +1703,7 @@ export default function RemoteScreenViewer({
               const peer = new RemoteWebRtcPeer({
                 config: webrtcRef.current,
                 channels: ['media', 'control'],
-                receiveVideo: webrtcRef.current.videoCodecMode !== 'tiles',
+                receiveVideo: false,
                 preferredVideoCodecs:
                   webrtcRef.current.videoCodecMode === 'h264'
                     ? ['video/H264']
@@ -1816,18 +1867,36 @@ export default function RemoteScreenViewer({
               controlSeqRef.current += 1;
               sendControlEnvelope(buildInputLockQuery(sessionId, controlSeqRef.current));
             }
-            // Informa ao agente os decoders WebCodecs suportados (H.264/AV1) para
-            // habilitar vídeo HW também pelo caminho NATS.
-            void probeWebCodecsSupport().then((videoDecoders) => {
-              if (cancelled || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+            // Modo 100% Canvas + Tiles WebP: anuncia moveRects nativo (COPY_RECT)
+            // e não solicita vídeo H.264/AV1 via WebCodecs.
+            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
               const capPayload = JSON.stringify({
                 action: 'viewer_capabilities',
-                videoDecoders,
+                videoDecoders: [],
+                moveRects: true,
               });
               wsRef.current.send(
                 `PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(capPayload).length}\r\n${capPayload}\r\n`,
               );
-            });
+              const cEl = containerRef.current;
+              if (cEl && cEl.clientWidth > 0 && cEl.clientHeight > 0) {
+                const vpPayload = JSON.stringify({
+                  action: 'viewport',
+                  width: Math.round(cEl.clientWidth),
+                  height: Math.round(cEl.clientHeight),
+                  dpr: Math.min(window.devicePixelRatio || 1, 1.25),
+                  scaleMode: scaleRef.current === 'fit' ? 'fit' : 'native',
+                });
+                wsRef.current.send(
+                  `PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(vpPayload).length}\r\n${vpPayload}\r\n`,
+                );
+                lastViewportSentRef.current = {
+                  w: Math.round(cEl.clientWidth),
+                  h: Math.round(cEl.clientHeight),
+                  mode: scaleRef.current === 'fit' ? 'fit' : 'native',
+                };
+              }
+            }
             // Pede keyframe SEMPRE que a conexão autentica — inclusive na
             // PRIMEIRA conexão. O agente publica a tela em modo dirty-rect
             // (tileMode é true por padrão, ver manager.go), e o canvas local
@@ -2051,10 +2120,23 @@ export default function RemoteScreenViewer({
       } else {
         lastStatsPacketsReceivedRef.current = null;
         lastStatsFramesDecodedRef.current = null;
-        // Em modo NATS (sem track RTP), mede RTT real via ping/pong a cada 2s
-        // no canal de controle em vez de subtrair relógios de parede.
+        // Em modo 100% Canvas (sem track RTP), mede RTT real via ping/pong a cada 2s
+        // e executa o Canvas TTFF Watchdog (2s -> keyframe, 5s -> fallback NATS/keyframe).
         if (hudTickCount % 2 === 1) {
           sendRttPing();
+        }
+        if (!hasRenderedFrameRef.current && wsRef.current?.readyState === WebSocket.OPEN) {
+          if (hudTickCount === 2) {
+            requestKeyframeNow();
+          } else if (hudTickCount === 5) {
+            // Se WebRTC conectado mas nenhum frame chegou ao canvas em 5s, fecha o peer
+            // para cair automaticamente para o relay nativo NATS WSS e pede keyframe.
+            if (webRtcPeerRef.current) {
+              webRtcPeerRef.current.close('failed');
+              webRtcPeerRef.current = null;
+            }
+            requestKeyframeNow();
+          }
         }
       }
 
@@ -2261,6 +2343,8 @@ export default function RemoteScreenViewer({
     canvas.focus();
 
     const getFrameCoords = (clientX: number, clientY: number): { x: number; y: number } | null => {
+      // Bloqueia cliques antes do 1º frame (evita enviar coordenadas 300x150).
+      if (!hasRenderedFrameRef.current) return null;
       const videoEl = videoRef.current;
       const useVideo = directVideoActiveRef.current && videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0;
       const targetEl = useVideo ? videoEl : canvas;
@@ -2651,10 +2735,28 @@ export default function RemoteScreenViewer({
           if (resizeKeyframeTimer) clearTimeout(resizeKeyframeTimer);
           resizeKeyframeTimer = setTimeout(() => {
             resizeKeyframeTimer = null;
-            if (videoPathRef.current !== 'video') {
-              requestKeyframe();
+            const ws = wsRef.current;
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              const nw = Math.round(container.clientWidth);
+              const nh = Math.round(container.clientHeight);
+              const mode = scaleRef.current === 'fit' ? 'fit' : 'native';
+              const prev = lastViewportSentRef.current;
+              const changed = !prev || prev.mode !== mode ||
+                Math.abs(nw - prev.w) / Math.max(prev.w, 1) >= 0.1 ||
+                Math.abs(nh - prev.h) / Math.max(prev.h, 1) >= 0.1;
+              if (changed && nw > 0 && nh > 0) {
+                const vpPayload = JSON.stringify({
+                  action: 'viewport',
+                  width: nw,
+                  height: nh,
+                  dpr: Math.min(window.devicePixelRatio || 1, 1.25),
+                  scaleMode: mode,
+                });
+                ws.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(vpPayload).length}\r\n${vpPayload}\r\n`);
+                lastViewportSentRef.current = { w: nw, h: nh, mode };
+              }
             }
-          }, 150);
+          }, 500);
         }
         firstResize = false;
       });
@@ -2669,6 +2771,27 @@ export default function RemoteScreenViewer({
       if (resizeKeyframeTimer) clearTimeout(resizeKeyframeTimer);
     };
   }, [natsSubject]);
+
+  useEffect(() => {
+    const ws = wsRef.current;
+    const container = containerRef.current;
+    if (!natsSubject || !ws || ws.readyState !== WebSocket.OPEN || !container) return;
+    const nw = Math.round(container.clientWidth);
+    const nh = Math.round(container.clientHeight);
+    if (nw <= 0 || nh <= 0) return;
+    const mode = scale === 'fit' ? 'fit' : 'native';
+    const prev = lastViewportSentRef.current;
+    if (prev && prev.mode === mode) return;
+    const vpPayload = JSON.stringify({
+      action: 'viewport',
+      width: nw,
+      height: nh,
+      dpr: Math.min(window.devicePixelRatio || 1, 1.25),
+      scaleMode: mode,
+    });
+    ws.send(`PUB ${natsSubject}.control ${SHARED_TEXT_ENCODER.encode(vpPayload).length}\r\n${vpPayload}\r\n`);
+    lastViewportSentRef.current = { w: nw, h: nh, mode };
+  }, [scale, natsSubject]);
 
   useEffect(() => {
     if (!active || !natsSubject) return;
@@ -3146,25 +3269,12 @@ export default function RemoteScreenViewer({
       }`}
     >
       <div className={`relative inline-flex ${scale === 'fit' ? 'shrink-0' : 'm-auto'}`}>
-        <video
-          ref={videoRef}
-          autoPlay
-          muted
-          playsInline
-          aria-hidden={!directVideoActive}
-          tabIndex={directVideoActive ? 0 : -1}
-          // Exibição direta no caminho RTP ativo (sem re-blit 2D na main thread);
-          // em fallback/anotação/cursor remoto, fica atrás do canvas como decoder.
-          className={
-            directVideoActive
-              ? `block object-contain cursor-default ${scale === 'fit' ? 'max-w-full max-h-full' : ''}`
-              : `pointer-events-none absolute left-0 top-0 h-full w-full object-contain ${rtpTrackPresent ? 'block' : 'hidden'} ${scale === 'fit' ? 'max-w-full max-h-full' : ''}`
-          }
-        />
+        {/* Modo 100% Canvas: camada única sem sobreposição de <video>. */}
+        <video ref={videoRef} className="hidden" muted playsInline aria-hidden="true" tabIndex={-1} />
         <canvas
           ref={canvasRef}
-          className={`${directVideoActive ? 'hidden' : 'block'} ${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
-          tabIndex={directVideoActive ? -1 : 0}
+          className={`block ${cursorMode === 'remote' ? 'cursor-none' : 'cursor-default'} ${scale === 'fit' ? 'max-w-full max-h-full' : 'object-contain'}`}
+          tabIndex={0}
         />
         <AnnotationCanvas
           active={annotating}

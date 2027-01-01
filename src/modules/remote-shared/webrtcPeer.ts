@@ -487,6 +487,7 @@ export class RemoteWebRtcPeer {
           codecs.set(stat.id, stat.mimeType);
         } else if (
           stat.type === "candidate-pair"
+          && (!stat.state || stat.state === "succeeded")
           && (stat.selected === true || stat.nominated === true)
           && typeof stat.currentRoundTripTime === "number"
         ) {
@@ -517,9 +518,38 @@ export class RemoteWebRtcPeer {
     }
   }
 
-  close(): void {
+  async getTransportRttMs(): Promise<number | null> {
+    const pc = this.pc;
+    if (!pc || this.closed) return null;
+    try {
+      const report = await pc.getStats();
+      let roundTripMs: number | null = null;
+      report.forEach((stat: Record<string, unknown>) => {
+        if (
+          stat.type === "candidate-pair"
+          && (!stat.state || stat.state === "succeeded")
+          && (stat.selected === true || stat.nominated === true)
+          && typeof stat.currentRoundTripTime === "number"
+        ) {
+          roundTripMs = Math.round(stat.currentRoundTripTime * 1000);
+        }
+      });
+      return roundTripMs;
+    } catch {
+      return null;
+    }
+  }
+
+  close(notifyState?: RTCPeerConnectionState): void {
     if (this.closed) return;
     this.closed = true;
+    if (notifyState) {
+      try {
+        this.options.onStateChange?.(notifyState);
+      } catch {
+        // best-effort
+      }
+    }
 
     for (const label of Array.from(this.openWaiters.keys())) {
       this.resolveOpenWaiters(label, false);

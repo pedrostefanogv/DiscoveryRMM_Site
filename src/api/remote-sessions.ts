@@ -65,6 +65,11 @@ export interface StartRemoteSessionRequest {
     bandwidthMode?: BandwidthMode;
     /** Teto máximo de banda inicial em kbps (0 = sem limite). */
     bandwidthMaxKbps?: number;
+    /** Dimensões iniciais do viewport do operador para downscale em Auto. */
+    viewportWidth?: number;
+    viewportHeight?: number;
+    viewportDpr?: number;
+    scaleMode?: 'fit' | 'native';
 }
 
 export interface RemoteSessionResponse {
