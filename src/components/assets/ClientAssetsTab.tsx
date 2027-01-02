@@ -12,6 +12,7 @@ import {
   Input,
   Loading,
   Modal,
+  SearchableSelect,
   Select,
   StatCard,
   type Column,
@@ -27,6 +28,7 @@ import {
 } from "@/hooks/useAssets";
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
+import { useAgentsByClient } from "@/hooks/useAgents";
 import { ensureArray } from "@/utils/ensureArray";
 import { formatDate } from "@/utils/format";
 import type { Asset, AssetCategory, AssetStatus, UpsertAssetRequest } from "@/api/assets";
@@ -114,6 +116,7 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
   const summaryQuery = useAssetSummary(clientId, siteId);
   const clientsQuery = useClients();
   const sitesQuery = useSites(clientId || form.clientId || undefined);
+  const agentsQuery = useAgentsByClient(clientId || form.clientId || "");
 
   const createAsset = useCreateAsset();
   const updateAsset = useUpdateAsset();
@@ -126,6 +129,11 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
     [clientsQuery.data],
   );
   const sites = useMemo(() => ensureArray<{ id: string; name: string }>(sitesQuery.data), [sitesQuery.data]);
+  const clientAgents = useMemo(
+    () =>
+      ensureArray<{ id: string; hostname: string; displayName?: string | null }>(agentsQuery.data),
+    [agentsQuery.data],
+  );
 
   const printableAssets = useMemo(
     () => (selectedIds.length > 0 ? assets.filter((a) => selectedIds.includes(a.id)) : assets),
@@ -535,6 +543,22 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
             value={form.warrantyExpiresAt ?? ""}
             onChange={(e) => setForm((p) => ({ ...p, warrantyExpiresAt: e.target.value }))}
           />
+          {(clientId || form.clientId) && (
+            <div className="col-span-full">
+              <SearchableSelect
+                label="Vincular a Agente RMM (opcional 1:1)"
+                placeholder="Sem agente vinculado"
+                searchPlaceholder="Buscar por hostname..."
+                value={form.agentId ?? ""}
+                onChange={(val) => setForm((p) => ({ ...p, agentId: val || null }))}
+                options={clientAgents.map((a) => ({
+                  value: a.id,
+                  label: a.displayName || a.hostname,
+                  sublabel: a.hostname,
+                }))}
+              />
+            </div>
+          )}
           <label className="col-span-full flex items-center gap-2 text-sm text-foreground">
             <input
               type="checkbox"

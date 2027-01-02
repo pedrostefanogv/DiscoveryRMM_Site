@@ -12,10 +12,16 @@ export { MobileFilterDrawer, type MobileFilterDrawerProps } from "./MobileFilter
 export { ImageLightbox } from "./ImageLightbox";
 export { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 export { Input, Select, TextArea } from "./Input";
+export {
+  SearchableSelect,
+  type SearchableSelectOption,
+  type SearchableSelectProps,
+} from "./SearchableSelect";
 export { Loading, ErrorDisplay } from "./Loading";
 export { StatCard } from "./StatCard";
 export { Skeleton, SkeletonCard, SkeletonTable, SkeletonStatCard, SkeletonDashboard, SkeletonList } from "./Skeleton";
 export { Tooltip } from "./Tooltip";
+export { HelpHint, FieldLabelWithHelp, type HelpHintProps } from "./HelpHint";
 export { EmptyState } from "./EmptyState";
 export { PageHeader } from "./PageHeader";
 export { ConfirmDialog } from "./ConfirmDialog";

@@ -36,14 +36,18 @@ const KEYS = {
     [...KEYS.all, "pins", scopeType ?? "Global", clientId ?? null, siteId ?? null] as const,
 };
 
-export function usePatchRings(params?: {
-  scopeType?: PatchRingScopeType;
-  clientId?: string;
-  siteId?: string;
-}) {
+export function usePatchRings(
+  params?: {
+    scopeType?: PatchRingScopeType;
+    clientId?: string;
+    siteId?: string;
+  },
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: KEYS.list(params?.scopeType, params?.clientId, params?.siteId),
     queryFn: () => patchRingsApi.list(params),
+    enabled: options?.enabled ?? true,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
   });

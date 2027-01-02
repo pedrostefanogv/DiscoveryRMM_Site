@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { Link } from "react-router-dom";
-import { Badge, Button, Card, CardHeader, ErrorDisplay, Icon, Input, Loading, PageHeader, Select } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, ErrorDisplay, HelpHint, Icon, Input, Loading, PageHeader, Select } from "@/components/ui";
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import { usePatchPolicy, useUpdatePatchPolicy } from "@/hooks/usePatches";
@@ -640,7 +640,17 @@ export default function PatchesPolicy() {
           </Card>
 
           <Card>
-            <CardHeader title="Instalação automática e janela" subtitle="O job instala aprovados dentro da janela; nunca reinicia sozinho." />
+            <CardHeader
+              title="Instalação automática e janela"
+              subtitle="O job instala aprovados dentro da janela; nunca reinicia sozinho."
+              action={
+                <HelpHint title="Janela de manutenção & Reboot" align="right">
+                  <p>As instalações automáticas ocorrem apenas nos dias e horários configurados abaixo.</p>
+                  <p>Fora da janela, o agente adia o comando até o próximo ciclo permitido.</p>
+                  <p>O reinício só ocorre se a política for <strong>Na janela</strong> e o checkbox estiver autorizado.</p>
+                </HelpHint>
+              }
+            />
             <p className="mb-3 rounded-lg border border-border bg-surface-light px-3 py-2 text-xs text-muted">
               A janela <strong>global</strong> do agente (UTC, dias, duração e aviso de reboot) é configurada em{" "}
               <Link to="/settings/server" className="font-medium text-primary hover:underline">
@@ -745,13 +755,22 @@ export default function PatchesPolicy() {
                 disabled={!canEdit}
                 onChange={(event) => setMaxInstallsPerRun(Math.max(1, Number(event.target.value) || 50))}
               />
-              <Select
-                label="Reinício após instalação"
-                value={rebootPolicy}
-                disabled={!canEdit}
-                onChange={(event) => handleRebootPolicyChange(event.target.value as PatchRebootPolicy)}
-                options={REBOOT_OPTIONS}
-              />
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-medium text-muted-foreground">Reinício após instalação</span>
+                  <HelpHint title="Política de Reboot">
+                    <p><strong>Nunca:</strong> instala sem reiniciar o host.</p>
+                    <p><strong>Notificar:</strong> avisa o operador para agendar o reboot.</p>
+                    <p><strong>Na janela:</strong> reinicia somente dentro da janela e se autorizado.</p>
+                  </HelpHint>
+                </div>
+                <Select
+                  value={rebootPolicy}
+                  disabled={!canEdit}
+                  onChange={(event) => handleRebootPolicyChange(event.target.value as PatchRebootPolicy)}
+                  options={REBOOT_OPTIONS}
+                />
+              </div>
             </div>
             <label className="mt-3 flex items-center gap-2 text-sm text-foreground">
               <input
@@ -765,26 +784,42 @@ export default function PatchesPolicy() {
               </span>
             </label>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <Input
-                label="Retenção por idade (dias)"
-                type="number"
-                min={0}
-                max={365}
-                value={deferralDays}
-                disabled={!canEdit}
-                onChange={(event) => setDeferralDays(Math.max(0, Math.min(365, Number(event.target.value) || 0)))}
-                hint="0 = sem retenção. Update sem data de publicação fica retido (fail-closed)."
-              />
-              <Input
-                label="Deadline de instalação (dias)"
-                type="number"
-                min={0}
-                max={365}
-                value={deadlineDays}
-                disabled={!canEdit}
-                onChange={(event) => setDeadlineDays(Math.max(0, Math.min(365, Number(event.target.value) || 0)))}
-                hint="0 = sem prazo. Vencido o prazo, a janela é ampliada até o deadline (nunca reinicia sozinho)."
-              />
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-medium text-muted-foreground">Retenção por idade (dias)</span>
+                  <HelpHint title="Deferral (Retenção)">
+                    <p>Segura atualizações recém-publicadas por N dias antes de aprovar/instalar.</p>
+                    <p>Updates sem data de publicação ficam retidos por segurança (fail-closed).</p>
+                  </HelpHint>
+                </div>
+                <Input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={deferralDays}
+                  disabled={!canEdit}
+                  onChange={(event) => setDeferralDays(Math.max(0, Math.min(365, Number(event.target.value) || 0)))}
+                  hint="0 = sem retenção. Update sem data de publicação fica retido (fail-closed)."
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-medium text-muted-foreground">Deadline de instalação (dias)</span>
+                  <HelpHint title="Deadline (Prazo máximo)" align="right">
+                    <p>Após o prazo, a janela de manutenção é ampliada automaticamente para instalar o patch pendente.</p>
+                    <p>Nunca força reinício sem autorização explícita.</p>
+                  </HelpHint>
+                </div>
+                <Input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={deadlineDays}
+                  disabled={!canEdit}
+                  onChange={(event) => setDeadlineDays(Math.max(0, Math.min(365, Number(event.target.value) || 0)))}
+                  hint="0 = sem prazo. Vencido o prazo, a janela é ampliada até o deadline (nunca reinicia sozinho)."
+                />
+              </div>
             </div>
           </Card>
 

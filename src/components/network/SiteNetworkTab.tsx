@@ -8,11 +8,13 @@ import {
   CardHeader,
   EmptyState,
   ErrorDisplay,
+  HelpHint,
   Icon,
   Input,
   Loading,
   MetricBar,
   Modal,
+  SearchableSelect,
   Select,
   type MaterialSymbolName,
 } from "@/components/ui";
@@ -125,7 +127,18 @@ export function SiteNetworkTab({ clientId, siteId }: SiteNetworkTabProps) {
   const candidates = useMemo(() => ensureArray<NetworkDiscoveryCandidate>(candidatesQuery.data), [candidatesQuery.data]);
   const devices = useMemo(() => ensureArray<NetworkDevice>(devicesQuery.data), [devicesQuery.data]);
   const credentials = useMemo(() => ensureArray<NetworkCredentialProfile>(credentialsQuery.data), [credentialsQuery.data]);
-  const agents = useMemo(() => ensureArray<{ id: string; hostname: string; displayName?: string | null }>(agentsQuery.data), [agentsQuery.data]);
+  const agents = useMemo(
+    () =>
+      ensureArray<{
+        id: string;
+        hostname: string;
+        displayName?: string | null;
+        operatingSystem?: string | null;
+        isOnline?: boolean;
+        status?: string | null;
+      }>(agentsQuery.data),
+    [agentsQuery.data],
+  );
   const primaryAgentFallback = useMemo(
     () => agents.find((a) => a.id === probe?.primaryAgentId),
     [agents, probe?.primaryAgentId],
@@ -278,8 +291,12 @@ export function SiteNetworkTab({ clientId, siteId }: SiteNetworkTabProps) {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 flex-1">
             <div className="rounded-xl border border-border bg-surface-light/40 p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                <span className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted">
                   Probe Primário
+                  <HelpHint title="Probe Primário & Failover">
+                    <p>O Probe é o agente Windows/Linux responsável por coletar SNMP, ICMP e TCP na LAN deste site.</p>
+                    <p>Se o primário perder lease (&gt;90s), o backup assume automaticamente.</p>
+                  </HelpHint>
                 </span>
                 <Badge color={probe?.primaryAgentOnline ? "success" : "slate"}>
                   {primaryLabel ? (probe?.primaryAgentOnline ? "Online" : "Offline") : "Não definido"}
@@ -531,30 +548,53 @@ export function SiteNetworkTab({ clientId, siteId }: SiteNetworkTabProps) {
         }
       >
         <div className="space-y-3">
-          <Select
+          <SearchableSelect
             label="Probe Primário (Windows/Linux)"
+            placeholder="Selecione o agente primário..."
+            searchPlaceholder="Buscar por hostname..."
             value={primaryAgentId}
-            onChange={(e) => setPrimaryAgentId(e.target.value)}
-            options={[
-              { value: "", label: "Selecione..." },
-              ...agents.map((a) => ({ value: a.id, label: a.displayName || a.hostname })),
-            ]}
+            onChange={setPrimaryAgentId}
+            options={agents.map((a) => {
+              const online = a.isOnline === true || a.status === "Online";
+              return {
+                value: a.id,
+                label: a.displayName || a.hostname,
+                sublabel: [a.hostname, a.operatingSystem].filter(Boolean).join(" · "),
+                badge: online ? "Online" : "Offline",
+                badgeTone: online ? "success" : "muted",
+              };
+            })}
           />
-          <Select
+          <SearchableSelect
             label="Probe Backup (Failover)"
+            placeholder="Nenhum (opcional)"
+            searchPlaceholder="Buscar por hostname..."
             value={backupAgentId}
-            onChange={(e) => setBackupAgentId(e.target.value)}
-            options={[
-              { value: "", label: "Nenhum" },
-              ...agents.map((a) => ({ value: a.id, label: a.displayName || a.hostname })),
-            ]}
+            onChange={setBackupAgentId}
+            options={agents.map((a) => {
+              const online = a.isOnline === true || a.status === "Online";
+              return {
+                value: a.id,
+                label: a.displayName || a.hostname,
+                sublabel: [a.hostname, a.operatingSystem].filter(Boolean).join(" · "),
+                badge: online ? "Online" : "Offline",
+                badgeTone: online ? "success" : "muted",
+              };
+            })}
           />
-          <Input
-            label="Sub-redes RFC 1918 permitidas (CIDR, separadas por vírgula)"
-            value={allowedSubnets}
-            onChange={(e) => setAllowedSubnets(e.target.value)}
-            placeholder="192.168.1.0/24, 10.0.10.0/24"
-          />
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm font-medium text-muted-foreground">Sub-redes RFC 1918 permitidas</span>
+              <HelpHint title="Allowlist de Sub-redes">
+                <p>Somente IPs privados RFC 1918 (10.x, 172.16-31.x, 192.168.x) com máscara até /22 são aceitos (fail-closed contra SSRF).</p>
+              </HelpHint>
+            </div>
+            <Input
+              value={allowedSubnets}
+              onChange={(e) => setAllowedSubnets(e.target.value)}
+              placeholder="192.168.1.0/24, 10.0.10.0/24"
+            />
+          </div>
         </div>
       </Modal>
 
@@ -632,8 +672,15 @@ export function SiteNetworkTab({ clientId, siteId }: SiteNetworkTabProps) {
             </div>
           )}
           <Input label="Nome do Perfil" value={credName} onChange={(e) => setCredName(e.target.value)} />
+          <div className="flex items-center gap-1.5">
+            <span className="text-sm font-medium text-muted-foreground">Protocolo SNMP</span>
+            <HelpHint title="SNMPv3 vs SNMPv2c">
+              <p><strong>SNMPv3 (authPriv):</strong> criptografado com SHA-256 + AES-256 (recomendado).</p>
+              <p><strong>SNMPv2c:</strong> apenas leitura por community; use somente em redes isoladas.</p>
+              <p>Todas as credenciais são write-only e cifradas com AES-GCM.</p>
+            </HelpHint>
+          </div>
           <Select
-            label="Protocolo"
             value={credProtocol}
             onChange={(e) => setCredProtocol(e.target.value as NetworkProtocol)}
             options={[

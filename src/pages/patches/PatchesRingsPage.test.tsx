@@ -21,6 +21,43 @@ vi.mock("@/hooks/useAgentLabels", () => ({
   useAgentLabels: () => ({ data: [{ id: "lbl-1", name: "Piloto-TI" }], isLoading: false }),
 }));
 
+const mockAccessibleAgents = [
+  {
+    id: "11111111-1111-1111-1111-111111111111",
+    hostname: "SRV-APP-01",
+    displayName: "Servidor Aplicação",
+    isOnline: true,
+    operatingSystem: "Windows Server 2022",
+    clientId: "cli-1",
+    clientName: "Acme Corp",
+    siteId: "site-1",
+    siteName: "Matriz",
+    patchRingId: "r0",
+    patchRingName: "Piloto TI",
+  },
+  {
+    id: "22222222-2222-2222-2222-222222222222",
+    hostname: "NOTE-JOAO",
+    displayName: "NOTE-JOAO",
+    isOnline: false,
+    operatingSystem: "Windows 11 Pro",
+    clientId: "cli-1",
+    clientName: "Acme Corp",
+    siteId: "site-1",
+    siteName: "Matriz",
+    patchRingId: null,
+    patchRingName: null,
+  },
+];
+
+vi.mock("@/hooks/useAgents", () => ({
+  useAccessibleAgents: () => ({
+    agents: mockAccessibleAgents,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
 const mockRings = [
   {
     id: "r0",
@@ -87,13 +124,27 @@ const mockPins = [
   },
 ];
 
+const mockUpdateRingMutate = vi.fn().mockResolvedValue({});
+
+vi.mock("@/hooks/usePatches", () => ({
+  usePatchInventory: () => ({
+    data: {
+      items: [
+        { groupKey: "winget:Google.Chrome", updateType: "winget" },
+        { groupKey: "winget:7zip.7zip", updateType: "third_party" },
+      ],
+    },
+    isLoading: false,
+  }),
+}));
+
 vi.mock("@/hooks/usePatchRings", () => ({
   usePatchRings: () => ({ data: mockRings, isLoading: false, isError: false, refetch: vi.fn() }),
   usePatchRingRollouts: () => ({ data: mockRollouts, isLoading: false }),
   usePatchPackagePins: () => ({ data: mockPins, isLoading: false }),
   usePatchRingRolloutAudits: () => ({ data: [], isLoading: false }),
   useCreatePatchRing: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useUpdatePatchRing: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useUpdatePatchRing: () => ({ mutateAsync: mockUpdateRingMutate, isPending: false }),
   useDeletePatchRing: () => ({ mutateAsync: vi.fn(), isPending: false }),
   usePromotePatchRollout: () => ({ mutateAsync: vi.fn(), isPending: false }),
   usePausePatchRollout: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -141,5 +192,110 @@ describe("PatchesRingsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Kill-Switch" }));
     expect(screen.getByText("Kill-Switch Global")).toBeTruthy();
     expect(screen.getByText(/Motivo \(obrigatório para auditoria\)/i)).toBeTruthy();
+  });
+
+  it("toggles quick help panel hidden by default", () => {
+    render(
+      <MemoryRouter>
+        <PatchesRingsPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByText(/Guia rápido — Atualizações em Anéis/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Como funciona/i }));
+    expect(screen.getByText(/Guia rápido — Atualizações em Anéis/i)).toBeTruthy();
+  });
+
+  it("opens searchable agent picker in Assign Agents modal and filters by hostname", () => {
+    render(
+      <MemoryRouter>
+        <PatchesRingsPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Atribuir Agentes/i }));
+    expect(screen.getByText("Servidor Aplicação")).toBeTruthy();
+    expect(screen.getByText("NOTE-JOAO")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Buscar agentes"), { target: { value: "NOTE" } });
+    expect(screen.queryByText("Servidor Aplicação")).toBeNull();
+    expect(screen.getByText("NOTE-JOAO")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /NOTE-JOAO/i }));
+    expect(screen.getByText("1 agente(s) selecionado(s)")).toBeTruthy();
+  });
+
+  it("shows contextual field help only after clicking the help icon", () => {
+    render(
+      <MemoryRouter>
+        <PatchesRingsPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Novo Anel/i }));
+    expect(screen.queryByText(/Período mínimo de observação após instalar/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Ajuda sobre Soak time/i }));
+    expect(screen.getByText(/Período mínimo de observação após instalar/i)).toBeTruthy();
+  });
+
+  it("opens Assign Agents modal filtered to 'Neste anel' when clicking 'N agentes'", () => {
+    render(
+      <MemoryRouter>
+        <PatchesRingsPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "3 agentes" }));
+    expect(screen.getByText("Atribuir Agentes ao Anel")).toBeTruthy();
+    const onlyInRingCheckbox = screen.getByLabelText("Neste anel") as HTMLInputElement;
+    expect(onlyInRingCheckbox.checked).toBe(true);
+  });
+
+  it("shows Winget package suggestions inside Pin modal and fills input", () => {
+    render(
+      <MemoryRouter>
+        <PatchesRingsPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Congelar App Winget/i }));
+    expect(screen.getByText("Google.Chrome")).toBeTruthy();
+    expect(screen.getByText("7zip.7zip")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Google.Chrome" }));
+    expect((screen.getByLabelText("ID do Pacote Winget") as HTMLInputElement).value).toBe(
+      "Google.Chrome",
+    );
+  });
+
+  it("1-click activate inactive rings sends full ring payload without resetting fields", async () => {
+    mockUpdateRingMutate.mockClear();
+    const prevActive = mockRings[1].isActive;
+    mockRings[1].isActive = false;
+    try {
+      render(
+        <MemoryRouter>
+          <PatchesRingsPage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /Ativar pipeline padrão/i }));
+      await vi.waitFor(() => {
+        expect(mockUpdateRingMutate).toHaveBeenCalledWith({
+          id: "r1",
+          body: expect.objectContaining({
+            name: "Servidores",
+            ringOrder: 1,
+            deferralDays: 10,
+            soakHours: 72,
+            maxFailureRatePercent: 2,
+            postRebootOfflineMinutes: 15,
+            requireManualPromotion: true,
+            isActive: true,
+          }),
+        });
+      });
+    } finally {
+      mockRings[1].isActive = prevActive;
+    }
   });
 });

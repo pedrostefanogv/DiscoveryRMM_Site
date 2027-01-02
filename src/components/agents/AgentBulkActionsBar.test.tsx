@@ -26,6 +26,11 @@ vi.mock('@/hooks/useAgentAlerts', () => ({
   useSendAgentNotification: () => ({ mutateAsync: spies.notify, isPending: false }),
 }));
 
+vi.mock('@/hooks/usePatchRings', () => ({
+  usePatchRings: () => ({ data: [], isLoading: false }),
+  useAssignAgentsToRing: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
+}));
+
 vi.mock('@/hooks/useAgents', () => ({
   useRestartAgent: () => ({ mutateAsync: spies.restart, isPending: false }),
   useShutdownAgent: () => ({ mutateAsync: spies.shutdown, isPending: false }),

@@ -8,6 +8,8 @@ import {
   DataTable,
   EmptyState,
   ErrorDisplay,
+  FieldLabelWithHelp,
+  HelpHint,
   Icon,
   Input,
   Loading,
@@ -22,6 +24,8 @@ import { useAuthorization } from "@/auth/authorization";
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import { useAgentLabels } from "@/hooks/useAgentLabels";
+import { usePatchInventory } from "@/hooks/usePatches";
+import { useAccessibleAgents } from "@/hooks/useAgents";
 import {
   useAssignAgentsToRing,
   useCreatePatchPackagePin,
@@ -87,6 +91,16 @@ function calcSuccessRate(rollout?: PatchRingRollout): number {
   return Math.round((rollout.succeededAgents / total) * 100);
 }
 
+/** Evita rótulo duplicado como "R0 · R0 Piloto TI" quando o nome já inicia com R{ordem}. */
+function formatRingOptionLabel(ring: Pick<PatchRing, "ringOrder" | "name">): string {
+  const prefix = `R${ring.ringOrder}`;
+  const trimmed = ring.name.trim();
+  if (trimmed.toUpperCase().startsWith(prefix.toUpperCase())) {
+    return trimmed;
+  }
+  return `${prefix} · ${trimmed}`;
+}
+
 const DEFAULT_RING_FORM: UpsertPatchRingRequest = {
   scopeType: "Global",
   name: "",
@@ -124,8 +138,18 @@ export default function PatchesRingsPage() {
   const [pinVersion, setPinVersion] = useState("");
   const [pinReason, setPinReason] = useState("");
 
+  const [helpOpen, setHelpOpen] = useState(false);
+
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [assignRingId, setAssignRingId] = useState("");
+  const [assignSearch, setAssignSearch] = useState("");
+  const [assignClientFilter, setAssignClientFilter] = useState("");
+  const [assignOnlyUnassigned, setAssignOnlyUnassigned] = useState(false);
+  const [assignOnlyOnline, setAssignOnlyOnline] = useState(false);
+  const [assignOnlyInRing, setAssignOnlyInRing] = useState(false);
+  const [activatingPipeline, setActivatingPipeline] = useState(false);
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
+  const [assignManualMode, setAssignManualMode] = useState(false);
   const [assignAgentIdsText, setAssignAgentIdsText] = useState("");
   const [assignManualOverride, setAssignManualOverride] = useState(true);
 
@@ -136,6 +160,7 @@ export default function PatchesRingsPage() {
   const clients = useClients();
   const sites = useSites(clientId || undefined);
   const labels = useAgentLabels([]);
+  const accessibleAgentsQuery = useAccessibleAgents({ enabled: assignModalOpen });
 
   const scopeParams = useMemo(
     () => ({
@@ -150,6 +175,28 @@ export default function PatchesRingsPage() {
   const rolloutsQuery = usePatchRingRollouts({ ...scopeParams, source: sourceFilter });
   const pinsQuery = usePatchPackagePins(scopeParams);
   const auditsQuery = usePatchRingRolloutAudits(undefined, 50);
+  const wingetInventory = usePatchInventory({
+    scope: scopeType === "Client" ? "client" : scopeType === "Site" ? "site" : "global",
+    clientId: scopeType !== "Global" ? clientId || undefined : undefined,
+    siteId: scopeType === "Site" ? siteId || undefined : undefined,
+    limit: 100,
+  });
+
+  const wingetSuggestions = useMemo(() => {
+    const items = wingetInventory.data?.items ?? [];
+    const ids = new Set<string>();
+    for (const item of items) {
+      if (
+        item.groupKey?.toLowerCase().startsWith("winget:") ||
+        item.updateType?.toLowerCase().includes("winget") ||
+        item.updateType?.toLowerCase().includes("third_party")
+      ) {
+        const cleaned = item.groupKey.replace(/^winget:/i, "").trim();
+        if (cleaned) ids.add(cleaned);
+      }
+    }
+    return Array.from(ids).sort();
+  }, [wingetInventory.data?.items]);
 
   const createRing = useCreatePatchRing();
   const updateRing = useUpdatePatchRing();
@@ -176,6 +223,109 @@ export default function PatchesRingsPage() {
     ],
     [labels.data],
   );
+  const ringNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of rings) map.set(r.id, r.name);
+    return map;
+  }, [rings]);
+  const filteredAssignAgents = useMemo(() => {
+    const q = assignSearch.trim().toLowerCase();
+    return accessibleAgentsQuery.agents.filter((agent) => {
+      if (assignClientFilter && agent.clientId !== assignClientFilter) return false;
+      if (assignOnlyOnline && !agent.isOnline) return false;
+      if (assignOnlyInRing && assignRingId) {
+      if (agent.patchRingId !== assignRingId) return false;
+    }
+    if (assignOnlyUnassigned && agent.patchRingId) return false;
+      if (!q) return true;
+      return (
+        agent.hostname.toLowerCase().includes(q) ||
+        (agent.displayName?.toLowerCase().includes(q) ?? false) ||
+        agent.clientName.toLowerCase().includes(q) ||
+        agent.siteName.toLowerCase().includes(q) ||
+        (agent.operatingSystem?.toLowerCase().includes(q) ?? false) ||
+        agent.id.toLowerCase().includes(q)
+      );
+    });
+  }, [
+    accessibleAgentsQuery.agents,
+    assignSearch,
+    assignClientFilter,
+    assignOnlyOnline,
+    assignOnlyUnassigned,
+    assignOnlyInRing,
+    assignRingId,
+  ]);
+  const selectedAgentSet = useMemo(() => new Set(selectedAgentIds), [selectedAgentIds]);
+
+  const toggleAssignAgent = (agentId: string) => {
+    setSelectedAgentIds((prev) =>
+      prev.includes(agentId) ? prev.filter((id) => id !== agentId) : [...prev, agentId],
+    );
+  };
+
+  const selectAllFilteredAgents = () => {
+    const filteredIds = filteredAssignAgents.map((a) => a.id);
+    setSelectedAgentIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+  };
+
+  const clearSelectedAgents = () => setSelectedAgentIds([]);
+
+  const openAssignModal = (initialRingId?: string, onlyInRing = false) => {
+    setAssignRingId(initialRingId ?? rings[0]?.id ?? "");
+    setAssignSearch("");
+    setAssignClientFilter("");
+    setAssignOnlyOnline(false);
+    setAssignOnlyUnassigned(false);
+    setAssignOnlyInRing(onlyInRing && Boolean(initialRingId));
+    setSelectedAgentIds([]);
+    setAssignManualMode(false);
+    setAssignAgentIdsText("");
+    setAssignModalOpen(true);
+  };
+
+  const inactiveRings = useMemo(() => rings.filter((r) => !r.isActive), [rings]);
+
+  const handleActivateDefaultPipeline = async () => {
+    if (inactiveRings.length === 0) return;
+    setActivatingPipeline(true);
+    let activated = 0;
+    try {
+      for (const ring of inactiveRings) {
+        await updateRing.mutateAsync({
+          id: ring.id,
+          body: {
+            scopeType: ring.scopeType,
+            clientId: ring.clientId ?? null,
+            siteId: ring.siteId ?? null,
+            name: ring.name,
+            ringOrder: ring.ringOrder,
+            isDefault: ring.isDefault,
+            deferralDays: ring.deferralDays,
+            soakHours: ring.soakHours,
+            maxFailureRatePercent: ring.maxFailureRatePercent,
+            postRebootOfflineMinutes: ring.postRebootOfflineMinutes,
+            autoPauseOnBreach: ring.autoPauseOnBreach,
+            requireManualPromotion: ring.requireManualPromotion,
+            maintenanceWindowOverrideJson: ring.maintenanceWindowOverrideJson ?? null,
+            rebootPolicyOverride: ring.rebootPolicyOverride ?? null,
+            autoAssignLabelId: ring.autoAssignLabelId ?? null,
+            isActive: true,
+          },
+        });
+        activated += 1;
+      }
+      toast.success(`Pipeline ativado (${activated} anel(is) habilitado(s)).`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : `Ativados ${activated}/${inactiveRings.length} anéis antes de ocorrer erro.`,
+      );
+    } finally {
+      setActivatingPipeline(false);
+    }
+  };
 
   const summary = useMemo(() => {
     const activeRollouts = rollouts.filter((r) => r.status !== "Promoted");
@@ -220,6 +370,8 @@ export default function PatchesRingsPage() {
       postRebootOfflineMinutes: ring.postRebootOfflineMinutes,
       autoPauseOnBreach: ring.autoPauseOnBreach,
       requireManualPromotion: ring.requireManualPromotion,
+      maintenanceWindowOverrideJson: ring.maintenanceWindowOverrideJson ?? null,
+      rebootPolicyOverride: ring.rebootPolicyOverride ?? null,
       autoAssignLabelId: ring.autoAssignLabelId ?? null,
       isActive: ring.isActive,
     });
@@ -325,12 +477,18 @@ export default function PatchesRingsPage() {
   };
 
   const handleAssignAgents = async () => {
-    const agentIds = assignAgentIdsText
-      .split(/[\s,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const agentIds = assignManualMode
+      ? assignAgentIdsText
+          .split(/[\s,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : selectedAgentIds;
     if (agentIds.length === 0) {
-      toast.error("Informe ao menos um ID de agente.");
+      toast.error(
+        assignManualMode
+          ? "Informe ao menos um ID de agente."
+          : "Selecione ao menos um agente na lista.",
+      );
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -348,6 +506,7 @@ export default function PatchesRingsPage() {
       toast.success(`${res.updated} agente(s) atualizado(s) no anel.`);
       setAssignModalOpen(false);
       setAssignAgentIdsText("");
+      setSelectedAgentIds([]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Falha ao atribuir agentes ao anel.");
     }
@@ -531,15 +690,18 @@ export default function PatchesRingsPage() {
         title="Anéis de Patch (Windows + Winget)"
         description="Implantação progressiva com soak time, detecção de host offline pós-reboot e circuit-breaker automático."
       >
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={helpOpen}
+          onClick={() => setHelpOpen((prev) => !prev)}
+        >
+          <Icon name="help" className="h-4 w-4" />
+          Como funciona
+        </Button>
         {canEdit && (
           <>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setAssignRingId(rings[0]?.id ?? "");
-                setAssignModalOpen(true);
-              }}
-            >
+            <Button variant="secondary" onClick={() => openAssignModal()}>
               <Icon name="desktop_windows" className="h-4 w-4" />
               Atribuir Agentes
             </Button>
@@ -554,6 +716,51 @@ export default function PatchesRingsPage() {
           </>
         )}
       </PageHeader>
+
+      {helpOpen && (
+        <Card className="border-primary/30 bg-primary/5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-3 text-xs leading-relaxed text-muted">
+              <div className="text-sm font-semibold text-foreground">
+                Guia rápido — Atualizações em Anéis (Windows + Winget)
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="space-y-1">
+                  <div className="font-semibold text-foreground">1. Pipeline de Anéis (R0 → R3)</div>
+                  <p>
+                    Cada patch ou app Winget aprovado começa no primeiro anel ativo (ex.: <strong>R0 Piloto TI</strong>).
+                    Somente após cumprir o <strong>Atraso (D+N)</strong> e o <strong>Soak time</strong> sem ultrapassar
+                    o limite de falhas ele avança para o próximo anel.
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <div className="font-semibold text-foreground">2. Circuit-Breaker & Gate Manual</div>
+                  <p>
+                    Se a taxa de falha passar do limiar ou um agente ficar offline após reboot (suspeita de BSOD/boot loop),
+                    o rollout é <strong>pausado automaticamente</strong>. Anéis com <strong>Gate Manual</strong> (ex.: Servidores)
+                    aguardam confirmação humana antes de implantar.
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <div className="font-semibold text-foreground">3. Apps Congelados & Kill-Switch</div>
+                  <p>
+                    Use <strong>Pins Winget</strong> para impedir atualização de softwares sensíveis (ex.: ERP, Java, Adobe).
+                    Em emergências, o <strong>Kill-Switch</strong> bloqueia imediatamente uma KB/pacote em todo o escopo selecionado.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Fechar ajuda"
+              onClick={() => setHelpOpen(false)}
+              className="rounded-lg p-1 text-muted hover:bg-surface-light hover:text-foreground"
+            >
+              <Icon name="close" className="h-4 w-4" />
+            </button>
+          </div>
+        </Card>
+      )}
 
       <Card>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
@@ -676,6 +883,29 @@ export default function PatchesRingsPage() {
         />
       ) : activeTab === "pipeline" ? (
         <div className="space-y-6">
+          {canEdit && inactiveRings.length > 0 && (
+            <Card className="border-primary/40 bg-primary/5">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="space-y-0.5">
+                  <div className="text-sm font-semibold text-foreground">
+                    {inactiveRings.length} anel(is) desativado(s) neste escopo
+                  </div>
+                  <p className="text-xs text-muted">
+                    Ative todos os anéis (R0→R3) de uma vez para iniciar a implantação progressiva.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={activatingPipeline}
+                  onClick={() => void handleActivateDefaultPipeline()}
+                >
+                  <Icon name="check_circle" className="h-4 w-4" />
+                  Ativar pipeline padrão (R0→R3)
+                </Button>
+              </div>
+            </Card>
+          )}
           <Card>
             <CardHeader
               title="Pipeline de Implantação"
@@ -727,9 +957,20 @@ export default function PatchesRingsPage() {
                         <div className="grid grid-cols-2 gap-2 text-xs">
                           <div>
                             <div className="text-muted">Agentes</div>
-                            <div className="font-semibold text-foreground tabular-nums">
-                              {ring.agentCount ?? 0}
-                            </div>
+                            {canEdit ? (
+                              <button
+                                type="button"
+                                onClick={() => openAssignModal(ring.id, true)}
+                                className="font-semibold text-primary hover:underline tabular-nums"
+                                title="Ver e gerenciar agentes neste anel"
+                              >
+                                {ring.agentCount ?? 0} agentes
+                              </button>
+                            ) : (
+                              <div className="font-semibold text-foreground tabular-nums">
+                                {ring.agentCount ?? 0} agentes
+                              </div>
+                            )}
                           </div>
                           <div>
                             <div className="text-muted">Falhas</div>
@@ -913,77 +1154,134 @@ export default function PatchesRingsPage() {
         }
       >
         <div className="space-y-4">
-          <Input
-            label="Nome do Anel"
-            value={ringForm.name}
-            onChange={(e) => setRingForm((prev) => ({ ...prev, name: e.target.value }))}
-            placeholder="Ex.: R0 Piloto TI"
-          />
+          <div className="rounded-xl border border-border bg-surface-light/50 px-3 py-2 text-xs text-muted">
+            <strong className="text-foreground">Resumo da regra:</strong>{" "}
+            Aplica em <strong>D+{ringForm.deferralDays}</strong> · observa por{" "}
+            <strong>{ringForm.soakHours}h</strong> · pausa se falhas &gt;{" "}
+            <strong>{ringForm.maxFailureRatePercent}%</strong> ou offline pós-reboot &gt;{" "}
+            <strong>{ringForm.postRebootOfflineMinutes}min</strong> ·{" "}
+            {ringForm.requireManualPromotion ? "exige gate manual" : "promoção automática"}
+          </div>
+
+          <div>
+            <FieldLabelWithHelp
+              label="Nome do Anel"
+              help="Identificação exibida no pipeline e nos agentes (ex.: Piloto TI, Canário, Produção, Servidores)."
+            />
+            <Input
+              aria-label="Nome do Anel"
+              value={ringForm.name}
+              onChange={(e) => setRingForm((prev) => ({ ...prev, name: e.target.value }))}
+              placeholder="Ex.: Piloto TI"
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Ordem (0 = primeiro)"
-              type="number"
-              min={0}
-              value={String(ringForm.ringOrder)}
-              onChange={(e) =>
-                setRingForm((prev) => ({ ...prev, ringOrder: Number(e.target.value) || 0 }))
-              }
+            <div>
+              <FieldLabelWithHelp
+                label="Ordem (0 = primeiro)"
+                help="Define a sequência do rollout. O anel 0 (R0) recebe primeiro; R1, R2, R3 recebem apenas após o anterior concluir o soak sem violações."
+              />
+              <Input
+                aria-label="Ordem (0 = primeiro)"
+                type="number"
+                min={0}
+                value={String(ringForm.ringOrder)}
+                onChange={(e) =>
+                  setRingForm((prev) => ({ ...prev, ringOrder: Number(e.target.value) || 0 }))
+                }
+              />
+            </div>
+            <div>
+              <FieldLabelWithHelp
+                label="Atraso (dias)"
+                align="right"
+                help="Deferral por idade de publicação: aguarda N dias após a Microsoft publicar o patch antes de auto-aprovar neste anel. Use 0 para o Piloto TI."
+              />
+              <Input
+                aria-label="Atraso (dias)"
+                type="number"
+                min={0}
+                value={String(ringForm.deferralDays)}
+                onChange={(e) =>
+                  setRingForm((prev) => ({ ...prev, deferralDays: Number(e.target.value) || 0 }))
+                }
+              />
+            </div>
+            <div>
+              <FieldLabelWithHelp
+                label="Soak time (horas)"
+                help="Período mínimo de observação após instalar neste anel antes de liberar o próximo. Recomendado: 48h no Piloto e 72h no Canário."
+              />
+              <Input
+                aria-label="Soak time (horas)"
+                type="number"
+                min={0}
+                value={String(ringForm.soakHours)}
+                onChange={(e) =>
+                  setRingForm((prev) => ({ ...prev, soakHours: Number(e.target.value) || 0 }))
+                }
+              />
+            </div>
+            <div>
+              <FieldLabelWithHelp
+                label="Limiar máx. falha (%)"
+                align="right"
+                help="Percentual máximo de máquinas com erro definitivo neste anel. Falhas temporárias ainda em backoff não entram nesta conta."
+              />
+              <Input
+                aria-label="Limiar máx. falha (%)"
+                type="number"
+                min={0}
+                max={100}
+                value={String(ringForm.maxFailureRatePercent)}
+                onChange={(e) =>
+                  setRingForm((prev) => ({
+                    ...prev,
+                    maxFailureRatePercent: Number(e.target.value) || 0,
+                  }))
+                }
+              />
+            </div>
+          </div>
+
+          <div>
+            <FieldLabelWithHelp
+              label="Offline pós-reboot p/ alerta (min)"
+              help="Se um agente ficar sem heartbeat por mais tempo que esse limite logo após reiniciar por um patch, o sistema suspeita de BSOD/boot loop e dispara alerta/pausa."
             />
             <Input
-              label="Atraso (dias)"
+              aria-label="Offline pós-reboot p/ alerta (min)"
               type="number"
-              min={0}
-              value={String(ringForm.deferralDays)}
-              onChange={(e) =>
-                setRingForm((prev) => ({ ...prev, deferralDays: Number(e.target.value) || 0 }))
-              }
-            />
-            <Input
-              label="Soak time (horas)"
-              type="number"
-              min={0}
-              value={String(ringForm.soakHours)}
-              onChange={(e) =>
-                setRingForm((prev) => ({ ...prev, soakHours: Number(e.target.value) || 0 }))
-              }
-            />
-            <Input
-              label="Limiar máx. falha (%)"
-              type="number"
-              min={0}
-              max={100}
-              value={String(ringForm.maxFailureRatePercent)}
+              min={5}
+              value={String(ringForm.postRebootOfflineMinutes)}
               onChange={(e) =>
                 setRingForm((prev) => ({
                   ...prev,
-                  maxFailureRatePercent: Number(e.target.value) || 0,
+                  postRebootOfflineMinutes: Number(e.target.value) || 30,
                 }))
               }
             />
           </div>
-          <Input
-            label="Offline pós-reboot p/ alerta (min)"
-            type="number"
-            min={5}
-            value={String(ringForm.postRebootOfflineMinutes)}
-            onChange={(e) =>
-              setRingForm((prev) => ({
-                ...prev,
-                postRebootOfflineMinutes: Number(e.target.value) || 30,
-              }))
-            }
-          />
-          <Select
-            label="Auto-atribuir via Agent Label"
-            value={ringForm.autoAssignLabelId ?? ""}
-            onChange={(e) =>
-              setRingForm((prev) => ({
-                ...prev,
-                autoAssignLabelId: e.target.value || null,
-              }))
-            }
-            options={labelOptions}
-          />
+
+          <div>
+            <FieldLabelWithHelp
+              label="Auto-atribuir via Agent Label"
+              help="Agentes que possuírem esta label entram automaticamente neste anel durante a reconciliação periódica (exceto se estiverem marcados com override manual)."
+            />
+            <Select
+              aria-label="Auto-atribuir via Agent Label"
+              value={ringForm.autoAssignLabelId ?? ""}
+              onChange={(e) =>
+                setRingForm((prev) => ({
+                  ...prev,
+                  autoAssignLabelId: e.target.value || null,
+                }))
+              }
+              options={labelOptions}
+            />
+          </div>
+
           <div className="space-y-2 text-sm">
             <label className="flex items-center gap-2">
               <input
@@ -994,6 +1292,10 @@ export default function PatchesRingsPage() {
                 }
               />
               <span>Auto-pausar rollout quando violar saúde (circuit-breaker)</span>
+              <HelpHint title="Circuit-breaker automático">
+                Quando ligado, qualquer violação de taxa de falha ou agente offline pós-reboot pausa
+                automaticamente o avanço para os próximos anéis e notifica o NOC.
+              </HelpHint>
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -1004,6 +1306,11 @@ export default function PatchesRingsPage() {
                 }
               />
               <span>Exigir gate manual antes de promover (recomendado p/ Servidores)</span>
+              <HelpHint title="Gate Manual">
+                Mesmo após o anel anterior passar pelo soak limpo, este anel ficará em{" "}
+                <strong>Gate Manual</strong> aguardando um operador com permissão{" "}
+                <code>Patches.Execute</code> clicar em <strong>Promover</strong>.
+              </HelpHint>
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -1014,7 +1321,17 @@ export default function PatchesRingsPage() {
                 }
               />
               <span>Anel ativo</span>
+              <HelpHint title="Anel ativo">
+                Anéis desativados ficam salvos como rascunho/modelo e são ignorados pelo avaliador de
+                rollout até serem habilitados.
+              </HelpHint>
             </label>
+            {!ringForm.isActive && (
+              <p className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning">
+                Este anel está desativado e não receberá atualizações automáticas enquanto estiver
+                desmarcado.
+              </p>
+            )}
           </div>
         </div>
       </Modal>
@@ -1075,24 +1392,65 @@ export default function PatchesRingsPage() {
         }
       >
         <div className="space-y-4">
-          <Input
-            label="ID do Pacote Winget"
-            value={pinPackageId}
-            onChange={(e) => setPinPackageId(e.target.value)}
-            placeholder="Ex.: Adobe.Acrobat.Reader.64-bit"
-          />
-          <Input
-            label="Versão congelada (vazio = bloquear todas)"
-            value={pinVersion}
-            onChange={(e) => setPinVersion(e.target.value)}
-            placeholder="Ex.: 24.001.20643"
-          />
-          <Input
-            label="Motivo"
-            value={pinReason}
-            onChange={(e) => setPinReason(e.target.value)}
-            placeholder="Ex.: Compatibilidade com sistema fiscal"
-          />
+          <div>
+            <FieldLabelWithHelp
+              label="ID do Pacote Winget"
+              help="Identificador exato do repositório Winget (ex.: Adobe.Acrobat.Reader.64-bit, Google.Chrome, 7zip.7zip)."
+            />
+            <Input
+              aria-label="ID do Pacote Winget"
+              list="winget-package-suggestions"
+              value={pinPackageId}
+              onChange={(e) => setPinPackageId(e.target.value)}
+              placeholder="Ex.: Adobe.Acrobat.Reader.64-bit"
+            />
+            {wingetSuggestions.length > 0 && (
+              <div className="mt-2 space-y-1.5">
+                <datalist id="winget-package-suggestions">
+                  {wingetSuggestions.map((pkg) => (
+                    <option key={pkg} value={pkg} />
+                  ))}
+                </datalist>
+                <div className="text-[11px] text-muted">Sugestões do inventário Winget:</div>
+                <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+                  {wingetSuggestions.slice(0, 12).map((pkg) => (
+                    <button
+                      key={pkg}
+                      type="button"
+                      onClick={() => setPinPackageId(pkg)}
+                      className="rounded-md border border-border bg-surface-light px-2 py-0.5 font-mono text-[11px] text-foreground hover:border-primary/50 hover:text-primary"
+                    >
+                      {pkg}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+          <div>
+            <FieldLabelWithHelp
+              label="Versão congelada (vazio = bloquear todas)"
+              help="Deixe em branco para impedir qualquer atualização automática desse software. Informe uma versão se quiser permitir atualização somente até ela."
+            />
+            <Input
+              aria-label="Versão congelada"
+              value={pinVersion}
+              onChange={(e) => setPinVersion(e.target.value)}
+              placeholder="Ex.: 24.001.20643"
+            />
+          </div>
+          <div>
+            <FieldLabelWithHelp
+              label="Motivo"
+              help="Justificativa obrigatória registrada na auditoria para que a equipe saiba por que este app não deve ser atualizado."
+            />
+            <Input
+              aria-label="Motivo"
+              value={pinReason}
+              onChange={(e) => setPinReason(e.target.value)}
+              placeholder="Ex.: Compatibilidade com sistema fiscal"
+            />
+          </div>
         </div>
       </Modal>
 
@@ -1101,36 +1459,211 @@ export default function PatchesRingsPage() {
         onClose={() => setAssignModalOpen(false)}
         title="Atribuir Agentes ao Anel"
         footer={
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setAssignModalOpen(false)}>
-              Cancelar
-            </Button>
-            <Button
-              variant="primary"
-              loading={assignAgents.isPending}
-              onClick={() => void handleAssignAgents()}
-            >
-              Aplicar
-            </Button>
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="text-xs text-muted">
+              {assignManualMode
+                ? "Modo manual (UUIDs)"
+                : `${selectedAgentIds.length} agente(s) selecionado(s)`}
+            </span>
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => setAssignModalOpen(false)}>
+                Cancelar
+              </Button>
+              <Button
+                variant="primary"
+                loading={assignAgents.isPending}
+                onClick={() => void handleAssignAgents()}
+              >
+                Aplicar
+              </Button>
+            </div>
           </div>
         }
       >
         <div className="space-y-4">
-          <Select
-            label="Anel de destino"
-            value={assignRingId}
-            onChange={(e) => setAssignRingId(e.target.value)}
-            options={[
-              { value: "", label: "Remover atribuição (usar padrão)" },
-              ...rings.map((r) => ({ value: r.id, label: `R${r.ringOrder} · ${r.name}` })),
-            ]}
-          />
-          <Input
-            label="IDs dos agentes (separados por vírgula ou espaço)"
-            value={assignAgentIdsText}
-            onChange={(e) => setAssignAgentIdsText(e.target.value)}
-            placeholder="uuid-1, uuid-2"
-          />
+          <div>
+            <FieldLabelWithHelp
+              label="Anel de destino"
+              help="Escolha o anel que receberá os agentes selecionados, ou 'Remover atribuição' para que voltem a usar o anel padrão do escopo."
+            />
+            <Select
+              aria-label="Anel de destino"
+              value={assignRingId}
+              onChange={(e) => setAssignRingId(e.target.value)}
+              options={[
+                { value: "", label: "Remover atribuição (usar padrão)" },
+                ...rings.map((r) => ({ value: r.id, label: formatRingOptionLabel(r) })),
+              ]}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <FieldLabelWithHelp
+                label="Agentes"
+                help="Pesquise por hostname, cliente, site ou SO e marque os agentes desejados. Se preferir, alterne para colar UUIDs em lote."
+              />
+              <button
+                type="button"
+                onClick={() => setAssignManualMode((prev) => !prev)}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                {assignManualMode ? "Voltar para lista pesquisável" : "Colar UUIDs manualmente"}
+              </button>
+            </div>
+
+            {assignManualMode ? (
+              <Input
+                aria-label="IDs dos agentes (separados por vírgula ou espaço)"
+                value={assignAgentIdsText}
+                onChange={(e) => setAssignAgentIdsText(e.target.value)}
+                placeholder="uuid-1, uuid-2"
+              />
+            ) : (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <Input
+                      aria-label="Buscar agentes"
+                      value={assignSearch}
+                      onChange={(e) => setAssignSearch(e.target.value)}
+                      placeholder="Buscar por hostname, cliente, site ou SO..."
+                    />
+                  </div>
+                  <Select
+                    aria-label="Filtrar por cliente"
+                    value={assignClientFilter}
+                    onChange={(e) => setAssignClientFilter(e.target.value)}
+                    options={[
+                      { value: "", label: "Todos os clientes" },
+                      ...ensureArray<{ id: string; name: string }>(clients.data).map((c) => ({
+                        value: c.id,
+                        label: c.name,
+                      })),
+                    ]}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={assignOnlyOnline}
+                        onChange={(e) => setAssignOnlyOnline(e.target.checked)}
+                      />
+                      <span>Apenas online</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={assignOnlyUnassigned}
+                        onChange={(e) => {
+                          setAssignOnlyUnassigned(e.target.checked);
+                          if (e.target.checked) setAssignOnlyInRing(false);
+                        }}
+                      />
+                      <span>Apenas sem anel</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={assignOnlyInRing}
+                        onChange={(e) => {
+                          setAssignOnlyInRing(e.target.checked);
+                          if (e.target.checked) setAssignOnlyUnassigned(false);
+                        }}
+                      />
+                      <span>Neste anel</span>
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={selectAllFilteredAgents}
+                      disabled={filteredAssignAgents.length === 0}
+                      className="font-medium text-primary hover:underline disabled:opacity-40"
+                    >
+                      Selecionar filtrados ({filteredAssignAgents.length})
+                    </button>
+                    {selectedAgentIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={clearSelectedAgents}
+                        className="font-medium text-muted hover:text-foreground hover:underline"
+                      >
+                        Limpar
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="max-h-64 overflow-y-auto rounded-xl border border-border bg-surface-light/30">
+                  {accessibleAgentsQuery.isLoading ? (
+                    <div className="p-4 text-center text-xs text-muted">Carregando agentes...</div>
+                  ) : accessibleAgentsQuery.isError ? (
+                    <div className="p-4 text-center text-xs text-danger">
+                      Não foi possível carregar a lista de agentes.
+                    </div>
+                  ) : filteredAssignAgents.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-muted">
+                      Nenhum agente encontrado com os filtros atuais.
+                    </div>
+                  ) : (
+                    <ul className="divide-y divide-border">
+                      {filteredAssignAgents.map((agent) => {
+                        const checked = selectedAgentSet.has(agent.id);
+                        const currentRingName =
+                          agent.patchRingName ||
+                          (agent.patchRingId ? ringNameById.get(agent.patchRingId) : undefined);
+                        return (
+                          <li key={agent.id}>
+                            <label className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-xs transition-colors hover:bg-surface-light">
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleAssignAgent(agent.id)}
+                                />
+                                <span
+                                  className={`h-2 w-2 shrink-0 rounded-full ${
+                                    agent.isOnline ? "bg-success" : "bg-muted/40"
+                                  }`}
+                                  title={agent.isOnline ? "Online" : "Offline"}
+                                />
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium text-foreground">
+                                    {agent.displayName?.trim() || agent.hostname}
+                                    {agent.displayName?.trim() &&
+                                      agent.displayName.trim() !== agent.hostname && (
+                                        <span className="ml-1.5 font-normal text-muted">
+                                          ({agent.hostname})
+                                        </span>
+                                      )}
+                                  </div>
+                                  <div className="truncate text-[11px] text-muted">
+                                    {agent.clientName}
+                                    {agent.siteName ? ` · ${agent.siteName}` : ""}
+                                    {agent.operatingSystem ? ` · ${agent.operatingSystem}` : ""}
+                                  </div>
+                                </div>
+                              </div>
+                              {currentRingName ? (
+                                <Badge color="primary">{currentRingName}</Badge>
+                              ) : (
+                                <Badge color="slate">Sem anel</Badge>
+                              )}
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           <label className="flex items-center gap-2 text-sm text-foreground">
             <input
               type="checkbox"
@@ -1138,6 +1671,10 @@ export default function PatchesRingsPage() {
               onChange={(e) => setAssignManualOverride(e.target.checked)}
             />
             <span>Marcar como override manual (ignorar auto-atribuição por label)</span>
+            <HelpHint title="Override manual">
+              Mantém o agente fixo neste anel mesmo que ele receba ou perca uma Agent Label vinculada
+              a outro anel. Desmarque para permitir que regras automáticas voltem a movê-lo.
+            </HelpHint>
           </label>
         </div>
       </Modal>

@@ -55,6 +55,11 @@ vi.mock('@/hooks/useSites', () => ({
   useSetSiteMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+vi.mock('@/hooks/usePatchRings', () => ({
+  usePatchRings: () => ({ data: [], isLoading: false }),
+  useAssignAgentsToRing: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
+}));
+
 vi.mock('@/hooks/useAgents', () => ({
   useAgentsByClient: () => ({
     data: [

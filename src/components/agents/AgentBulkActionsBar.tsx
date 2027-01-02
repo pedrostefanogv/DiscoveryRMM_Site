@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 
 import toast from 'react-hot-toast';
 import { agentUpdatesApi, agentsApi } from '@/api';
-import { Icon, Button, Modal, Select } from '@/components/ui';
+import { Icon, Button, Modal, Select, SearchableSelect } from '@/components/ui';
 import { useSendAgentNotification } from '@/hooks/useAgentAlerts';
 import { useRestartAgent, useSetBulkAgentsMachineType, useShutdownAgent, useWakeOnLan } from '@/hooks/useAgents';
+import { useAssignAgentsToRing, usePatchRings } from '@/hooks/usePatchRings';
 import { useAuthorization } from '@/auth/authorization';
 import { isAgentOnlineNow } from '@/utils/agentStatus';
 import { formatBulkResult, runBulkAgentAction } from '@/utils/bulkAgentActions';
@@ -53,6 +54,7 @@ export function AgentBulkActionsBar({
   const wakeOnLan = useWakeOnLan();
   const setBulkMachineType = useSetBulkAgentsMachineType();
   const { hasAnyPermission } = useAuthorization();
+  const canEditPatches = hasAnyPermission(['Patches.Edit', 'patches.*', 'admin.*']);
   // Executar nos agentes é Agents.Execute (mesma checagem do broadcast por
   // escopo no cabeçalho da página). Patches/energia/notificação/WoL/refresh-data
   // caem todos nessa permissão no servidor.
@@ -81,6 +83,11 @@ export function AgentBulkActionsBar({
   const [maintenanceMode, setMaintenanceMode] = useState<'enable' | 'disable' | null>(null);
   const [machineTypeOpen, setMachineTypeOpen] = useState(false);
   const [machineTypeValue, setMachineTypeValue] = useState<string>('');
+  const [ringModalOpen, setRingModalOpen] = useState(false);
+  const [selectedRingId, setSelectedRingId] = useState<string>('');
+  const [ringManualOverride, setRingManualOverride] = useState(true);
+  const patchRings = usePatchRings(undefined, { enabled: canEditPatches && ringModalOpen });
+  const assignAgentsToRing = useAssignAgentsToRing();
   const [preloadOpen, setPreloadOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -107,6 +114,7 @@ export function AgentBulkActionsBar({
     setPowerAction(null);
     setMaintenanceMode(null);
     setMachineTypeOpen(false);
+    setRingModalOpen(false);
   }, [agents.length]);
 
   if (agents.length === 0) return null;
@@ -286,6 +294,22 @@ export function AgentBulkActionsBar({
           <Icon name="refresh" className="h-4 w-4" /> Atualizar agente
         </Button>
 
+        {canEditPatches && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setSelectedRingId('');
+              setRingManualOverride(true);
+              setRingModalOpen(true);
+            }}
+            disabled={busyAction !== null}
+            title="Atribuir agentes selecionados a um Anel de Patch"
+          >
+            <Icon name="account_tree" className="h-4 w-4" /> Atribuir ao Anel
+          </Button>
+        )}
+
         <Button
           size="sm"
           variant="ghost"
@@ -413,6 +437,71 @@ export function AgentBulkActionsBar({
               Aplicar
             </Button>
           </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={ringModalOpen}
+        onClose={() => setRingModalOpen(false)}
+        title="Atribuir agentes ao Anel de Patch"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setRingModalOpen(false)}>Cancelar</Button>
+            <Button
+              loading={assignAgentsToRing.isPending}
+              onClick={() => {
+                assignAgentsToRing.mutate(
+                  {
+                    agentIds: agents.map((a) => a.id),
+                    ringId: selectedRingId === '' ? null : selectedRingId,
+                    manualOverride: ringManualOverride,
+                  },
+                  {
+                    onSuccess: (res) => {
+                      toast.success(`${res.updated} agente(s) atualizado(s) no anel.`);
+                      setRingModalOpen(false);
+                      onClear();
+                    },
+                    onError: (err) =>
+                      toast.error(err instanceof Error ? err.message : 'Erro ao atribuir agentes ao anel.'),
+                  },
+                );
+              }}
+            >
+              Aplicar
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted">
+            Aplicar anel de patch em <strong>{agents.length}</strong> agente(s) selecionado(s).
+          </p>
+          <SearchableSelect
+            label="Anel de Patch"
+            placeholder="Remover atribuição (usar padrão)"
+            searchPlaceholder="Buscar anel..."
+            value={selectedRingId}
+            onChange={setSelectedRingId}
+            options={(patchRings.data ?? [])
+              .slice()
+              .sort((a, b) => a.ringOrder - b.ringOrder)
+              .map((r) => ({
+                value: r.id,
+                label: `R${r.ringOrder} · ${r.name}`,
+                sublabel: `Deferral D+${r.deferralDays} · Soak ${r.soakHours}h`,
+                badge: r.isActive ? 'Ativo' : 'Inativo',
+                badgeTone: r.isActive ? 'success' : 'muted',
+              }))}
+          />
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={ringManualOverride}
+              onChange={(e) => setRingManualOverride(e.target.checked)}
+            />
+            <span>Marcar como override manual (ignora auto-atribuição por label)</span>
+          </label>
         </div>
       </Modal>
 

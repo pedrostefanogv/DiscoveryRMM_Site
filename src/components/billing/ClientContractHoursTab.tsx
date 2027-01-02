@@ -9,6 +9,7 @@ import {
   DataTable,
   EmptyState,
   ErrorDisplay,
+  HelpHint,
   Icon,
   Input,
   Loading,
@@ -560,6 +561,12 @@ export function ClientContractHoursTab({ clientId }: ClientContractHoursTabProps
                 <CardHeader
                   title="Consumo da Franquia (FIFO)"
                   subtitle="Ordem: Banco de Horas → Franquia Mensal → Pacotes Avulsos → Excedente/Plantão."
+                  action={
+                    <HelpHint title="Ordem determinística & Imutabilidade" align="right">
+                      <p><strong>FIFO:</strong> consome primeiro o saldo de rollover mais próximo do vencimento, depois a franquia mensal, pacotes avulsos e por fim excedente.</p>
+                      <p><strong>SHA-256:</strong> ao travar a competência, um hash imutável é gravado e os worklogs ficam bloqueados contra edição/exclusão (409).</p>
+                    </HelpHint>
+                  }
                 />
                 <MetricBar
                   label={`Franquia consumida (${formatHours(closing.includedConsumedMinutes)} / ${formatHours(activeContract.includedMinutesPerMonth)})`}
@@ -724,17 +731,24 @@ export function ClientContractHoursTab({ clientId }: ClientContractHoursTabProps
               { value: "USD", label: "USD ($)" },
             ]}
           />
-          <Input
-            label="Franquia mensal (horas)"
-            type="number"
-            value={String(Math.round(contractForm.includedMinutesPerMonth / 60))}
-            onChange={(e) =>
-              setContractForm((p) => ({
-                ...p,
-                includedMinutesPerMonth: (Number(e.target.value) || 0) * 60,
-              }))
-            }
-          />
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm font-medium text-muted-foreground">Franquia mensal (horas)</span>
+              <HelpHint title="Retainer / Franquia">
+                <p>Horas incluídas na mensalidade fixa antes de consumir pacotes avulsos ou gerar excedente.</p>
+              </HelpHint>
+            </div>
+            <Input
+              type="number"
+              value={String(Math.round(contractForm.includedMinutesPerMonth / 60))}
+              onChange={(e) =>
+                setContractForm((p) => ({
+                  ...p,
+                  includedMinutesPerMonth: (Number(e.target.value) || 0) * 60,
+                }))
+              }
+            />
+          </div>
           <Input
             label="Mensalidade (Retainer)"
             type="number"
@@ -757,18 +771,25 @@ export function ClientContractHoursTab({ clientId }: ClientContractHoursTabProps
               }))
             }
           />
-          <Input
-            label="Multiplicador plantão"
-            type="number"
-            step="0.1"
-            value={String(contractForm.emergencyMultiplier)}
-            onChange={(e) =>
-              setContractForm((p) => ({
-                ...p,
-                emergencyMultiplier: Number(e.target.value) || 2,
-              }))
-            }
-          />
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm font-medium text-muted-foreground">Multiplicador plantão</span>
+              <HelpHint title="Plantão / Emergência" align="right">
+                <p>Fator aplicado aos minutos classificados como <strong>Emergency</strong> (ex.: 2.0x = cada 1h consome 2h ponderadas).</p>
+              </HelpHint>
+            </div>
+            <Input
+              type="number"
+              step="0.1"
+              value={String(contractForm.emergencyMultiplier)}
+              onChange={(e) =>
+                setContractForm((p) => ({
+                  ...p,
+                  emergencyMultiplier: Number(e.target.value) || 2,
+                }))
+              }
+            />
+          </div>
           <label className="col-span-full flex items-center gap-2 text-sm">
             <input
               type="checkbox"
@@ -778,6 +799,9 @@ export function ClientContractHoursTab({ clientId }: ClientContractHoursTabProps
               }
             />
             <span>Habilitar banco de horas (rollover de saldo não usado)</span>
+            <HelpHint title="Rollover (Banco de Horas)">
+              <p>Transfere horas não utilizadas da franquia para o próximo mês, respeitando o teto acumulado e a validade em meses.</p>
+            </HelpHint>
           </label>
           {contractForm.rolloverEnabled && (
             <>
