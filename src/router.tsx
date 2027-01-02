@@ -49,6 +49,11 @@ const PatchesOverview = lazy(() => import('@/pages/patches/PatchesOverview'));
 const PatchesUpdatesPage = lazy(() => import('@/pages/patches/PatchesUpdatesPage'));
 const PatchesApprovals = lazy(() => import('@/pages/patches/PatchesApprovals'));
 const PatchesPolicy = lazy(() => import('@/pages/patches/PatchesPolicy'));
+const PatchesRingsPage = lazy(() => import('@/pages/patches/PatchesRingsPage'));
+const AssetsHubPage = lazy(() => import('@/pages/assets/AssetsHubPage'));
+const AssetScanPage = lazy(() => import('@/pages/assets/AssetScanPage'));
+const BillingHoursPage = lazy(() => import('@/pages/billing/BillingHoursPage'));
+const NetworkNocPage = lazy(() => import('@/pages/network/NetworkNocPage'));
 const SensorsHubPage = lazy(() => import('@/pages/sensors/SensorsHubPage'));
 const ScriptSensorEditorPage = lazy(() => import('@/pages/sensors/ScriptSensorEditorPage'));
 const PatchesCompliance = lazy(() => import('@/pages/patches/PatchesCompliance'));
@@ -323,6 +328,11 @@ export const routes: RouteObject[] = [
     path: '/public/tickets/:token',
     errorElement: <PageErrorBoundary />,
     element: <AuthLazyPage><PublicTicketReviewPage /></AuthLazyPage>,
+  },
+  {
+    path: '/a/:token',
+    errorElement: <PageErrorBoundary />,
+    element: <AuthLazyPage><AssetScanPage /></AuthLazyPage>,
   },
   {
     path: '/display',
@@ -779,6 +789,46 @@ export const routes: RouteObject[] = [
         element: (
           <PermissionGate anyOf={['patches.*', 'patches.read', 'admin.*']}>
             <LazyPage><PatchesPolicy /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'patches/rings',
+        element: (
+          <PermissionGate anyOf={['patches.*', 'patches.read', 'admin.*']}>
+            <LazyPage><PatchesRingsPage /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'assets',
+        element: (
+          <PermissionGate anyOf={['Assets.View', 'assets.view', 'assets.*', 'admin.*']}>
+            <LazyPage><AssetsHubPage /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'assets/scan',
+        element: (
+          <PermissionGate anyOf={['Assets.View', 'assets.view', 'assets.*', 'admin.*']}>
+            <LazyPage><AssetScanPage /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'billing/hours',
+        element: (
+          <PermissionGate anyOf={['Billing.View', 'billing.view', 'billing.*', 'admin.*']}>
+            <LazyPage><BillingHoursPage /></LazyPage>
+          </PermissionGate>
+        ),
+      },
+      {
+        path: 'network',
+        element: (
+          <PermissionGate anyOf={['NetworkDevices.View', 'networkdevices.view', 'networkdevices.*', 'admin.*']}>
+            <LazyPage><NetworkNocPage /></LazyPage>
           </PermissionGate>
         ),
       },

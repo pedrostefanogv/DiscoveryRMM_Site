@@ -78,6 +78,7 @@ vi.mock('@/hooks/useAgents', () => ({
   useRestartAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useShutdownAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useWakeOnLan: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSetBulkAgentsMachineType: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSetAgentMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSetBulkAgentsMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -208,9 +209,9 @@ describe('ClientDetail — abas de recursos', () => {
     expect(screen.getByText('1 ativo · 1 inativo')).toBeTruthy();
   });
 
-  it('troca para a aba Políticas e entrega o cliente atual ao componente', () => {
+  it('troca para a aba Políticas (dentro de Config & Docs) e entrega o cliente atual ao componente', () => {
     renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: /Políticas/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Config & Docs/ }));
     const policies = screen.getByTestId('scope-policies-tab');
     expect(policies.getAttribute('data-scope')).toBe('client');
     expect(policies.getAttribute('data-client-id')).toBe('c1');
@@ -218,9 +219,10 @@ describe('ClientDetail — abas de recursos', () => {
     expect(screen.queryByText('Inventário de software')).toBeNull();
   });
 
-  it('abre direto na aba Políticas pela querystring', () => {
+  it('abre direto na aba Políticas pela querystring legada', () => {
     renderPage('?tab=policies');
     expect(screen.getByTestId('scope-policies-tab')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Config & Docs/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tab', { name: /Políticas/ }).getAttribute('aria-selected')).toBe('true');
   });
 
@@ -231,8 +233,9 @@ describe('ClientDetail — abas de recursos', () => {
     expect(screen.queryByText('Site Matriz')).toBeNull();
   });
 
-  it('mostra os logs ao selecionar a aba Logs', () => {
+  it('mostra os logs ao selecionar Config & Docs → Logs', () => {
     renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: /Config & Docs/ }));
     fireEvent.click(screen.getByRole('tab', { name: /Logs/ }));
     expect(screen.getByText('Log do cliente')).toBeTruthy();
     expect(screen.queryByText('Site Matriz')).toBeNull();

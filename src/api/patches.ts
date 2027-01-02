@@ -83,6 +83,7 @@ export const patchesApi = {
       cursor?: string;
       limit?: number;
       search?: string;
+      source?: string;
     },
   ) =>
     api.get<PatchPendingList>(`${BASE}/pending`, {
@@ -91,6 +92,7 @@ export const patchesApi = {
       cursor: params?.cursor,
       limit: params?.limit,
       search: params?.search,
+      source: params?.source,
     }),
 
   approvals: (params?: {

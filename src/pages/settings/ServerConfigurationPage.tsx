@@ -43,6 +43,11 @@ import {
 } from "@/services/configurationApi";
 import { EmailSettingsCard } from "@/components/configuration/EmailSettingsCard";
 import {
+  AssetQrPublicModeSelector,
+  type HierarchicalAssetQrPublicMode,
+} from "@/components/configuration/AssetQrPublicModeSelector";
+import type { AssetQrPublicMode } from "@/api/assets";
+import {
   buildServerDraft,
   formatFieldValue,
   isBooleanToggleField,
@@ -1613,7 +1618,29 @@ export default function ServerConfigurationPage() {
           )}
         </Card>
 
-        {/* Tools MCP do chat do agent: apenas atalho para a governança */}
+        <div id="server-config-asset-qr" className={`scroll-mt-36 ${isSectionVisible("maintenance") ? "" : "hidden"}`}>
+          <AssetQrPublicModeSelector
+            scope="server"
+            value={
+              (String(serverQuery.data?.assetQrPublicMode ?? "AuthenticatedOnly") === "PublicMinimalTicket"
+                ? "PublicMinimalTicket"
+                : "AuthenticatedOnly") as HierarchicalAssetQrPublicMode
+            }
+            onChange={async (next) => {
+              const mode: AssetQrPublicMode =
+                next === "PublicMinimalTicket" ? "PublicMinimalTicket" : "AuthenticatedOnly";
+              try {
+                await patchMutation.mutateAsync({ assetQrPublicMode: mode });
+                clearPending(["assetQrPublicMode"]);
+                toast.success("Modo público de QR Code de ativos salvo.");
+                serverQuery.refetch();
+              } catch (error) {
+                toast.error(readApiError(error));
+              }
+            }}
+          />
+        </div>
+
         <Card id="server-config-mcp" className={`scroll-mt-36 ${isSectionVisible("mcp") ? "" : "hidden"}`}>
           <CardHeader
             title="Tools MCP (Ferramentas de IA)"

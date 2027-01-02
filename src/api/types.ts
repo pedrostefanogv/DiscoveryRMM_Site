@@ -212,6 +212,10 @@ export interface Agent {
   updatedAt: string;
   /** Preenchido apenas quando o agente está na lixeira (soft delete). */
   deletedAt?: string | null;
+  /** Anel de patch atribuído ao agente (Onda 1). */
+  patchRingId?: string | null;
+  patchRingName?: string | null;
+  patchRingManualOverride?: boolean;
   /** Reinício pendente (Windows Update, CBS, renomeação, arquivos em uso). */
   pendingReboot?: boolean;
   /** Motivos do reinício pendente (windows_update, cbs, file_rename, ...). */

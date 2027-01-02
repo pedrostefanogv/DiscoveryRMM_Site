@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Icon, PageHeader, type MaterialSymbolName } from "@/components/ui";
+import { Link } from "react-router-dom";
+import { Badge, Button, Icon, PageHeader, type MaterialSymbolName } from "@/components/ui";
 import PatchesInventory from "./PatchesInventory";
 import PatchesPending from "./PatchesPending";
 
 export type PatchesUpdatesTab = "inventory" | "pending";
+export type PatchSourceQuickFilter = "all" | "os" | "winget";
 
 interface PatchesUpdatesPageProps {
   initialTab?: PatchesUpdatesTab;
@@ -14,10 +16,17 @@ const TABS: { id: PatchesUpdatesTab; label: string; icon: MaterialSymbolName }[]
   { id: "pending", label: "Por agente (Pendências)", icon: "desktop_windows" },
 ];
 
+const SOURCE_FILTERS: { id: PatchSourceQuickFilter; label: string }[] = [
+  { id: "all", label: "Todos" },
+  { id: "os", label: "SO" },
+  { id: "winget", label: "Winget" },
+];
+
 export default function PatchesUpdatesPage({
   initialTab = "inventory",
 }: PatchesUpdatesPageProps) {
   const [activeTab, setActiveTab] = useState<PatchesUpdatesTab>(initialTab);
+  const [sourceFilter, setSourceFilter] = useState<PatchSourceQuickFilter>("all");
   const tabRefs = useRef<Record<PatchesUpdatesTab, HTMLButtonElement | null>>({
     inventory: null,
     pending: null,
@@ -50,7 +59,45 @@ export default function PatchesUpdatesPage({
       <PageHeader
         title="Atualizações e Pendências"
         description="Acompanhe atualizações por KB/pacote ou pendências por agente em um único painel."
-      />
+      >
+        <div
+          role="group"
+          aria-label="Filtrar origem da atualização"
+          className="flex items-center gap-1 rounded-xl border border-border bg-surface p-1"
+        >
+          {SOURCE_FILTERS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setSourceFilter(opt.id)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                sourceFilter === opt.id
+                  ? "bg-primary text-white"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <Link to="/patches/rings">
+          <Button variant="secondary" size="sm">
+            <Icon name="account_tree" className="h-4 w-4" />
+            Anéis de Patch
+          </Button>
+        </Link>
+      </PageHeader>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span>Origens:</span>
+        <Badge color="primary">Windows Update</Badge>
+        <Badge color="accent">Winget</Badge>
+        {sourceFilter !== "all" && (
+          <span className="text-foreground">
+            · Filtro rápido: <strong>{sourceFilter === "os" ? "SO" : "Winget"}</strong>
+          </span>
+        )}
+      </div>
 
       <div
         role="tablist"
@@ -90,8 +137,8 @@ export default function PatchesUpdatesPage({
         aria-labelledby={`patches-updates-tab-${activeTab}`}
         tabIndex={0}
       >
-        {activeTab === "inventory" && <PatchesInventory embedded />}
-        {activeTab === "pending" && <PatchesPending embedded />}
+        {activeTab === "inventory" && <PatchesInventory embedded sourceFilter={sourceFilter} />}
+        {activeTab === "pending" && <PatchesPending embedded sourceFilter={sourceFilter} />}
       </div>
     </div>
   );

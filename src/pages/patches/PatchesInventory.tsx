@@ -23,7 +23,10 @@ import {
   statusLabel,
 } from "./patchesUtils";
 
-export default function PatchesInventory({ embedded = false }: { embedded?: boolean } = {}) {
+export default function PatchesInventory({
+  embedded = false,
+  sourceFilter = "all",
+}: { embedded?: boolean; sourceFilter?: "all" | "os" | "winget" } = {}) {
   const navigate = useNavigate();
   const [scope, setScope] = useState<PatchScope>("global");
   const [selectedClientId, setSelectedClientId] = useState("");
@@ -135,6 +138,17 @@ export default function PatchesInventory({ embedded = false }: { embedded?: bool
 
   const scopeId = scope === "client" ? selectedClientId : scope === "site" ? selectedSiteId : undefined;
   const canQuery = scope === "global" || Boolean(scopeId);
+  const filteredItems = useMemo(() => {
+    const raw = list.data?.items ?? [];
+    if (sourceFilter === "all") return raw;
+    return raw.filter((item) => {
+      const isWinget =
+        item.updateType?.toLowerCase().includes("winget") ||
+        item.updateType?.toLowerCase().includes("third_party") ||
+        item.groupKey?.toLowerCase().startsWith("winget:");
+      return sourceFilter === "winget" ? Boolean(isWinget) : !isWinget;
+    });
+  }, [list.data?.items, sourceFilter]);
 
   const handleScan = async () => {
     try {
@@ -414,7 +428,7 @@ export default function PatchesInventory({ embedded = false }: { embedded?: bool
           <div className="p-4">
             <DataTable
               columns={columns}
-              data={list.data?.items ?? []}
+              data={filteredItems}
               keyExtractor={(item) => item.groupKey}
               showPagination={false}
               emptyMessage="Nenhuma atualização inventariada"
@@ -425,7 +439,7 @@ export default function PatchesInventory({ embedded = false }: { embedded?: bool
             page={pag.page}
             totalPages={1}
             onPageChange={() => {}}
-            itemLabel={`${list.data?.items.length ?? 0} atualização(ões)`}
+            itemLabel={`${filteredItems.length} atualização(ões)`}
             cursor={{
               hasPrev: pag.page > 1,
               hasNext: Boolean(list.data?.hasMore),

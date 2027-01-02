@@ -1365,6 +1365,14 @@ export default function AgentDetail() {
             {displayServerLabel}
           </span>
         )}
+        {a.patchRingId && (
+          <Badge color="primary">
+            <span className="flex items-center gap-1" title="Anel de Patch atribuído">
+              <Icon name="account_tree" className="h-3 w-3" />
+              {a.patchRingName || 'Anel de Patch'}
+            </span>
+          </Badge>
+        )}
         {isZeroTouchPending && (
           <>
             <Badge color="warning">Zero-Touch: aguardando aprovação</Badge>
@@ -2199,7 +2207,20 @@ export default function AgentDetail() {
                       )}
                     </dd>
                   </div>
-                  {isZeroTouchPending && (
+                  {a.patchRingId && (
+                    <div>
+                      <dt className="text-muted">Anel de Patch</dt>
+                      <dd className="mt-1">
+                        <Badge color="primary">
+                          <span className="flex items-center gap-1" title="Anel de Patch atribuído">
+                            <Icon name="account_tree" className="h-3 w-3" />
+                            {a.patchRingName || 'Anel de Patch'}
+                          </span>
+                        </Badge>
+                      </dd>
+                    </div>
+                  )}
+        {isZeroTouchPending && (
                     <div>
                       <dt className="text-muted">Zero-Touch Config Registration</dt>
                       <dd className="mt-1 flex items-center gap-2">

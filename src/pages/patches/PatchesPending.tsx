@@ -61,7 +61,10 @@ export function isPendingAgentOnline(agent: PatchPendingAgent, now: number): boo
   );
 }
 
-export default function PatchesPending({ embedded = false }: { embedded?: boolean } = {}) {
+export default function PatchesPending({
+  embedded = false,
+  sourceFilter = "all",
+}: { embedded?: boolean; sourceFilter?: "all" | "os" | "winget" } = {}) {
   const navigate = useNavigate();
   const [scope, setScope] = useState<PatchScope>("global");
   const [selectedClientId, setSelectedClientId] = useState("");
@@ -87,6 +90,7 @@ export default function PatchesPending({ embedded = false }: { embedded?: boolea
     cursor: pag.cursor,
     limit: pag.limit,
     search: searchApplied,
+    source: sourceFilter === "all" ? undefined : sourceFilter,
   });
   const scan = useScanPatchScope();
   const installApproved = useInstallApprovedWindowsUpdates();
@@ -286,6 +290,11 @@ export default function PatchesPending({ embedded = false }: { embedded?: boolea
       )}
 
       <div className="flex flex-wrap items-end gap-3">
+        {sourceFilter !== "all" && (
+          <Badge color={sourceFilter === "winget" ? "accent" : "primary"}>
+            Origem: {sourceFilter === "winget" ? "Winget" : "SO (Windows Update)"}
+          </Badge>
+        )}
         <Select
           label="Escopo"
           fullWidth={false}

@@ -74,6 +74,7 @@ vi.mock('@/hooks/useAgents', () => ({
   useRestartAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useShutdownAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useWakeOnLan: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSetBulkAgentsMachineType: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSetAgentMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSetBulkAgentsMaintenance: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -208,10 +209,11 @@ describe('SiteDetail — abas de recursos', () => {
     expect(screen.getByRole('tab', { name: /Políticas/ }).getAttribute('aria-selected')).toBe('true');
   });
 
-  it('abre direto na aba de logs pela querystring', () => {
+  it('abre direto na aba de logs pela querystring legada (?tab=logs)', () => {
     renderPage('?tab=logs');
     expect(screen.getByText('Log do site')).toBeTruthy();
-    expect(screen.getByRole('tab', { name: /Logs/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /Docs & Logs/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /^Logs$/ }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('cai em Info quando o ?tab= é inválido', () => {

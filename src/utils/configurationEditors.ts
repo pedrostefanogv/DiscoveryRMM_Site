@@ -765,6 +765,13 @@ export const serverEditableFields: EditableField[] = [
     description: "Janela (dias + horário no fuso escolhido; padrão UTC) em que patches e reboots podem executar; fora dela o agent adia o comando (deferred_to_window).",
   },
   {
+    key: "assetQrPublicMode",
+    label: "Modo público de QR Code de Ativos (CMDB)",
+    kind: "string",
+    group: "policy",
+    description: "AuthenticatedOnly (padrão seguro: exige login) ou PublicMinimalTicket (abertura mínima de chamado sem dados sensíveis).",
+  },
+  {
     key: "backgroundProcessingSettingsJson",
     label: "Processamento em Segundo Plano",
     kind: "json",
@@ -1130,6 +1137,13 @@ export const clientEditableFields: EditableField[] = [
     kind: "json",
     group: "policy",
     description: "Override da janela de manutenção do servidor; vazia = herda.",
+  },
+  {
+    key: "assetQrPublicMode",
+    label: "Modo público de QR Code de Ativos (CMDB)",
+    kind: "string",
+    group: "policy",
+    description: "Override do servidor: AuthenticatedOnly ou PublicMinimalTicket; vazio = herda do servidor.",
   },
   {
     key: "backgroundProcessingSettingsJson",

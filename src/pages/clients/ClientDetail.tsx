@@ -36,6 +36,9 @@ import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import { ScopePoliciesTab } from '@/components/automation/ScopePoliciesTab';
 import { ClientSsoSettingsTab } from './ClientSsoSettingsTab';
 import { ClientDisplaysTab } from './ClientDisplaysTab';
+import { ClientAssetsTab } from '@/components/assets/ClientAssetsTab';
+import { ClientContractHoursTab } from '@/components/billing/ClientContractHoursTab';
+import { ClientNetworkTab } from '@/components/network/ClientNetworkTab';
 import { ensureArray } from '@/utils/ensureArray';
 import { AlertScopeType } from '@/api';
 import type { Site, Agent, Ticket, LogEntry } from '@/api';
@@ -53,9 +56,17 @@ function scrollToSection(id: string) {
  * empurrava as abas para baixo da dobra. ?tab=sites/chamados/logs/agentes
  * continua funcionando como deep link.
  */
-type ClientTab = 'info' | 'sites' | 'chamados' | 'logs' | 'agentes' | 'policies' | 'arquivos' | 'displays' | 'sso';
+type ClientTab = 'info' | 'sites' | 'agentes' | 'rede' | 'ativos' | 'chamados' | 'billing' | 'config';
+type ClientConfigSubTab = 'policies' | 'arquivos' | 'logs' | 'displays' | 'sso';
 
-const CLIENT_TAB_IDS: ClientTab[] = ['info', 'sites', 'chamados', 'logs', 'agentes', 'policies', 'arquivos', 'displays', 'sso'];
+const CLIENT_CONFIG_SUBTAB_IDS: ClientConfigSubTab[] = ['policies', 'arquivos', 'logs', 'displays', 'sso'];
+const LEGACY_CLIENT_TAB_MAP: Record<string, ClientConfigSubTab> = {
+  policies: 'policies',
+  arquivos: 'arquivos',
+  logs: 'logs',
+  displays: 'displays',
+  sso: 'sso',
+};
 
 
 export default function ClientDetail() {
@@ -105,6 +116,24 @@ export default function ClientDetail() {
     'clients.*',
     'admin.*',
   ]);
+  const canViewBilling = hasAnyPermission([
+    'Billing.View',
+    'billing.view',
+    'billing.*',
+    'admin.*',
+  ]);
+  const canViewNetwork = hasAnyPermission([
+    'NetworkDevices.View',
+    'networkdevices.view',
+    'networkdevices.*',
+    'admin.*',
+  ]);
+  const canViewAssets = hasAnyPermission([
+    'Assets.View',
+    'assets.view',
+    'assets.*',
+    'admin.*',
+  ]);
   const canEditSso = hasAnyPermission([
     'ClientPortalSso.Edit',
     'Clients.Edit',
@@ -127,12 +156,34 @@ export default function ClientDetail() {
   const ticketsArray = useMemo(() => ensureArray<Ticket>(tickets.data), [tickets.data]);
   const logsArray = useMemo(() => ensureArray<LogEntry>(logs.data), [logs.data]);
 
-  // Aba ativa lida da querystring (?tab=sites, ?tab=agentes...). Valores
-  // desconhecidos caem em "info". Fica antes dos early returns (Rules of Hooks).
-  const activeTab = useMemo(
-    () => resolveDetailTab(searchParams.get('tab'), CLIENT_TAB_IDS, 'info'),
-    [searchParams],
+  const rawTab = searchParams.get('tab');
+  const legacySubTab = rawTab ? LEGACY_CLIENT_TAB_MAP[rawTab] : undefined;
+
+  const allowedClientTabIds = useMemo<ClientTab[]>(
+    () => [
+      'info',
+      'sites',
+      'agentes',
+      ...(canViewNetwork ? (['rede'] as const) : []),
+      ...(canViewAssets ? (['ativos'] as const) : []),
+      'chamados',
+      ...(canViewBilling ? (['billing'] as const) : []),
+      'config',
+    ],
+    [canViewNetwork, canViewAssets, canViewBilling],
   );
+
+  // Aba ativa lida da querystring (?tab=sites, ?tab=agentes...). Deep links
+  // legados (?tab=policies|arquivos|logs|displays|sso) redirecionam para Config & Docs.
+  const activeTab = useMemo<ClientTab>(
+    () => (legacySubTab ? 'config' : resolveDetailTab(rawTab, allowedClientTabIds, 'info')),
+    [legacySubTab, rawTab, allowedClientTabIds],
+  );
+
+  const activeConfigSubTab = useMemo<ClientConfigSubTab>(() => {
+    if (legacySubTab) return legacySubTab;
+    return resolveDetailTab(searchParams.get('subtab'), CLIENT_CONFIG_SUBTAB_IDS, 'policies');
+  }, [legacySubTab, searchParams]);
 
   // Rola até a seção pendente assim que a aba Info entra no DOM. O ref (e não
   // estado) evita um render extra: o valor só é lido no efeito.
@@ -147,17 +198,16 @@ export default function ClientDetail() {
     () => [
       { id: 'info', label: 'Info', icon: 'info' },
       { id: 'sites', label: 'Sites', icon: 'apartment', badge: sitesArray.length },
-      { id: 'chamados', label: 'Chamados', icon: 'confirmation_number', badge: ticketsArray.length },
-      { id: 'logs', label: 'Logs', icon: 'article', badge: logsArray.length },
       { id: 'agentes', label: 'Agentes', icon: 'desktop_windows', badge: agentsArray.length },
-      { id: 'policies', label: 'Políticas', icon: 'verified_user' },
-      { id: 'arquivos', label: 'Arquivos', icon: 'folder' },
-      { id: 'displays', label: 'TVs / Painéis', icon: 'desktop_windows' },
-      ...(canViewSso
-        ? [{ id: 'sso' as const, label: 'SSO & Portal', icon: 'verified_user' as const }]
+      ...(canViewNetwork ? [{ id: 'rede' as const, label: 'Rede / SNMP', icon: 'lan' as const }] : []),
+      ...(canViewAssets ? [{ id: 'ativos' as const, label: 'Ativos (CMDB)', icon: 'inventory_2' as const }] : []),
+      { id: 'chamados', label: 'Chamados', icon: 'confirmation_number', badge: ticketsArray.length },
+      ...(canViewBilling
+        ? [{ id: 'billing' as const, label: 'Contrato & Horas', icon: 'attach_money' as const }]
         : []),
+      { id: 'config', label: 'Config & Docs', icon: 'settings' },
     ],
-    [sitesArray.length, ticketsArray.length, logsArray.length, agentsArray.length, canViewSso],
+    [sitesArray.length, ticketsArray.length, agentsArray.length, canViewNetwork, canViewAssets, canViewBilling],
   );
 
   const clientName = client.data?.name ?? '';
@@ -212,6 +262,21 @@ export default function ClientDetail() {
         } else {
           next.set('tab', tab);
         }
+        if (tab !== 'config') {
+          next.delete('subtab');
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const handleSelectConfigSubTab = (subtab: ClientConfigSubTab) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('tab', 'config');
+        next.set('subtab', subtab);
         return next;
       },
       { replace: true },
@@ -561,13 +626,16 @@ export default function ClientDetail() {
           <SiteList key={c.id} embedded clientId={c.id} />
         )}
 
-        {activeTab === 'policies' && (
-          <ScopePoliciesTab
-            key={`client:${c.id}:policies`}
-            scope="client"
-            clientId={c.id}
-            clientName={c.name}
-          />
+        {activeTab === 'rede' && (
+          <ClientNetworkTab clientId={c.id} />
+        )}
+
+        {activeTab === 'ativos' && (
+          <ClientAssetsTab clientId={c.id} />
+        )}
+
+        {activeTab === 'billing' && canViewBilling && (
+          <ClientContractHoursTab clientId={c.id} />
         )}
 
         {activeTab === 'chamados' && (
@@ -577,15 +645,6 @@ export default function ClientDetail() {
             isLoading={tickets.isLoading}
             onSelect={(ticket) => navigate(`/tickets/${ticket.id}`)}
             onViewAll={() => navigate('/tickets')}
-          />
-        )}
-
-        {activeTab === 'logs' && (
-          <RecentLogsCard
-            logs={recentLogs}
-            total={logsArray.length}
-            isLoading={logs.isLoading}
-            onViewAll={() => navigate('/logs')}
           />
         )}
 
@@ -651,23 +710,77 @@ export default function ClientDetail() {
           </Card>
         )}
 
-        {activeTab === 'arquivos' && (
-          <Card>
-            <ScopedFilesTab scope={1} clientId={c.id} entityName={c.name} />
-          </Card>
-        )}
+        {activeTab === 'config' && (
+          <div className="space-y-4">
+            <div
+              role="tablist"
+              aria-label="Sub-abas de Configuração e Documentos"
+              className="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1"
+            >
+              {(
+                [
+                  { id: 'policies', label: 'Políticas', icon: 'verified_user' },
+                  { id: 'arquivos', label: 'Arquivos', icon: 'folder' },
+                  { id: 'logs', label: 'Logs', icon: 'article' },
+                  { id: 'displays', label: 'TVs / Painéis', icon: 'tv' },
+                  ...(canViewSso ? [{ id: 'sso' as const, label: 'SSO & Portal', icon: 'lock' as const }] : []),
+                ] as const
+              ).map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeConfigSubTab === sub.id}
+                  onClick={() => handleSelectConfigSubTab(sub.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    activeConfigSubTab === sub.id
+                      ? 'bg-primary text-white'
+                      : 'text-muted hover:text-foreground'
+                  }`}
+                >
+                  <Icon name={sub.icon} className="h-3.5 w-3.5" />
+                  {sub.label}
+                </button>
+              ))}
+            </div>
 
-        {activeTab === 'displays' && (
-          <ClientDisplaysTab clientId={c.id} clientName={c.name} />
-        )}
+            {activeConfigSubTab === 'policies' && (
+              <ScopePoliciesTab
+                key={`client:${c.id}:policies`}
+                scope="client"
+                clientId={c.id}
+                clientName={c.name}
+              />
+            )}
 
-        {activeTab === 'sso' && canViewSso && (
-          <ClientSsoSettingsTab
-            key={`client:${c.id}:sso`}
-            clientId={c.id}
-            clientName={c.name}
-            canEdit={canEditSso}
-          />
+            {activeConfigSubTab === 'arquivos' && (
+              <Card>
+                <ScopedFilesTab scope={1} clientId={c.id} entityName={c.name} />
+              </Card>
+            )}
+
+            {activeConfigSubTab === 'logs' && (
+              <RecentLogsCard
+                logs={recentLogs}
+                total={logsArray.length}
+                isLoading={logs.isLoading}
+                onViewAll={() => navigate('/logs')}
+              />
+            )}
+
+            {activeConfigSubTab === 'displays' && (
+              <ClientDisplaysTab clientId={c.id} clientName={c.name} />
+            )}
+
+            {activeConfigSubTab === 'sso' && canViewSso && (
+              <ClientSsoSettingsTab
+                key={`client:${c.id}:sso`}
+                clientId={c.id}
+                clientName={c.name}
+                canEdit={canEditSso}
+              />
+            )}
+          </div>
         )}
       </div>
 

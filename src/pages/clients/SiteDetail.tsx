@@ -33,6 +33,8 @@ import NotificationComposerModal, { type NotificationPayload } from '@/component
 import { TransferBeforeDeleteModal } from '@/components/agents/TransferBeforeDeleteModal';
 import { MaintenanceModeModal } from '@/components/agents/MaintenanceModeModal';
 import { ScopePoliciesTab } from '@/components/automation/ScopePoliciesTab';
+import { ClientAssetsTab } from '@/components/assets/ClientAssetsTab';
+import { SiteNetworkTab } from '@/components/network/SiteNetworkTab';
 import { isAgentOnlineNow } from '@/utils/agentStatus';
 import { ensureArray } from '@/utils/ensureArray';
 import { AlertScopeType } from '@/api';
@@ -49,9 +51,14 @@ function scrollToSection(id: string) {
  * customizados e é a aba PADRÃO (mesmo desenho do ClientDetail): era o bloco
  * que ficava acima da barra e empurrava as abas para baixo da dobra.
  */
-type SiteTab = 'info' | 'chamados' | 'logs' | 'agentes' | 'policies' | 'arquivos';
+type SiteTab = 'info' | 'agentes' | 'rede' | 'ativos' | 'chamados' | 'policies' | 'docs';
+type SiteDocsSubTab = 'arquivos' | 'logs';
 
-const SITE_TAB_IDS: SiteTab[] = ['info', 'chamados', 'logs', 'agentes', 'policies', 'arquivos'];
+const SITE_DOCS_SUBTAB_IDS: SiteDocsSubTab[] = ['arquivos', 'logs'];
+const LEGACY_SITE_TAB_MAP: Record<string, SiteDocsSubTab> = {
+  arquivos: 'arquivos',
+  logs: 'logs',
+};
 
 
 export default function SiteDetail() {
@@ -99,6 +106,8 @@ export default function SiteDetail() {
   // Enviar notificação é uma ação de execução no endpoint (Agents.Execute).
   const canNotifyAgents = hasAnyPermission(['Agents.Execute', 'Agents.Edit', 'agents.*', 'admin.*']);
   const canEditSite = hasAnyPermission(['Sites.Edit', 'sites.*', 'admin.*']);
+  const canViewNetwork = hasAnyPermission(['NetworkDevices.View', 'networkdevices.view', 'networkdevices.*', 'admin.*']);
+  const canViewAssets = hasAnyPermission(['Assets.View', 'assets.view', 'assets.*', 'admin.*']);
 
   useDashboardRealtime(
     { clientId: clientId!, siteId: siteId! },
@@ -110,16 +119,30 @@ export default function SiteDetail() {
   const ticketsArray = useMemo(() => ensureArray<Ticket>(tickets.data), [tickets.data]);
   const logsArray = useMemo(() => ensureArray<LogEntry>(logs.data), [logs.data]);
   const agentsArray = useMemo(() => ensureArray<Agent>(agents.data), [agents.data]);
+  const allowedSiteTabIds = useMemo<SiteTab[]>(
+    () => [
+      'info',
+      'agentes',
+      ...(canViewNetwork ? (['rede'] as const) : []),
+      ...(canViewAssets ? (['ativos'] as const) : []),
+      'chamados',
+      'policies',
+      'docs',
+    ],
+    [canViewNetwork, canViewAssets],
+  );
+
   const siteTabs = useMemo<DetailTab<SiteTab>[]>(
     () => [
       { id: 'info', label: 'Info', icon: 'info' },
-      { id: 'chamados', label: 'Chamados', icon: 'confirmation_number', badge: ticketsArray.length },
-      { id: 'logs', label: 'Logs', icon: 'article', badge: logsArray.length },
       { id: 'agentes', label: 'Agentes', icon: 'desktop_windows', badge: agentsArray.length },
+      ...(canViewNetwork ? [{ id: 'rede' as const, label: 'Rede / SNMP', icon: 'lan' as const }] : []),
+      ...(canViewAssets ? [{ id: 'ativos' as const, label: 'Ativos (CMDB)', icon: 'inventory_2' as const }] : []),
+      { id: 'chamados', label: 'Chamados', icon: 'confirmation_number', badge: ticketsArray.length },
       { id: 'policies', label: 'Políticas', icon: 'verified_user' },
-      { id: 'arquivos', label: 'Arquivos', icon: 'folder' },
+      { id: 'docs', label: 'Docs & Logs', icon: 'folder', badge: logsArray.length },
     ],
-    [ticketsArray.length, logsArray.length, agentsArray.length],
+    [ticketsArray.length, logsArray.length, agentsArray.length, canViewNetwork, canViewAssets],
   );
   const resolvedClientName = client.data?.name ?? '';
   const resolvedSiteName = site.data?.name ?? '';
@@ -140,12 +163,20 @@ export default function SiteDetail() {
     [agentsWithSite, selectedAgentIds],
   );
 
-  // Aba ativa lida da querystring (?tab=chamados, ?tab=agentes...). Valores
-  // desconhecidos caem em "info". Fica antes dos early returns (Rules of Hooks).
-  const activeTab = useMemo(
-    () => resolveDetailTab(searchParams.get('tab'), SITE_TAB_IDS, 'info'),
-    [searchParams],
+  const rawTab = searchParams.get('tab');
+  const legacyDocsSubTab = rawTab ? LEGACY_SITE_TAB_MAP[rawTab] : undefined;
+
+  // Aba ativa lida da querystring (?tab=chamados, ?tab=agentes...). Deep links
+  // legados (?tab=arquivos|logs) abrem Docs & Logs na sub-aba correspondente.
+  const activeTab = useMemo<SiteTab>(
+    () => (legacyDocsSubTab ? 'docs' : resolveDetailTab(rawTab, allowedSiteTabIds, 'info')),
+    [legacyDocsSubTab, rawTab, allowedSiteTabIds],
   );
+
+  const activeDocsSubTab = useMemo<SiteDocsSubTab>(() => {
+    if (legacyDocsSubTab) return legacyDocsSubTab;
+    return resolveDetailTab(searchParams.get('subtab'), SITE_DOCS_SUBTAB_IDS, 'arquivos');
+  }, [legacyDocsSubTab, searchParams]);
 
   // Rola até a seção pendente assim que a aba Info entra no DOM.
   useEffect(() => {
@@ -198,6 +229,21 @@ export default function SiteDetail() {
         } else {
           next.set('tab', tab);
         }
+        if (tab !== 'docs') {
+          next.delete('subtab');
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const handleSelectDocsSubTab = (subtab: SiteDocsSubTab) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('tab', 'docs');
+        next.set('subtab', subtab);
         return next;
       },
       { replace: true },
@@ -453,8 +499,11 @@ export default function SiteDetail() {
           label={`Logs ${range}`}
           value={dashboard.isLoading ? (logs.isLoading ? '—' : recentLogs.length) : dashboard.data?.logs.total ?? recentLogs.length}
           tone="accent"
-          onClick={() => goToTab('logs')}
-          active={activeTab === 'logs'}
+          onClick={() => {
+            handleSelectDocsSubTab('logs');
+            scrollToSection('site-tabs-tablist');
+          }}
+          active={activeTab === 'docs' && activeDocsSubTab === 'logs'}
         />
       </div>
 
@@ -554,6 +603,14 @@ export default function SiteDetail() {
           </div>
         )}
 
+        {activeTab === 'rede' && (
+          <SiteNetworkTab clientId={currentClient.id} siteId={currentSite.id} />
+        )}
+
+        {activeTab === 'ativos' && (
+          <ClientAssetsTab clientId={currentClient.id} siteId={currentSite.id} />
+        )}
+
         {activeTab === 'chamados' && (
           <RecentTicketsCard
             tickets={recentTickets}
@@ -562,16 +619,6 @@ export default function SiteDetail() {
             emptyMessage="Nenhum chamado neste site"
             onSelect={(ticket) => navigate(`/tickets/${ticket.id}`)}
             onViewAll={() => navigate('/tickets')}
-          />
-        )}
-
-        {activeTab === 'logs' && (
-          <RecentLogsCard
-            logs={recentLogs}
-            total={logsArray.length}
-            isLoading={logs.isLoading}
-            emptyMessage="Nenhum log registrado neste site"
-            onViewAll={() => navigate('/logs')}
           />
         )}
 
@@ -648,15 +695,58 @@ export default function SiteDetail() {
           />
         )}
 
-        {activeTab === 'arquivos' && (
-          <Card>
-            <ScopedFilesTab
-              scope={2}
-              clientId={currentClient.id}
-              siteId={currentSite.id}
-              entityName={currentSite.name}
-            />
-          </Card>
+        {activeTab === 'docs' && (
+          <div className="space-y-4">
+            <div
+              role="tablist"
+              aria-label="Sub-abas de Docs e Logs"
+              className="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1"
+            >
+              {(
+                [
+                  { id: 'arquivos', label: 'Arquivos', icon: 'folder' },
+                  { id: 'logs', label: 'Logs', icon: 'article' },
+                ] as const
+              ).map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeDocsSubTab === sub.id}
+                  onClick={() => handleSelectDocsSubTab(sub.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    activeDocsSubTab === sub.id
+                      ? 'bg-primary text-white'
+                      : 'text-muted hover:text-foreground'
+                  }`}
+                >
+                  <Icon name={sub.icon} className="h-3.5 w-3.5" />
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+
+            {activeDocsSubTab === 'arquivos' && (
+              <Card>
+                <ScopedFilesTab
+                  scope={2}
+                  clientId={currentClient.id}
+                  siteId={currentSite.id}
+                  entityName={currentSite.name}
+                />
+              </Card>
+            )}
+
+            {activeDocsSubTab === 'logs' && (
+              <RecentLogsCard
+                logs={recentLogs}
+                total={logsArray.length}
+                isLoading={logs.isLoading}
+                emptyMessage="Nenhum log registrado neste site"
+                onViewAll={() => navigate('/logs')}
+              />
+            )}
+          </div>
         )}
       </div>
 

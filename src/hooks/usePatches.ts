@@ -27,8 +27,14 @@ const KEYS = {
     scopeId?: string,
     cursor?: string,
   ) => [...KEYS.all, "inventory-agents", groupKey, scope, scopeId ?? null, cursor ?? null] as const,
-  pending: (scope: PatchScope, scopeId: string | undefined, cursor: string | undefined, search: string) =>
-    [...KEYS.all, "pending", scope, scopeId ?? null, cursor ?? null, search] as const,
+  pending: (
+    scope: PatchScope,
+    scopeId: string | undefined,
+    cursor: string | undefined,
+    search: string,
+    source?: string,
+  ) =>
+    [...KEYS.all, "pending", scope, scopeId ?? null, cursor ?? null, search, source ?? null] as const,
   approvals: (scopeType?: PatchApprovalScopeType, scopeId?: string, search?: string) =>
     [...KEYS.all, "approvals", scopeType ?? null, scopeId ?? null, search ?? ""] as const,
   audit: () => [...KEYS.all, "audit"] as const,
@@ -162,11 +168,18 @@ export function usePatchPending(params: {
   cursor?: string;
   limit?: number;
   search?: string;
+  source?: string;
 }) {
   const scopeId = resolveScopeId(params.scope, params.clientId, params.siteId);
   const enabled = params.scope === "global" || Boolean(scopeId);
   return useQuery({
-    queryKey: KEYS.pending(params.scope, scopeId, params.cursor, params.search ?? ""),
+    queryKey: KEYS.pending(
+      params.scope,
+      scopeId,
+      params.cursor,
+      params.search ?? "",
+      params.source,
+    ),
     queryFn: () =>
       patchesApi.pending({
         scope: params.scope,
@@ -174,6 +187,7 @@ export function usePatchPending(params: {
         cursor: params.cursor,
         limit: params.limit,
         search: params.search,
+        source: params.source,
       }),
     enabled,
     // Atualização automática da lista (ver comentário acima). O placeholderData

@@ -196,6 +196,8 @@ export interface TicketViewerPresence {
   lastSeenAt: string;
 }
 
+export type TicketWorklogRateType = "Normal" | "AfterHours" | "Emergency";
+
 export interface TicketWorklog {
   id: string;
   ticketId: string;
@@ -204,6 +206,8 @@ export interface TicketWorklog {
   minutes: number;
   description?: string | null;
   isBillable: boolean;
+  rateType?: TicketWorklogRateType;
+  worklogClosingId?: string | null;
   workDate: string;
   createdAt: string;
 }
@@ -219,6 +223,7 @@ export interface CreateTicketWorklogRequest {
   minutes: number;
   description?: string;
   isBillable?: boolean;
+  rateType?: TicketWorklogRateType;
   workDate?: string;
 }
 
@@ -226,6 +231,7 @@ export interface UpdateTicketWorklogRequest {
   minutes?: number;
   description?: string;
   isBillable?: boolean;
+  rateType?: TicketWorklogRateType;
   workDate?: string;
 }
 

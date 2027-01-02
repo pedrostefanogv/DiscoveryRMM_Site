@@ -33,6 +33,11 @@ import {
   Select,
   type MaterialSymbolName,
 } from "@/components/ui";
+import {
+  AssetQrPublicModeSelector,
+  type HierarchicalAssetQrPublicMode,
+} from "@/components/configuration/AssetQrPublicModeSelector";
+import type { AssetQrPublicMode } from "@/api/assets";
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import {
@@ -649,6 +654,41 @@ function ClientScopePanel({
             } catch (error) {
               toast.error(readEntityError(error, "client"));
               throw error;
+            }
+          }}
+        />
+      );
+    }
+
+    if (field.key === "assetQrPublicMode") {
+      const rawLocal = localQuery.data?.[field.key];
+      const isOverride = rawLocal !== null && rawLocal !== undefined && String(rawLocal).trim() !== "";
+      const effectiveRaw = String(getEffectiveValue(effectiveQuery.data, field.key) ?? "AuthenticatedOnly");
+      const inheritedMode: AssetQrPublicMode =
+        effectiveRaw === "PublicMinimalTicket" ? "PublicMinimalTicket" : "AuthenticatedOnly";
+      const currentValue: HierarchicalAssetQrPublicMode = isOverride
+        ? (String(rawLocal) === "PublicMinimalTicket" ? "PublicMinimalTicket" : "AuthenticatedOnly")
+        : "InheritServer";
+
+      return (
+        <AssetQrPublicModeSelector
+          key={field.key}
+          scope="client"
+          value={currentValue}
+          inheritedValue={inheritedMode}
+          disabled={!canEditField}
+          onChange={async (next) => {
+            try {
+              const payloadValue = next === "InheritServer" ? null : next;
+              await patchMutation.mutateAsync({ clientId, payload: { [field.key]: payloadValue } });
+              setInherits((prev) => ({ ...prev, [field.key]: next === "InheritServer" }));
+              toast.success(
+                next === "InheritServer"
+                  ? "Override removido: QR Code voltou a herdar do servidor."
+                  : "Modo público de QR Code atualizado para este cliente.",
+              );
+            } catch (error) {
+              toast.error(readEntityError(error, "client"));
             }
           }}
         />
