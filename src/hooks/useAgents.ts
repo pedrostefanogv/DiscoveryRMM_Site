@@ -632,9 +632,15 @@ export function useUpdateAgent() {
 export function useDeleteAgent() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => agentsApi.delete(id),
+    mutationFn: (
+      input: string | { id: string; linkedAssetAction?: "Retire" | "KeepActive" | "DeleteAsset" },
+    ) =>
+      typeof input === "string"
+        ? agentsApi.delete(input)
+        : agentsApi.delete(input.id, input.linkedAssetAction),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: KEYS.all });
+      qc.invalidateQueries({ queryKey: ["assets"] });
     },
   });
 }

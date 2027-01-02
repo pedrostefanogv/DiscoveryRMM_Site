@@ -274,8 +274,10 @@ export const networkApi = {
   updateDevice: (id: string, body: Partial<CreateNetworkDeviceRequest> & { isEnabled?: boolean }) =>
     api.put<NetworkDevice>(`${BASE}/devices/${encodeURIComponent(id)}`, body),
 
-  deleteDevice: (id: string) =>
-    api.del<void>(`${BASE}/devices/${encodeURIComponent(id)}`),
+  deleteDevice: (id: string, linkedAssetAction?: "Retire" | "KeepActive" | "DeleteAsset") => {
+    const query = linkedAssetAction ? `?linkedAssetAction=${encodeURIComponent(linkedAssetAction)}` : "";
+    return api.del<void>(`${BASE}/devices/${encodeURIComponent(id)}${query}`);
+  },
 
   listInterfaces: (deviceId: string) =>
     api.get<NetworkDeviceInterface[]>(`${BASE}/devices/${encodeURIComponent(deviceId)}/interfaces`),

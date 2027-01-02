@@ -11,6 +11,15 @@ vi.mock("@/hooks/useAgents", () => ({
   useAgentsBySite: () => ({ data: [{ id: "ag-1", hostname: "SRV-PROBE-01" }] }),
 }));
 
+vi.mock("@/hooks/useConfigurationApi", () => ({
+  useClientEffectiveConfig: () => ({
+    data: {
+      assetAutoTagNetworkDevices: true,
+      assetOnSourceDeletePolicy: "Ask",
+    },
+  }),
+}));
+
 const approveMock = vi.fn().mockResolvedValue({});
 
 vi.mock("@/hooks/useNetwork", () => ({

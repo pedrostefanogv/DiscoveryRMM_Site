@@ -46,7 +46,12 @@ import {
   AssetQrPublicModeSelector,
   type HierarchicalAssetQrPublicMode,
 } from "@/components/configuration/AssetQrPublicModeSelector";
-import type { AssetQrPublicMode } from "@/api/assets";
+import { AssetAutoTagPolicyCard } from "@/components/configuration/AssetAutoTagPolicyCard";
+import type {
+  AssetOnSourceDeletePolicy,
+  AssetQrPublicMode,
+  AssetTagFormat,
+} from "@/api/assets";
 import {
   buildServerDraft,
   formatFieldValue,
@@ -82,7 +87,16 @@ interface FormValues {
  * desabilitar por tool e por escopo, com rate limit/timeout/lock). O card
  * "Tools MCP" desta página virou apenas um atalho para lá.
  */
-const SERVER_SEPARATE_POLICY_KEYS = new Set(["maintenanceWindowJson"]);
+const SERVER_SEPARATE_POLICY_KEYS = new Set([
+  "maintenanceWindowJson",
+  "assetQrPublicMode",
+  "assetAutoTagAgents",
+  "assetAutoTagNetworkDevices",
+  "assetTagFormat",
+  "assetTagPrefixAgents",
+  "assetTagPrefixNetwork",
+  "assetOnSourceDeletePolicy",
+]);
 
 /**
  * Campos de acesso remoto que ganharam TELA PRÓPRIA e por isso saem da seção
@@ -120,7 +134,7 @@ type SectionKey =
 const SERVER_SECTION_ENTRIES: { key: SectionKey; label: string; keywords: string }[] = [
   { key: "features", label: "Funcionalidades", keywords: "modulos sensores descoberta p2p cloud chat ia suporte zero touch" },
   { key: "policy", label: "Loja de apps", keywords: "app store politica aplicativos" },
-  { key: "maintenance", label: "Manutenção", keywords: "janela patches reboot horario fuso" },
+  { key: "maintenance", label: "Manutenção", keywords: "janela patches reboot horario fuso ativos cmdb qr qrcode etiqueta patrimonio" },
   { key: "mcp", label: "Tools MCP", keywords: "ia ferramentas mcp chat allowlist" },
   { key: "remoteAccess", label: "Acesso remoto", keywords: "autorizacao consentimento banner desktop timeout" },
   { key: "agent", label: "Agente", keywords: "heartbeat inventario offline aba inicial" },
@@ -1633,6 +1647,37 @@ export default function ServerConfigurationPage() {
                 await patchMutation.mutateAsync({ assetQrPublicMode: mode });
                 clearPending(["assetQrPublicMode"]);
                 toast.success("Modo público de QR Code de ativos salvo.");
+                serverQuery.refetch();
+              } catch (error) {
+                toast.error(readApiError(error));
+              }
+            }}
+          />
+        </div>
+
+        <div id="server-config-asset-auto-tag" className={`scroll-mt-36 ${isSectionVisible("maintenance") ? "" : "hidden"}`}>
+          <AssetAutoTagPolicyCard
+            scope="server"
+            values={{
+              assetAutoTagAgents: Boolean(serverQuery.data?.assetAutoTagAgents),
+              assetAutoTagNetworkDevices: Boolean(serverQuery.data?.assetAutoTagNetworkDevices),
+              assetTagFormat:
+                (String(serverQuery.data?.assetTagFormat ?? "Sequential") === "RandomCode"
+                  ? "RandomCode"
+                  : "Sequential") as AssetTagFormat,
+              assetTagPrefixAgents: String(serverQuery.data?.assetTagPrefixAgents ?? "AGT"),
+              assetTagPrefixNetwork: String(serverQuery.data?.assetTagPrefixNetwork ?? "NET"),
+              assetOnSourceDeletePolicy: (["Ask", "Retire", "KeepActive", "DeleteAsset"].includes(
+                String(serverQuery.data?.assetOnSourceDeletePolicy ?? "Ask"),
+              )
+                ? String(serverQuery.data?.assetOnSourceDeletePolicy)
+                : "Ask") as AssetOnSourceDeletePolicy,
+            }}
+            onPatch={async (patch) => {
+              try {
+                await patchMutation.mutateAsync(patch);
+                clearPending(Object.keys(patch));
+                toast.success("Política de etiquetas automáticas salva.");
                 serverQuery.refetch();
               } catch (error) {
                 toast.error(readApiError(error));

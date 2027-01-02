@@ -37,7 +37,12 @@ import {
   AssetQrPublicModeSelector,
   type HierarchicalAssetQrPublicMode,
 } from "@/components/configuration/AssetQrPublicModeSelector";
-import type { AssetQrPublicMode } from "@/api/assets";
+import type {
+  AssetOnSourceDeletePolicy,
+  AssetQrPublicMode,
+  AssetTagFormat,
+} from "@/api/assets";
+import { AssetAutoTagPolicyCard } from "@/components/configuration/AssetAutoTagPolicyCard";
 import { useClients } from "@/hooks/useClients";
 import { useSites } from "@/hooks/useSites";
 import {
@@ -693,6 +698,98 @@ function ClientScopePanel({
           }}
         />
       );
+    }
+
+    if (field.key === "assetAutoTagAgents") {
+      const pickBool = (k: string): boolean | null => {
+        const raw = localQuery.data?.[k];
+        if (raw === null || raw === undefined || String(raw).trim() === "") return null;
+        return String(raw) === "true" || raw === true;
+      };
+      const pickStr = (k: string): string | null => {
+        const raw = localQuery.data?.[k];
+        if (raw === null || raw === undefined || String(raw).trim() === "") return null;
+        return String(raw);
+      };
+      const effBool = (k: string, fallback = false) => {
+        const v = getEffectiveValue(effectiveQuery.data, k);
+        return v === true || String(v) === "true" ? true : v === false || String(v) === "false" ? false : fallback;
+      };
+      const effStr = (k: string, fallback: string) => {
+        const v = getEffectiveValue(effectiveQuery.data, k);
+        return v !== null && v !== undefined && String(v).trim() !== "" ? String(v) : fallback;
+      };
+      const effFormat = (effStr("assetTagFormat", "Sequential") === "RandomCode"
+        ? "RandomCode"
+        : "Sequential") as AssetTagFormat;
+      const effPolicy = (["Ask", "Retire", "KeepActive", "DeleteAsset"].includes(
+        effStr("assetOnSourceDeletePolicy", "Ask"),
+      )
+        ? effStr("assetOnSourceDeletePolicy", "Ask")
+        : "Ask") as AssetOnSourceDeletePolicy;
+
+      const ovFormat = pickStr("assetTagFormat");
+      const ovPolicy = pickStr("assetOnSourceDeletePolicy");
+
+      return (
+        <AssetAutoTagPolicyCard
+          key={field.key}
+          scope="client"
+          disabled={!canEditField}
+          values={{
+            assetAutoTagAgents: pickBool("assetAutoTagAgents") ?? effBool("assetAutoTagAgents", false),
+            assetAutoTagNetworkDevices:
+              pickBool("assetAutoTagNetworkDevices") ?? effBool("assetAutoTagNetworkDevices", false),
+            assetTagFormat: (ovFormat === "RandomCode" ? "RandomCode" : ovFormat === "Sequential" ? "Sequential" : effFormat),
+            assetTagPrefixAgents: pickStr("assetTagPrefixAgents") ?? effStr("assetTagPrefixAgents", "AGT"),
+            assetTagPrefixNetwork: pickStr("assetTagPrefixNetwork") ?? effStr("assetTagPrefixNetwork", "NET"),
+            assetOnSourceDeletePolicy: (ovPolicy && ["Ask", "Retire", "KeepActive", "DeleteAsset"].includes(ovPolicy)
+              ? ovPolicy
+              : effPolicy) as AssetOnSourceDeletePolicy,
+          }}
+          overrides={{
+            assetAutoTagAgents: pickBool("assetAutoTagAgents"),
+            assetAutoTagNetworkDevices: pickBool("assetAutoTagNetworkDevices"),
+            assetTagFormat: ovFormat as AssetTagFormat | null,
+            assetTagPrefixAgents: pickStr("assetTagPrefixAgents"),
+            assetTagPrefixNetwork: pickStr("assetTagPrefixNetwork"),
+            assetOnSourceDeletePolicy: ovPolicy as AssetOnSourceDeletePolicy | null,
+          }}
+          inheritedValues={{
+            assetAutoTagAgents: effBool("assetAutoTagAgents", false),
+            assetAutoTagNetworkDevices: effBool("assetAutoTagNetworkDevices", false),
+            assetTagFormat: effFormat,
+            assetTagPrefixAgents: effStr("assetTagPrefixAgents", "AGT"),
+            assetTagPrefixNetwork: effStr("assetTagPrefixNetwork", "NET"),
+            assetOnSourceDeletePolicy: effPolicy,
+          }}
+          onPatch={async (patch) => {
+            try {
+              await patchMutation.mutateAsync({ clientId, payload: patch });
+              setInherits((prev) => {
+                const next = { ...prev };
+                for (const [k, v] of Object.entries(patch)) {
+                  next[k] = v === null;
+                }
+                return next;
+              });
+              toast.success("Política de etiquetas automáticas atualizada para este cliente.");
+            } catch (error) {
+              toast.error(readEntityError(error, "client"));
+            }
+          }}
+        />
+      );
+    }
+
+    if (
+      field.key === "assetAutoTagNetworkDevices" ||
+      field.key === "assetTagFormat" ||
+      field.key === "assetTagPrefixAgents" ||
+      field.key === "assetTagPrefixNetwork" ||
+      field.key === "assetOnSourceDeletePolicy"
+    ) {
+      return null;
     }
 
     if (field.key === "backgroundProcessingSettingsJson") {

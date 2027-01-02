@@ -1118,3 +1118,31 @@ describe("cofre TPM (tpmRecoveryEnabled)", () => {
     ).toBeNull();
   });
 });
+
+describe("etiquetas automáticas CMDB (Servidor -> Cliente apenas)", () => {
+  const AUTO_TAG_KEYS = [
+    "assetAutoTagAgents",
+    "assetAutoTagNetworkDevices",
+    "assetTagFormat",
+    "assetTagPrefixAgents",
+    "assetTagPrefixNetwork",
+    "assetOnSourceDeletePolicy",
+  ] as const;
+
+  it("expõe os 6 campos em servidor e cliente, mas NÃO em site", () => {
+    for (const key of AUTO_TAG_KEYS) {
+      expect(
+        serverEditableFields.filter((f) => f.key === key),
+        `serverEditableFields deve conter exatamente 1x ${key}`,
+      ).toHaveLength(1);
+      expect(
+        clientEditableFields.filter((f) => f.key === key),
+        `clientEditableFields deve conter exatamente 1x ${key}`,
+      ).toHaveLength(1);
+      expect(
+        siteEditableFields.filter((f) => f.key === key),
+        `siteEditableFields NÃO deve conter ${key}`,
+      ).toHaveLength(0);
+    }
+  });
+});

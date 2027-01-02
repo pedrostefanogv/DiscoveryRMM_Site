@@ -4,9 +4,17 @@ const BASE = "/api/v1/assets";
 const PUBLIC_BASE = "/api/v1/public/assets/qr";
 
 export type AssetCategory =
+  | "Workstation"
+  | "ServerHardware"
   | "Monitor"
   | "Mobile"
   | "Peripheral"
+  | "Firewall"
+  | "Switch"
+  | "AccessPoint"
+  | "Printer"
+  | "Ups"
+  | "Hypervisor"
   | "LicenseM365"
   | "LicenseSoftware"
   | "Domain"
@@ -15,11 +23,57 @@ export type AssetCategory =
   | "Warranty"
   | "NetworkHardware"
   | "Furniture"
-  | "Other";
+  | "Other"
+  | (string & {});
 
 export type AssetStatus = "Active" | "InStock" | "Maintenance" | "Retired" | "Lost";
 
 export type AssetQrPublicMode = "AuthenticatedOnly" | "PublicMinimalTicket";
+export type AssetOrigin = "manual" | "agent" | "network";
+export type AssetTagFormat = "Sequential" | "RandomCode";
+export type AssetOnSourceDeletePolicy = "Ask" | "Retire" | "KeepActive" | "DeleteAsset";
+export type LinkedAssetDeleteAction = "Retire" | "KeepActive" | "DeleteAsset";
+
+export interface AssetCategoryRecord {
+  id: string;
+  clientId?: string | null;
+  key: string;
+  name: string;
+  defaultPrefix: string;
+  icon?: string | null;
+  isSystem: boolean;
+  isActive: boolean;
+  displayOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UpsertAssetCategoryRequest {
+  clientId?: string | null;
+  key: string;
+  name: string;
+  defaultPrefix: string;
+  icon?: string | null;
+  isActive?: boolean;
+  displayOrder?: number;
+}
+
+export interface AssetUntaggedSummary {
+  untaggedAgents: number;
+  untaggedNetworkDevices: number;
+}
+
+export interface AssetSyncManagedRequest {
+  clientId: string;
+  includeAgents: boolean;
+  includeNetworkDevices: boolean;
+}
+
+export interface AssetSyncManagedResult {
+  createdAgents: number;
+  createdNetworkDevices: number;
+  createdAssets: Asset[];
+}
 
 export interface Asset {
   id: string;
@@ -49,6 +103,7 @@ export interface Asset {
   networkDeviceName?: string | null;
   notes?: string | null;
   metadataJson?: string | null;
+  origin?: AssetOrigin | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -106,8 +161,9 @@ export const assetsApi = {
   list: (params?: {
     clientId?: string;
     siteId?: string;
-    category?: AssetCategory | "";
+    category?: AssetCategory | string;
     status?: AssetStatus | "";
+    origin?: AssetOrigin | "";
     search?: string;
     expiringWithinDays?: number;
   }) =>
@@ -116,6 +172,7 @@ export const assetsApi = {
       siteId: params?.siteId,
       category: params?.category || undefined,
       status: params?.status || undefined,
+      origin: params?.origin || undefined,
       search: params?.search || undefined,
       expiringInDays: params?.expiringWithinDays,
     }),
@@ -180,4 +237,22 @@ export const assetsApi = {
       body,
       { auth: false },
     ),
+
+  listCategories: (clientId?: string) =>
+    api.get<AssetCategoryRecord[]>(`${BASE}/categories`, { clientId }),
+
+  createCategory: (body: UpsertAssetCategoryRequest) =>
+    api.post<AssetCategoryRecord>(`${BASE}/categories`, body),
+
+  updateCategory: (id: string, body: Partial<UpsertAssetCategoryRequest>) =>
+    api.put<AssetCategoryRecord>(`${BASE}/categories/${encodeURIComponent(id)}`, body),
+
+  deleteCategory: (id: string) =>
+    api.del<void>(`${BASE}/categories/${encodeURIComponent(id)}`),
+
+  getUntaggedSummary: (clientId: string) =>
+    api.get<AssetUntaggedSummary>(`${BASE}/untagged-summary`, { clientId }),
+
+  syncManaged: (body: AssetSyncManagedRequest) =>
+    api.post<AssetSyncManagedResult>(`${BASE}/sync-managed`, body),
 };

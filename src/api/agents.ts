@@ -145,7 +145,10 @@ export const agentsApi = {
   update: (id: string, data: UpdateAgentRequest) =>
     api.put<Agent>(`${BASE}/${id}`, data),
 
-  delete: (id: string) => api.del<void>(`${BASE}/${id}`),
+  delete: (id: string, linkedAssetAction?: "Retire" | "KeepActive" | "DeleteAsset") => {
+    const query = linkedAssetAction ? `?linkedAssetAction=${encodeURIComponent(linkedAssetAction)}` : "";
+    return api.del<void>(`${BASE}/${id}${query}`);
+  },
 
   /** Lixeira: agentes soft-deleted (paginado), opcionalmente por cliente/site. */
   listDeleted: (

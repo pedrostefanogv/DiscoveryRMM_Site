@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import {
   Badge,
@@ -20,6 +20,7 @@ import {
 } from "@/components/ui";
 import { useAuthorization } from "@/auth/authorization";
 import { useAgentsBySite } from "@/hooks/useAgents";
+import { useClientEffectiveConfig } from "@/hooks/useConfigurationApi";
 import {
   useApproveNetworkCandidate,
   useCreateNetworkCredential,
@@ -101,12 +102,27 @@ export function SiteNetworkTab({ clientId, siteId }: SiteNetworkTabProps) {
 
   const [discoverModalOpen, setDiscoverModalOpen] = useState(false);
   const [discoverSubnets, setDiscoverSubnets] = useState("");
+  const [deleteTargetDevice, setDeleteTargetDevice] = useState<NetworkDevice | null>(null);
+  const [linkedAssetAction, setLinkedAssetAction] = useState<"Retire" | "KeepActive" | "DeleteAsset">("Retire");
 
   const { hasAnyPermission } = useAuthorization();
   const canCreate = hasAnyPermission(["NetworkDevices.Create", "networkdevices.*", "admin.*"]);
   const canEdit = hasAnyPermission(["NetworkDevices.Edit", "networkdevices.*", "admin.*"]);
   const canDelete = hasAnyPermission(["NetworkDevices.Delete", "networkdevices.*", "admin.*"]);
   const canExecute = hasAnyPermission(["NetworkDevices.Execute", "networkdevices.*", "admin.*"]);
+  const canViewClientConfig = hasAnyPermission(["ClientConfig.View", "clientconfig.*", "admin.*"]);
+
+  const effectiveConfigQuery = useClientEffectiveConfig(canViewClientConfig ? clientId : "");
+  const effectiveDeletePolicy = String(
+    effectiveConfigQuery.data?.assetOnSourceDeletePolicy ?? "Ask",
+  );
+  const shouldAskOnDelete = effectiveDeletePolicy === "Ask";
+
+  useEffect(() => {
+    if (effectiveConfigQuery.data) {
+      setCreateAssetOnApprove(Boolean(effectiveConfigQuery.data.assetAutoTagNetworkDevices));
+    }
+  }, [effectiveConfigQuery.data]);
 
   const probeQuery = useSiteProbeConfig(siteId);
   const candidatesQuery = useNetworkCandidates(siteId, "Pending");
@@ -358,6 +374,9 @@ export function SiteNetworkTab({ clientId, siteId }: SiteNetworkTabProps) {
                   onChange={(e) => setCreateAssetOnApprove(e.target.checked)}
                 />
                 <span>Criar também no CMDB</span>
+                <HelpHint title="Etiqueta CMDB automática" align="right">
+                  <p>Quando marcado, o equipamento aprovado recebe automaticamente um ativo 1:1 no CMDB com etiqueta de patrimônio e QR Code.</p>
+                </HelpHint>
               </label>
             }
           />
@@ -510,14 +529,8 @@ export function SiteNetworkTab({ clientId, siteId }: SiteNetworkTabProps) {
                           title="Excluir equipamento"
                           onClick={(e) => {
                             e.stopPropagation();
-                            void deleteDevice
-                              .mutateAsync(d.id)
-                              .then(() => toast.success("Equipamento removido."))
-                              .catch((err) =>
-                                toast.error(
-                                  err instanceof Error ? err.message : "Erro ao remover equipamento.",
-                                ),
-                              );
+                            setLinkedAssetAction("Retire");
+                            setDeleteTargetDevice(d);
                           }}
                           className="text-muted hover:text-danger"
                         >
@@ -760,6 +773,69 @@ export function SiteNetworkTab({ clientId, siteId }: SiteNetworkTabProps) {
               ...credentials.map((c) => ({ value: c.id, label: `${c.name} (${c.protocol})` })),
             ]}
           />
+        </div>
+      </Modal>
+
+      {/* Delete NetworkDevice + Linked Asset Policy Modal */}
+      <Modal
+        open={Boolean(deleteTargetDevice)}
+        onClose={() => setDeleteTargetDevice(null)}
+        title={`Excluir ${deleteTargetDevice?.name ?? "equipamento"}`}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setDeleteTargetDevice(null)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleteDevice.isPending}
+              onClick={() => {
+                if (!deleteTargetDevice) return;
+                const actionToSend = shouldAskOnDelete
+                  ? linkedAssetAction
+                  : (["Retire", "KeepActive", "DeleteAsset"].includes(effectiveDeletePolicy)
+                      ? (effectiveDeletePolicy as "Retire" | "KeepActive" | "DeleteAsset")
+                      : undefined);
+                void deleteDevice
+                  .mutateAsync({ id: deleteTargetDevice.id, linkedAssetAction: actionToSend })
+                  .then(() => {
+                    toast.success("Equipamento removido.");
+                    setDeleteTargetDevice(null);
+                  })
+                  .catch((err) =>
+                    toast.error(err instanceof Error ? err.message : "Erro ao remover equipamento."),
+                  );
+              }}
+            >
+              Confirmar Exclusão
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-muted">
+            O que deseja fazer caso exista um ativo (etiqueta QR) no CMDB vinculado a{" "}
+            <strong className="text-foreground">{deleteTargetDevice?.name}</strong>?
+          </p>
+          {shouldAskOnDelete ? (
+            <Select
+              label="Ação sobre o ativo vinculado"
+              value={linkedAssetAction}
+              onChange={(e) =>
+                setLinkedAssetAction(e.target.value as "Retire" | "KeepActive" | "DeleteAsset")
+              }
+              options={[
+                { value: "Retire", label: "Desativar ativo (preserva histórico e QR — recomendado)" },
+                { value: "KeepActive", label: "Manter Ativo e desvincular do equipamento" },
+                { value: "DeleteAsset", label: "Excluir também o ativo (soft-delete)" },
+              ]}
+            />
+          ) : (
+            <p className="text-xs text-muted">
+              Política configurada para este cliente:{" "}
+              <strong className="text-foreground">{effectiveDeletePolicy}</strong>.
+            </p>
+          )}
         </div>
       </Modal>
     </div>

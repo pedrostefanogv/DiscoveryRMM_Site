@@ -19,11 +19,14 @@ import {
 } from "@/components/ui";
 import { useAuthorization } from "@/auth/authorization";
 import {
+  useAssetCategories,
   useAssets,
   useAssetSummary,
+  useAssetUntaggedSummary,
   useCreateAsset,
   useDeleteAsset,
   useRotateAssetQrToken,
+  useSyncManagedAssets,
   useUpdateAsset,
 } from "@/hooks/useAssets";
 import { useClients } from "@/hooks/useClients";
@@ -31,8 +34,16 @@ import { useSites } from "@/hooks/useSites";
 import { useAgentsByClient } from "@/hooks/useAgents";
 import { ensureArray } from "@/utils/ensureArray";
 import { formatDate } from "@/utils/format";
-import type { Asset, AssetCategory, AssetStatus, UpsertAssetRequest } from "@/api/assets";
+import type {
+  Asset,
+  AssetCategory,
+  AssetCategoryRecord,
+  AssetOrigin,
+  AssetStatus,
+  UpsertAssetRequest,
+} from "@/api/assets";
 import { QrLabelPrintModal } from "./QrLabelPrintModal";
+import { AssetCategoriesModal } from "./AssetCategoriesModal";
 
 const CATEGORY_OPTIONS: Array<{ value: AssetCategory; label: string }> = [
   { value: "Monitor", label: "Monitor" },
@@ -82,11 +93,14 @@ interface ClientAssetsTabProps {
 
 export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<"" | AssetCategory>("");
+  const [categoryFilter, setCategoryFilter] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<"" | AssetStatus>("");
+  const [originFilter, setOriginFilter] = useState<"" | AssetOrigin>("");
   const [expiringFilter, setExpiringFilter] = useState<number | undefined>(undefined);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [qrOverrideAssets, setQrOverrideAssets] = useState<Asset[] | null>(null);
+  const [categoriesModalOpen, setCategoriesModalOpen] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Asset | null>(null);
@@ -110,10 +124,13 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
     siteId,
     category: categoryFilter,
     status: statusFilter,
+    origin: originFilter,
     search: search.trim() || undefined,
     expiringWithinDays: expiringFilter,
   });
   const summaryQuery = useAssetSummary(clientId, siteId);
+  const categoriesQuery = useAssetCategories(clientId);
+  const untaggedQuery = useAssetUntaggedSummary(clientId, Boolean(clientId) && canCreate);
   const clientsQuery = useClients();
   const sitesQuery = useSites(clientId || form.clientId || undefined);
   const agentsQuery = useAgentsByClient(clientId || form.clientId || "");
@@ -122,8 +139,26 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
   const updateAsset = useUpdateAsset();
   const deleteAsset = useDeleteAsset();
   const rotateQr = useRotateAssetQrToken();
+  const syncManaged = useSyncManagedAssets();
 
   const assets = useMemo(() => ensureArray<Asset>(assetsQuery.data), [assetsQuery.data]);
+  const categoryOptions = useMemo(() => {
+    const apiCats = ensureArray<AssetCategoryRecord>(categoriesQuery.data).filter((c) => c.isActive);
+    if (apiCats.length > 0) {
+      const byKey = new Map<string, AssetCategoryRecord>();
+      for (const cat of apiCats) {
+        const existing = byKey.get(cat.key);
+        if (!existing || (!existing.clientId && cat.clientId)) {
+          byKey.set(cat.key, cat);
+        }
+      }
+      return Array.from(byKey.values()).map((c) => ({
+        value: c.key,
+        label: `${c.name} (${c.defaultPrefix})`,
+      }));
+    }
+    return CATEGORY_OPTIONS;
+  }, [categoriesQuery.data]);
   const clients = useMemo(
     () => ensureArray<{ id: string; name: string }>(clientsQuery.data),
     [clientsQuery.data],
@@ -136,9 +171,37 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
   );
 
   const printableAssets = useMemo(
-    () => (selectedIds.length > 0 ? assets.filter((a) => selectedIds.includes(a.id)) : assets),
-    [assets, selectedIds],
+    () =>
+      qrOverrideAssets ??
+      (selectedIds.length > 0 ? assets.filter((a) => selectedIds.includes(a.id)) : assets),
+    [qrOverrideAssets, assets, selectedIds],
   );
+
+  const untaggedAgents = untaggedQuery.data?.untaggedAgents ?? 0;
+  const untaggedNetwork = untaggedQuery.data?.untaggedNetworkDevices ?? 0;
+
+  const handleSyncManaged = async () => {
+    if (!clientId) return;
+    try {
+      const res = await syncManaged.mutateAsync({
+        clientId,
+        includeAgents: true,
+        includeNetworkDevices: true,
+      });
+      const totalCreated = res.createdAssets?.length ?? res.createdAgents + res.createdNetworkDevices;
+      toast.success(
+        totalCreated > 0
+          ? `${totalCreated} etiqueta(s) gerada(s) com sucesso!`
+          : "Todos os agentes e equipamentos já possuem etiqueta.",
+      );
+      if (res.createdAssets && res.createdAssets.length > 0) {
+        setQrOverrideAssets(res.createdAssets);
+        setQrModalOpen(true);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar etiquetas faltantes.");
+    }
+  };
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
@@ -268,12 +331,22 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
     },
     {
       key: "category",
-      header: "Categoria",
-      render: (a) => (
-        <Badge color="slate">
-          {CATEGORY_OPTIONS.find((c) => c.value === a.category)?.label ?? a.category}
-        </Badge>
-      ),
+      header: "Categoria / Origem",
+      render: (a) => {
+        const origin = a.origin ?? (a.agentId ? "agent" : a.networkDeviceId ? "network" : "manual");
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            <Badge color="slate">
+              {categoryOptions.find((c) => c.value === a.category)?.label ??
+                CATEGORY_OPTIONS.find((c) => c.value === a.category)?.label ??
+                a.category}
+            </Badge>
+            <Badge color={origin === "agent" ? "primary" : origin === "network" ? "accent" : "slate"}>
+              {origin === "agent" ? "Agente" : origin === "network" ? "Rede" : "Manual"}
+            </Badge>
+          </div>
+        );
+      },
     },
     {
       key: "status",
@@ -317,6 +390,7 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
             variant="ghost"
             title="Imprimir etiqueta QR"
             onClick={() => {
+              setQrOverrideAssets(null);
               setSelectedIds([a.id]);
               setQrModalOpen(true);
             }}
@@ -379,6 +453,31 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
         />
       </div>
 
+      {canCreate && clientId && (untaggedAgents > 0 || untaggedNetwork > 0) && (
+        <Card className="border-primary/40 bg-primary/5">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="space-y-0.5">
+              <div className="text-sm font-semibold text-foreground">
+                Ativos gerenciados sem etiqueta QR
+              </div>
+              <p className="text-xs text-muted">
+                {untaggedAgents} agente(s) e {untaggedNetwork} equipamento(s) de rede ainda não
+                possuem etiqueta vinculada neste cliente.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={syncManaged.isPending}
+              onClick={() => void handleSyncManaged()}
+            >
+              <Icon name="qr_code_2" className="h-4 w-4" />
+              Gerar etiquetas agora
+            </Button>
+          </div>
+        </Card>
+      )}
+
       <Card>
         <CardHeader
           title="Ativos (CMDB)"
@@ -388,8 +487,19 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
               <Button
                 size="sm"
                 variant="secondary"
+                onClick={() => setCategoriesModalOpen(true)}
+              >
+                <Icon name="tune" className="h-4 w-4" />
+                Tipos de Ativos
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
                 disabled={printableAssets.length === 0}
-                onClick={() => setQrModalOpen(true)}
+                onClick={() => {
+                  setQrOverrideAssets(null);
+                  setQrModalOpen(true);
+                }}
               >
                 <Icon name="qr_code_2" className="h-4 w-4" />
                 Etiquetas QR ({selectedIds.length > 0 ? selectedIds.length : assets.length})
@@ -404,6 +514,30 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
           }
         />
 
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: "", label: "Todos" },
+              { id: "manual", label: "Manuais" },
+              { id: "agent", label: "Agentes" },
+              { id: "network", label: "Rede" },
+            ] as const
+          ).map((chip) => (
+            <button
+              key={chip.id || "all"}
+              type="button"
+              onClick={() => setOriginFilter(chip.id)}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                originFilter === chip.id
+                  ? "bg-primary text-white"
+                  : "border border-border bg-surface-light text-muted hover:text-foreground"
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+
         <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
           <Input
             placeholder="Buscar por tag, nome ou serial..."
@@ -412,8 +546,8 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
           />
           <Select
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as "" | AssetCategory)}
-            options={[{ value: "", label: "Todas as categorias" }, ...CATEGORY_OPTIONS]}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            options={[{ value: "", label: "Todas as categorias" }, ...categoryOptions]}
           />
           <Select
             value={statusFilter}
@@ -440,8 +574,17 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
 
       <QrLabelPrintModal
         open={qrModalOpen}
-        onClose={() => setQrModalOpen(false)}
+        onClose={() => {
+          setQrModalOpen(false);
+          setQrOverrideAssets(null);
+        }}
         assets={printableAssets}
+      />
+
+      <AssetCategoriesModal
+        open={categoriesModalOpen}
+        onClose={() => setCategoriesModalOpen(false)}
+        clientId={clientId}
       />
 
       <Modal
@@ -492,7 +635,7 @@ export function ClientAssetsTab({ clientId, siteId }: ClientAssetsTabProps) {
             label="Categoria"
             value={form.category}
             onChange={(e) => setForm((p) => ({ ...p, category: e.target.value as AssetCategory }))}
-            options={CATEGORY_OPTIONS}
+            options={categoryOptions}
           />
           <Select
             label="Status"

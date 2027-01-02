@@ -140,8 +140,16 @@ export function useCreateNetworkDevice() {
 export function useDeleteNetworkDevice() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => networkApi.deleteDevice(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+    mutationFn: (
+      input: string | { id: string; linkedAssetAction?: "Retire" | "KeepActive" | "DeleteAsset" },
+    ) =>
+      typeof input === "string"
+        ? networkApi.deleteDevice(input)
+        : networkApi.deleteDevice(input.id, input.linkedAssetAction),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: KEYS.all });
+      qc.invalidateQueries({ queryKey: ["assets"] });
+    },
   });
 }
 
